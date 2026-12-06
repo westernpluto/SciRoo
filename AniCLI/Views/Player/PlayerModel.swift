@@ -1,0 +1,550 @@
+import AVFoundation
+import AVKit
+import Combine
+import MediaPlayer
+import Observation
+
+/// Owns the AVPlayer for one player screen: resolves streams, tracks progress for history,
+/// renders subtitles, offers AniSkip intervals and publishes Now Playing info.
+@Observable
+final class PlayerModel {
+    enum Phase: Equatable {
+        case idle, loading, playing, failed(ProviderError)
+    }
+
+    let player = AVPlayer()
+
+    private(set) var request: PlayerRequest
+    private(set) var index: Int
+    private(set) var mode: AudioMode
+    private(set) var phase: Phase = .idle
+    private(set) var stream: StreamInfo?
+    private(set) var currentTime: Double = 0
+    private(set) var duration: Double = 0
+    private(set) var isPlaying = false
+    private(set) var isBuffering = false
+    private(set) var caption: String?
+    private(set) var selectedSubtitle: SubtitleTrack?
+    private(set) var activeSkip: AniSkip.Interval?
+    private(set) var quality: Int
+    private(set) var subtitlesEnabled: Bool
+    private(set) var toast: String?
+    private(set) var controlsVisible = true
+    /// False when an overlay arrangement has split the controls away from the video (folded iPhone Duo).
+    private(set) var controlsOverlaid = true
+    var isScrubbing = false
+    var scrubTime: Double = 0
+    var videoFill = false
+    var isPictureInPictureActive = false
+
+    @ObservationIgnored weak var pictureInPicture: AVPictureInPictureController?
+    private let history: HistoryStore
+    @ObservationIgnored private var cues: [WebVTT.Cue] = []
+    @ObservationIgnored private var skipIntervals: [AniSkip.Interval] = []
+    @ObservationIgnored private var skippedIntervals: Set<AniSkip.Interval> = []
+    @ObservationIgnored private var timeObserver: Any?
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var subtitleTask: Task<Void, Never>?
+    @ObservationIgnored private var skipTask: Task<Void, Never>?
+    @ObservationIgnored private var hideTask: Task<Void, Never>?
+    @ObservationIgnored private var toastTask: Task<Void, Never>?
+    @ObservationIgnored private var itemObservers: Set<AnyCancellable> = []
+    @ObservationIgnored private var playerObservers: Set<AnyCancellable> = []
+    @ObservationIgnored private var pendingSeek: Double?
+    @ObservationIgnored private var lastSavedTime: Double = 0
+    @ObservationIgnored private var started = false
+
+    var anime: Anime { request.anime }
+    var episodes: [Episode] { request.episodes }
+    var episode: Episode { episodes[index] }
+    var hasNext: Bool { index + 1 < episodes.count }
+    var hasPrevious: Bool { index > 0 }
+    var variants: [StreamVariant] { stream?.variants ?? [] }
+    var subtitleTracks: [SubtitleTrack] { stream?.subtitles ?? [] }
+    var displayTime: Double { isScrubbing ? scrubTime : currentTime }
+    var qualityLabel: String {
+        guard quality > 0 else { return "Auto" }
+        return variants.first(where: { $0.height <= quality })?.label ?? "\(quality)p"
+    }
+
+    private var defaults: UserDefaults { .standard }
+    private var autoplayNext: Bool { defaults.object(forKey: Prefs.autoplayNext) as? Bool ?? true }
+    private var showSkipButtons: Bool { defaults.object(forKey: Prefs.showSkipButtons) as? Bool ?? true }
+    private var autoSkip: Bool { defaults.bool(forKey: Prefs.autoSkipIntros) }
+
+    init(request: PlayerRequest, history: HistoryStore) {
+        self.request = request
+        self.index = request.startIndex
+        self.mode = request.mode
+        self.history = history
+        self.quality = UserDefaults.standard.integer(forKey: Prefs.preferredQuality)
+        self.subtitlesEnabled = UserDefaults.standard.object(forKey: Prefs.subtitlesEnabled) as? Bool ?? true
+    }
+
+    // MARK: Lifecycle
+
+    func start() {
+        guard !started else { return }
+        started = true
+        player.allowsExternalPlayback = true
+
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] time in
+            guard let self else { return }
+            let seconds = time.seconds
+            MainActor.assumeIsolated { self.tick(seconds) }
+        }
+
+        player.publisher(for: \.timeControlStatus)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] status in self?.timeControlStatusChanged(status) }
+            .store(in: &playerObservers)
+
+        configureRemoteCommands()
+        load(resume: true)
+    }
+
+    func teardown() {
+        saveProgress()
+        for task in [loadTask, subtitleTask, skipTask, hideTask, toastTask] { task?.cancel() }
+        if let timeObserver {
+            player.removeTimeObserver(timeObserver)
+            self.timeObserver = nil
+        }
+        itemObservers.removeAll()
+        playerObservers.removeAll()
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        let center = MPRemoteCommandCenter.shared()
+        let commands: [MPRemoteCommand] = [center.playCommand, center.pauseCommand, center.togglePlayPauseCommand,
+                        center.skipForwardCommand, center.skipBackwardCommand, center.nextTrackCommand,
+                        center.previousTrackCommand, center.changePlaybackPositionCommand]
+        for command in commands { command.removeTarget(nil) }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        history.saveNow()
+        started = false
+    }
+
+    // MARK: Episodes
+
+    func play(at newIndex: Int) {
+        guard episodes.indices.contains(newIndex) else { return }
+        index = newIndex
+        load(resume: true)
+    }
+
+    func next() { play(at: index + 1) }
+    func previous() { play(at: index - 1) }
+    func retry() { load(resume: true) }
+
+    /// Sub ↔ dub keeps the current position: it's the same episode.
+    func switchMode(to newMode: AudioMode) {
+        guard newMode != mode else { return }
+        let position = currentTime
+        mode = newMode
+        load(resume: false, startAt: position > 5 ? position : nil)
+    }
+
+    private func load(resume: Bool, startAt: Double? = nil) {
+        loadTask?.cancel()
+        subtitleTask?.cancel()
+        skipTask?.cancel()
+        saveProgress()
+        itemObservers.removeAll()
+        player.replaceCurrentItem(with: nil)
+
+        stream = nil
+        cues = []
+        caption = nil
+        selectedSubtitle = nil
+        skipIntervals = []
+        skippedIntervals = []
+        activeSkip = nil
+        currentTime = 0
+        duration = 0
+        lastSavedTime = 0
+        phase = .loading
+        showControls()
+
+        let episode = self.episode
+        let mode = self.mode
+        if let startAt {
+            pendingSeek = startAt
+        } else if resume, let saved = history.progress(for: anime, episode: episode), saved.isResumable {
+            pendingSeek = saved.position
+        } else {
+            pendingSeek = nil
+        }
+        updateNowPlaying()
+
+        loadTask = Task { [weak self] in
+            do {
+                let info = try await HiAnime.shared.stream(for: episode, mode: mode)
+                guard let self, !Task.isCancelled else { return }
+                self.begin(info, episode: episode)
+            } catch is CancellationError {
+                // replaced by another load
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                self.phase = .failed(ProviderError(error))
+            }
+        }
+    }
+
+    private func begin(_ info: StreamInfo, episode: Episode) {
+        stream = info
+        // The stream host checks the referer (ani-cli passes the embed origin with `-e`/--referrer).
+        let options: [String: Any] = [
+            "AVURLAssetHTTPHeaderFieldsKey": ["Referer": info.referer],
+            AVURLAssetHTTPUserAgentKey: HiAnime.userAgent,
+        ]
+        let asset = AVURLAsset(url: info.master, options: options)
+        let item = AVPlayerItem(asset: asset)
+        applyQuality(to: item)
+        observe(item)
+        player.replaceCurrentItem(with: item)
+        if pendingSeek == nil { player.play() }
+
+        history.record(anime, episode: episode, mode: mode)
+        loadSubtitles(for: info)
+        loadSkipTimes(for: info, episode: episode)
+    }
+
+    private func observe(_ item: AVPlayerItem) {
+        item.publisher(for: \.status)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] status in self?.itemStatusChanged(status) }
+            .store(in: &itemObservers)
+
+        NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification, object: item)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.didPlayToEnd() }
+            .store(in: &itemObservers)
+
+        NotificationCenter.default.publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification, object: item)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.phase = .failed(.network("The stream stopped unexpectedly"))
+            }
+            .store(in: &itemObservers)
+    }
+
+    private func itemStatusChanged(_ status: AVPlayerItem.Status) {
+        guard let item = player.currentItem else { return }
+        switch status {
+        case .readyToPlay:
+            let seconds = item.duration.seconds
+            if seconds.isFinite, seconds > 0 { duration = seconds }
+            phase = .playing
+            if let target = pendingSeek {
+                pendingSeek = nil
+                currentTime = target
+                player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
+                            toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                    Task { @MainActor in self?.player.play() }
+                }
+                flash("Resumed at \(TimeFormat.string(target))")
+            }
+            updateNowPlaying()
+        case .failed:
+            phase = .failed(.network(item.error?.localizedDescription ?? "Playback failed"))
+        default:
+            break
+        }
+    }
+
+    private func didPlayToEnd() {
+        saveProgress()
+        if autoplayNext, hasNext {
+            flash("Up next: Episode \(episodes[index + 1].number)")
+            next()
+        } else {
+            showControls(autoHide: false)
+        }
+    }
+
+    // MARK: Transport
+
+    func togglePlay() {
+        if isPlaying {
+            player.pause()
+        } else {
+            if duration > 0, currentTime >= duration - 1 { seek(to: 0) }
+            player.play()
+        }
+        showControls()
+    }
+
+    func seek(to seconds: Double) {
+        var target = max(seconds, 0)
+        if duration > 0 { target = min(target, duration - 0.5) }
+        currentTime = target
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
+                    toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 0.25, preferredTimescale: 600))
+        updateCaption()
+        updateSkip()
+        updateNowPlaying()
+    }
+
+    func skip(by delta: Double) {
+        seek(to: currentTime + delta)
+        showControls()
+    }
+
+    func beginScrub() {
+        scrubTime = currentTime
+        isScrubbing = true
+        hideTask?.cancel()
+    }
+
+    func endScrub() {
+        isScrubbing = false
+        seek(to: scrubTime)
+        showControls()
+    }
+
+    func performSkip() {
+        guard let interval = activeSkip else { return }
+        skippedIntervals.insert(interval)
+        seek(to: interval.end)
+    }
+
+    func setQuality(_ height: Int) {
+        quality = height
+        if let item = player.currentItem { applyQuality(to: item) }
+    }
+
+    /// Caps the adaptive stream instead of switching URLs, so separate audio renditions keep working.
+    private func applyQuality(to item: AVPlayerItem) {
+        guard quality > 0,
+              let variant = variants.first(where: { $0.height > 0 && $0.height <= quality }) ?? variants.last,
+              variant.height > 0
+        else {
+            item.preferredMaximumResolution = .zero
+            item.preferredPeakBitRate = 0
+            return
+        }
+        let width = variant.width > 0 ? variant.width : variant.height * 16 / 9
+        item.preferredMaximumResolution = CGSize(width: width, height: variant.height)
+        item.preferredPeakBitRate = variant.bandwidth > 0 ? Double(variant.bandwidth) * 1.05 : 0
+    }
+
+    // MARK: Subtitles
+
+    func setSubtitlesEnabled(_ enabled: Bool) {
+        subtitlesEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: Prefs.subtitlesEnabled)
+        updateCaption()
+    }
+
+    func selectSubtitle(_ track: SubtitleTrack) {
+        guard let info = stream else { return }
+        selectedSubtitle = track
+        setSubtitlesEnabled(true)
+        loadCues(track, referer: info.referer)
+    }
+
+    private func loadSubtitles(for info: StreamInfo) {
+        let track = info.subtitles.first(where: \.isDefault)
+            ?? info.subtitles.first(where: { $0.label.localizedCaseInsensitiveContains("english") })
+            ?? info.subtitles.first
+        selectedSubtitle = track
+        if let track { loadCues(track, referer: info.referer) }
+    }
+
+    private func loadCues(_ track: SubtitleTrack, referer: String) {
+        subtitleTask?.cancel()
+        cues = []
+        caption = nil
+        subtitleTask = Task { [weak self] in
+            let loaded = (try? await WebVTT.load(track.url, referer: referer)) ?? []
+            guard let self, !Task.isCancelled else { return }
+            self.cues = loaded
+            self.updateCaption()
+        }
+    }
+
+    private func updateCaption() {
+        let text = subtitlesEnabled ? WebVTT.text(at: displayTime, in: cues) : nil
+        if text != caption { caption = text }
+    }
+
+    // MARK: AniSkip
+
+    private func loadSkipTimes(for info: StreamInfo, episode: Episode) {
+        guard let malID = info.malID, let number = episode.integerNumber else { return }
+        skipTask = Task { [weak self] in
+            let intervals = await AniSkip.intervals(malID: malID, episode: number)
+            guard let self, !Task.isCancelled else { return }
+            self.skipIntervals = intervals
+            self.updateSkip()
+        }
+    }
+
+    private func updateSkip() {
+        let interval = skipIntervals.first { $0.contains(currentTime) && !skippedIntervals.contains($0) }
+        if let interval, autoSkip {
+            skippedIntervals.insert(interval)
+            flash(interval.kind == .ending || interval.kind == .mixedEnding ? "Skipped ending" : "Skipped \(interval.kind == .recap ? "recap" : "opening")")
+            seek(to: interval.end)
+            return
+        }
+        let visible = showSkipButtons ? interval : nil
+        if visible != activeSkip { activeSkip = visible }
+    }
+
+    // MARK: Periodic updates
+
+    private func tick(_ seconds: Double) {
+        guard seconds.isFinite, !isScrubbing, pendingSeek == nil else { return }
+        currentTime = seconds
+        if duration <= 0, let total = player.currentItem?.duration.seconds, total.isFinite, total > 0 {
+            duration = total
+        }
+        updateCaption()
+        updateSkip()
+        if abs(seconds - lastSavedTime) >= 5 { saveProgress() }
+    }
+
+    private func timeControlStatusChanged(_ status: AVPlayer.TimeControlStatus) {
+        let playing = status != .paused
+        if playing != isPlaying { isPlaying = playing }
+        let buffering = status == .waitingToPlayAtSpecifiedRate
+        if buffering != isBuffering { isBuffering = buffering }
+        if playing {
+            scheduleAutoHide()
+        } else {
+            saveProgress()
+            showControls(autoHide: false)
+        }
+        updateNowPlaying()
+    }
+
+    private func saveProgress() {
+        guard let item = player.currentItem, item.status == .readyToPlay else { return }
+        let position = player.currentTime().seconds
+        let total = duration > 0 ? duration : item.duration.seconds
+        guard position.isFinite, total.isFinite, total > 0, position > 1 else { return }
+        lastSavedTime = position
+        history.updateProgress(for: anime, episode: episode, position: position, duration: total)
+    }
+
+    // MARK: Chrome
+
+    func setControlsOverlaid(_ overlaid: Bool) {
+        controlsOverlaid = overlaid
+        showControls(autoHide: overlaid)
+    }
+
+    func toggleControls() {
+        if controlsVisible && controlsOverlaid {
+            hideTask?.cancel()
+            controlsVisible = false
+        } else {
+            showControls()
+        }
+    }
+
+    func showControls(autoHide: Bool = true) {
+        if !controlsVisible { controlsVisible = true }
+        if autoHide { scheduleAutoHide() } else { hideTask?.cancel() }
+    }
+
+    private func scheduleAutoHide() {
+        hideTask?.cancel()
+        guard controlsOverlaid, controlsVisible else { return }
+        hideTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3.5))
+            guard let self, !Task.isCancelled, self.isPlaying, !self.isScrubbing, self.controlsOverlaid else { return }
+            self.controlsVisible = false
+        }
+    }
+
+    func flash(_ message: String) {
+        toast = message
+        toastTask?.cancel()
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.2))
+            guard let self, !Task.isCancelled else { return }
+            self.toast = nil
+        }
+    }
+
+    // MARK: Picture in Picture
+
+    var canUsePictureInPicture: Bool { AVPictureInPictureController.isPictureInPictureSupported() }
+
+    func togglePictureInPicture() {
+        guard let controller = pictureInPicture else { return }
+        if controller.isPictureInPictureActive {
+            controller.stopPictureInPicture()
+        } else {
+            controller.startPictureInPicture()
+        }
+    }
+
+    // MARK: Now Playing & remote commands
+
+    private func updateNowPlaying() {
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: "Episode \(episode.number)",
+            MPMediaItemPropertyAlbumTitle: anime.title,
+            MPMediaItemPropertyArtist: anime.title,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+        ]
+        if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    private func configureRemoteCommands() {
+        let center = MPRemoteCommandCenter.shared()
+        center.playCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { self?.player.play() }
+            return .success
+        }
+        center.pauseCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { self?.player.pause() }
+            return .success
+        }
+        center.togglePlayPauseCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { self?.togglePlay() }
+            return .success
+        }
+        center.skipForwardCommand.preferredIntervals = [10]
+        center.skipForwardCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { self?.skip(by: 10) }
+            return .success
+        }
+        center.skipBackwardCommand.preferredIntervals = [10]
+        center.skipBackwardCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { self?.skip(by: -10) }
+            return .success
+        }
+        center.nextTrackCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { self?.next() }
+            return .success
+        }
+        center.previousTrackCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { self?.previous() }
+            return .success
+        }
+        center.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            let position = event.positionTime
+            MainActor.assumeIsolated { self?.seek(to: position) }
+            return .success
+        }
+    }
+}
+
+nonisolated enum TimeFormat {
+    static func string(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds >= 0 else { return "--:--" }
+        let total = Int(seconds.rounded(.down))
+        let hours = total / 3600, minutes = (total % 3600) / 60, secs = total % 60
+        return hours > 0
+            ? String(format: "%d:%02d:%02d", hours, minutes, secs)
+            : String(format: "%d:%02d", minutes, secs)
+    }
+}

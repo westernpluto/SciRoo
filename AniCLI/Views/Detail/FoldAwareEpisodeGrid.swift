@@ -1,0 +1,175 @@
+import SwiftUI
+
+/// Where the hinge is, read from the iPhone Duo reserved-region API.
+/// Coordinates are in the scroll view's *content* space (leading safe-area inset removed),
+/// so they line up with the grid's own padding.
+nonisolated struct FoldGeometry: Equatable, Sendable {
+    var contentWidth: CGFloat = 0
+    /// The device has a division region (active or not): prefer an even column count so the
+    /// grid splits cleanly whenever the display folds.
+    var deviceHasFold = false
+    /// An active fold running top-to-bottom (book pose) that crosses this view.
+    var foldMinX: CGFloat?
+    var foldMaxX: CGFloat?
+
+    static func read(_ proxy: GeometryProxy) -> FoldGeometry {
+        let leading = proxy.safeAreaInsets.leading
+        let width = max(proxy.size.width - leading - proxy.safeAreaInsets.trailing, 0)
+        let divisions = proxy.reservedRegions(kind: .division, options: .includeInactive)
+        var geometry = FoldGeometry(contentWidth: width, deviceHasFold: !divisions.isEmpty)
+        // A horizontal fold (laptop pose) is left alone: continuous scrolling content
+        // shouldn't displace, per the iPhone Duo HIG.
+        if let fold = divisions.first(where: { $0.isActive && $0.frame.height > $0.frame.width }) {
+            let minX = fold.frame.minX - leading
+            let maxX = fold.frame.maxX - leading
+            if minX > 0, maxX < width {
+                geometry.foldMinX = minX
+                geometry.foldMaxX = maxX
+            }
+        }
+        return geometry
+    }
+}
+
+/// Episode grid that never puts a cell across the fold of iPhone Duo.
+/// Scrolling containers don't split around a division by themselves, so when the device is
+/// partially open like a book the grid becomes two mirrored halves with the hinge in the gutter,
+/// and the header stays in the leading half.
+struct FoldAwareEpisodeGrid<Header: View>: View {
+    let anime: Anime
+    let episodes: [Episode]
+    let lastWatched: String?
+    let onSelect: (Episode) -> Void
+    let header: Header
+
+    @Environment(HistoryStore.self) private var history
+    @State private var geometry = FoldGeometry()
+
+    private let margin: CGFloat = 16
+    private let spacing: CGFloat = 10
+    private let minCellWidth: CGFloat = 68
+    private let foldGap: CGFloat = 12
+
+    init(anime: Anime, episodes: [Episode], lastWatched: String?,
+         onSelect: @escaping (Episode) -> Void, @ViewBuilder header: () -> Header) {
+        self.anime = anime
+        self.episodes = episodes
+        self.lastWatched = lastWatched
+        self.onSelect = onSelect
+        self.header = header()
+    }
+
+    var body: some View {
+        let metrics = layout(for: geometry)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                header
+                    .frame(maxWidth: metrics.headerWidth ?? .infinity, alignment: .leading)
+                    .padding(.horizontal, margin)
+
+                LazyVGrid(columns: metrics.columns, spacing: spacing) {
+                    ForEach(episodes) { episode in
+                        Button { onSelect(episode) } label: {
+                            EpisodeCell(episode: episode,
+                                        progress: history.progress(for: anime, episode: episode),
+                                        isLastWatched: episode.number == lastWatched)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.leading, metrics.leadingInset)
+                .padding(.trailing, metrics.trailingInset)
+            }
+            .padding(.vertical, 16)
+            .animation(.smooth, value: geometry)
+        }
+        .onGeometryChange(for: FoldGeometry.self) { proxy in
+            FoldGeometry.read(proxy)
+        } action: { newValue in
+            geometry = newValue
+        }
+    }
+
+    private struct Metrics {
+        var columns: [GridItem]
+        var leadingInset: CGFloat
+        var trailingInset: CGFloat
+        var headerWidth: CGFloat?
+    }
+
+    private func layout(for geometry: FoldGeometry) -> Metrics {
+        let width = geometry.contentWidth > 0 ? geometry.contentWidth : 390
+
+        if let minX = geometry.foldMinX, let maxX = geometry.foldMaxX {
+            let leftWidth = minX - margin - foldGap
+            let rightWidth = width - maxX - margin - foldGap
+            if min(leftWidth, rightWidth) >= minCellWidth {
+                // Mirror both halves so the gutter sits exactly on the hinge.
+                let side = min(leftWidth, rightWidth)
+                let perSide = max(1, Int((side + spacing) / (minCellWidth + spacing)))
+                let gutter = (maxX - minX) + 2 * foldGap
+                let columns = (0..<(perSide * 2)).map { index in
+                    GridItem(.flexible(), spacing: index == perSide - 1 ? gutter : spacing)
+                }
+                return Metrics(columns: columns,
+                               leadingInset: margin + (leftWidth - side),
+                               trailingInset: margin + (rightWidth - side),
+                               headerWidth: leftWidth)
+            }
+        }
+
+        var count = max(2, Int((width - 2 * margin + spacing) / (minCellWidth + spacing)))
+        if geometry.deviceHasFold && !count.isMultiple(of: 2) { count -= 1 }
+        count = min(max(count, 2), 12)
+        return Metrics(columns: Array(repeating: GridItem(.flexible(), spacing: spacing), count: count),
+                       leadingInset: margin, trailingInset: margin, headerWidth: nil)
+    }
+}
+
+struct EpisodeCell: View {
+    let episode: Episode
+    let progress: EpisodeProgress?
+    let isLastWatched: Bool
+
+    private var isFinished: Bool { progress?.isFinished ?? false }
+
+    var body: some View {
+        Text(episode.number)
+            .font(.headline.monospacedDigit())
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .foregroundStyle(isFinished ? .secondary : .primary)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .background(.fill.tertiary, in: .rect(cornerRadius: 12))
+            .overlay(alignment: .bottom) {
+                if let progress, progress.fraction > 0.02, !isFinished {
+                    GeometryReader { proxy in
+                        Capsule()
+                            .fill(.tint)
+                            .frame(width: max(proxy.size.width * progress.fraction, 4), height: 3)
+                    }
+                    .frame(height: 3)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 6)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if isFinished {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.tint)
+                        .padding(5)
+                }
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(isLastWatched ? Color.accentColor : .clear, lineWidth: 2)
+            }
+            .contentShape(.rect(cornerRadius: 12))
+            .hoverEffect()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Episode \(episode.number)")
+            .accessibilityValue(isFinished ? "Watched" : (progress.map { "\(Int($0.fraction * 100)) percent watched" } ?? ""))
+            .accessibilityAddTraits(.isButton)
+    }
+}

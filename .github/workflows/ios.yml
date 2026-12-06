@@ -1,0 +1,167 @@
+name: iOS · Xcode 27 · iPhone Duo
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+    paths-ignore: ["**/*.md", "LICENSE"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PROJECT: AniCLI.xcodeproj
+  SCHEME: AniCLI
+  BUNDLE_ID: dev.anicli.AniCLI
+
+jobs:
+  build:
+    name: Build, test on iPhone Duo, package IPA
+    # GitHub's Xcode 27 image (arm64): Xcode 27.0, 27.1 and 27.2, with iPhone Duo simulators.
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DERIVED_DATA: ${{ github.workspace }}/build/DerivedData
+    steps:
+      - name: Check out
+        uses: actions/checkout@v5
+
+      - name: Select the newest Xcode 27
+        run: |
+          set -euo pipefail
+          XCODE="$(ls -d /Applications/Xcode_27*.app | sort -V | tail -n 1)"
+          echo "Using $XCODE"
+          sudo xcode-select --switch "$XCODE/Contents/Developer"
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i -E 'iphoneos|iphonesimulator'
+          mkdir -p build
+
+      - name: Pick the iPhone Duo simulator
+        id: sim
+        run: |
+          set -euo pipefail
+          udid="$(xcrun simctl list devices available --json | jq -r '
+            [ .devices | to_entries[]
+              | select(.key | test("SimRuntime\\.iOS-"))
+              | .key as $runtime | .value[]
+              | select(.name == "iPhone Duo")
+              | { udid, version: ($runtime | capture("iOS-(?<a>[0-9]+)-(?<b>[0-9]+)") | [(.a|tonumber), (.b|tonumber)]) } ]
+            | sort_by(.version) | last | .udid // empty')"
+          if [ -z "$udid" ]; then
+            echo "No iPhone Duo simulator found; creating one."
+            type_id="$(xcrun simctl list devicetypes --json | jq -r '.devicetypes[] | select(.name == "iPhone Duo") | .identifier' | head -n 1)"
+            runtime_id="$(xcrun simctl list runtimes available --json | jq -r '[.runtimes[] | select(.platform == "iOS")] | sort_by(.version | split(".") | map(tonumber)) | last | .identifier')"
+            udid="$(xcrun simctl create "iPhone Duo (CI)" "$type_id" "$runtime_id")"
+          fi
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+          xcrun simctl list devices | grep "$udid"
+
+      - name: Unit tests on iPhone Duo
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project "$PROJECT" -scheme "$SCHEME" \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath "$DERIVED_DATA" \
+            -resultBundlePath build/TestResults.xcresult \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee build/test.log | xcbeautify --renderer github-actions
+
+      - name: Launch and screenshot on iPhone Duo
+        run: |
+          set -euo pipefail
+          UDID="${{ steps.sim.outputs.udid }}"
+          APP="$DERIVED_DATA/Build/Products/Debug-iphonesimulator/AniCLI.app"
+          xcrun simctl boot "$UDID" 2>/dev/null || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 || true
+          xcrun simctl install "$UDID" "$APP"
+          for appearance in light dark; do
+            xcrun simctl ui "$UDID" appearance "$appearance" || true
+            xcrun simctl terminate "$UDID" "$BUNDLE_ID" 2>/dev/null || true
+            xcrun simctl launch "$UDID" "$BUNDLE_ID"
+            sleep 8
+            xcrun simctl io "$UDID" screenshot "build/iphone-duo-$appearance.png"
+          done
+          # The app must still be running (no launch crash).
+          xcrun simctl spawn "$UDID" launchctl list | grep -q "$BUNDLE_ID"
+          echo "App launched and stayed up on iPhone Duo."
+
+      - name: Archive for device (Release, unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath build/AniCLI.xcarchive \
+            -derivedDataPath "$DERIVED_DATA" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            2>&1 | tee build/archive.log | xcbeautify --renderer github-actions
+
+      - name: Package IPA
+        run: |
+          set -euo pipefail
+          cd build
+          rm -rf Payload && mkdir Payload
+          cp -R AniCLI.xcarchive/Products/Applications/AniCLI.app Payload/
+          zip -qry AniCLI-unsigned.ipa Payload
+          INFO=Payload/AniCLI.app/Info.plist
+          {
+            echo "### AniCLI for iPhone Duo"
+            echo "| | |"
+            echo "|-|-|"
+            echo "| Xcode | $(xcodebuild -version | head -n 1) |"
+            echo "| SDK | $(/usr/libexec/PlistBuddy -c 'Print :DTSDKName' "$INFO") |"
+            echo "| Minimum iOS | $(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$INFO") |"
+            echo "| Device family | $(/usr/libexec/PlistBuddy -c 'Print :UIDeviceFamily:0' "$INFO") (iPhone) |"
+            echo "| IPA size | $(du -h AniCLI-unsigned.ipa | cut -f1) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: AniCLI-unsigned-ipa
+          path: build/AniCLI-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphone-duo-screenshots
+          path: build/iphone-duo-*.png
+          if-no-files-found: ignore
+
+      - name: Upload logs and test results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            build/*.log
+            build/TestResults.xcresult
+          if-no-files-found: ignore
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: AniCLI-unsigned-ipa
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" AniCLI-unsigned.ipa \
+            --repo "$GITHUB_REPOSITORY" --title "AniCLI $GITHUB_REF_NAME" --generate-notes
