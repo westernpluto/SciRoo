@@ -834,7 +834,7 @@ struct BrowseTests {
         let feed = HiAnime.parseHome(Self.homePage)
         #expect(feed.genres.map(\.title) == ["Action", "Action & Adventure", "Romance"])
         #expect(feed.genres.map(\.path) == ["genres/action", "genres/action-adventure", "genres/romance"])
-        #expect(feed.genres.allSatisfy(\.isGenre))
+        #expect(feed.genres.allSatisfy { $0.isGenre })
     }
 
     @Test func categoryPageWithPagination() {
