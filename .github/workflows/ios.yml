@@ -115,6 +115,23 @@ jobs:
               done
             fi
           done
+          # The simulator boots folded (outer display on). Unfold it, inner display on and
+          # outer off, to capture the two-pane layout around the fold. Best effort.
+          inner_id="$(echo "$displays" | tr ' ' '\n' | sed -n 's/^\([0-9]*\):LCD-1$/\1/p')"
+          outer_id="$(echo "$displays" | tr ' ' '\n' | sed -n 's/^\([0-9]*\):LCD$/\1/p')"
+          if [ -n "$inner_id" ] && [ -n "$outer_id" ] \
+             && xcrun simctl io "$UDID" screenConfig --display="$inner_id" power on \
+             && xcrun simctl io "$UDID" screenConfig --display="$outer_id" power off; then
+            for appearance in light dark; do
+              xcrun simctl ui "$UDID" appearance "$appearance" || true
+              sleep 6
+              xcrun simctl io "$UDID" screenshot --display="$inner_id" "build/iphone-duo-unfolded-$appearance.png" \
+                || echo "::warning::Could not capture the unfolded inner display"
+            done
+            xcrun simctl io "$UDID" screenConfig --display="$outer_id" power on || true
+          else
+            echo "::warning::Could not unfold the iPhone Duo simulator with screenConfig"
+          fi
           ls -la build/iphone-duo-*.png
           # The app must still be running (no launch crash).
           xcrun simctl spawn "$UDID" launchctl list | grep -q "$BUNDLE_ID"
