@@ -122,9 +122,13 @@ jobs:
           if [ -n "$inner_id" ] && [ -n "$outer_id" ] \
              && xcrun simctl io "$UDID" screenConfig --display="$inner_id" power on \
              && xcrun simctl io "$UDID" screenConfig --display="$outer_id" power off; then
+            sleep 3
             for appearance in light dark; do
               xcrun simctl ui "$UDID" appearance "$appearance" || true
-              sleep 6
+              # relaunch so the system puts a fresh scene on the display that's now on
+              xcrun simctl terminate "$UDID" "$BUNDLE_ID" 2>/dev/null || true
+              xcrun simctl launch "$UDID" "$BUNDLE_ID" || true
+              sleep 10
               xcrun simctl io "$UDID" screenshot --display="$inner_id" "build/iphone-duo-unfolded-$appearance.png" \
                 || echo "::warning::Could not capture the unfolded inner display"
             done
