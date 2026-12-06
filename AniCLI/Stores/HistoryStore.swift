@@ -35,6 +35,9 @@ final class HistoryStore {
     func entry(for anime: Anime) -> HistoryEntry? { entries.first { $0.anime.id == anime.id } }
 
     func record(_ anime: Anime, episode: Episode, mode: AudioMode) {
+        var anime = anime
+        // keep artwork learned from an earlier listing (a window opened from a link has none)
+        if anime.poster == nil { anime.poster = entry(for: anime)?.anime.poster }
         let entry = HistoryEntry(anime: anime, lastEpisode: episode.number, mode: mode, updated: .now)
         if let index = entries.firstIndex(where: { $0.anime.id == anime.id }) {
             entries[index] = entry

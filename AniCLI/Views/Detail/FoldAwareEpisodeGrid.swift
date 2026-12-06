@@ -31,6 +31,46 @@ nonisolated struct FoldGeometry: Equatable, Sendable {
     }
 }
 
+/// Grid columns that never put a cell across the fold of iPhone Duo. Scrolling containers don't
+/// split around a division by themselves, so in book pose the grid becomes two mirrored halves
+/// with the hinge in the gutter; otherwise the column count stays even on a device with a fold.
+struct FoldGridLayout {
+    var columns: [GridItem]
+    var leadingInset: CGFloat
+    var trailingInset: CGFloat
+    /// Width of the leading half in book pose, for headers that should stay on one side.
+    var headerWidth: CGFloat?
+
+    static func make(for geometry: FoldGeometry, minCellWidth: CGFloat, spacing: CGFloat,
+                     margin: CGFloat = 16, foldGap: CGFloat = 12, maxColumns: Int = 12) -> FoldGridLayout {
+        let width = geometry.contentWidth > 0 ? geometry.contentWidth : 390
+
+        if let minX = geometry.foldMinX, let maxX = geometry.foldMaxX {
+            let leftWidth = minX - margin - foldGap
+            let rightWidth = width - maxX - margin - foldGap
+            if min(leftWidth, rightWidth) >= minCellWidth {
+                // Mirror both halves so the gutter sits exactly on the hinge.
+                let side = min(leftWidth, rightWidth)
+                let perSide = max(1, Int((side + spacing) / (minCellWidth + spacing)))
+                let gutter = (maxX - minX) + 2 * foldGap
+                let columns = (0..<(perSide * 2)).map { index in
+                    GridItem(.flexible(), spacing: index == perSide - 1 ? gutter : spacing)
+                }
+                return FoldGridLayout(columns: columns,
+                                      leadingInset: margin + (leftWidth - side),
+                                      trailingInset: margin + (rightWidth - side),
+                                      headerWidth: leftWidth)
+            }
+        }
+
+        var count = max(2, Int((width - 2 * margin + spacing) / (minCellWidth + spacing)))
+        if geometry.deviceHasFold && !count.isMultiple(of: 2) { count -= 1 }
+        count = min(max(count, 2), maxColumns)
+        return FoldGridLayout(columns: Array(repeating: GridItem(.flexible(), spacing: spacing), count: count),
+                              leadingInset: margin, trailingInset: margin, headerWidth: nil)
+    }
+}
+
 /// Episode grid that never puts a cell across the fold of iPhone Duo.
 /// Scrolling containers don't split around a division by themselves, so when the device is
 /// partially open like a book the grid becomes two mirrored halves with the hinge in the gutter,
@@ -60,7 +100,8 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
     }
 
     var body: some View {
-        let metrics = layout(for: geometry)
+        let metrics = FoldGridLayout.make(for: geometry, minCellWidth: minCellWidth, spacing: spacing,
+                                          margin: margin, foldGap: foldGap)
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 header
@@ -88,41 +129,6 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
         } action: { newValue in
             geometry = newValue
         }
-    }
-
-    private struct Metrics {
-        var columns: [GridItem]
-        var leadingInset: CGFloat
-        var trailingInset: CGFloat
-        var headerWidth: CGFloat?
-    }
-
-    private func layout(for geometry: FoldGeometry) -> Metrics {
-        let width = geometry.contentWidth > 0 ? geometry.contentWidth : 390
-
-        if let minX = geometry.foldMinX, let maxX = geometry.foldMaxX {
-            let leftWidth = minX - margin - foldGap
-            let rightWidth = width - maxX - margin - foldGap
-            if min(leftWidth, rightWidth) >= minCellWidth {
-                // Mirror both halves so the gutter sits exactly on the hinge.
-                let side = min(leftWidth, rightWidth)
-                let perSide = max(1, Int((side + spacing) / (minCellWidth + spacing)))
-                let gutter = (maxX - minX) + 2 * foldGap
-                let columns = (0..<(perSide * 2)).map { index in
-                    GridItem(.flexible(), spacing: index == perSide - 1 ? gutter : spacing)
-                }
-                return Metrics(columns: columns,
-                               leadingInset: margin + (leftWidth - side),
-                               trailingInset: margin + (rightWidth - side),
-                               headerWidth: leftWidth)
-            }
-        }
-
-        var count = max(2, Int((width - 2 * margin + spacing) / (minCellWidth + spacing)))
-        if geometry.deviceHasFold && !count.isMultiple(of: 2) { count -= 1 }
-        count = min(max(count, 2), 12)
-        return Metrics(columns: Array(repeating: GridItem(.flexible(), spacing: spacing), count: count),
-                       leadingInset: margin, trailingInset: margin, headerWidth: nil)
     }
 }
 

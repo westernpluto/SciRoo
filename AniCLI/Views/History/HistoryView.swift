@@ -74,7 +74,8 @@ private struct HistoryRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            MonogramTile(title: entry.anime.title)
+            PosterImage(anime: entry.anime, cornerRadius: 8)
+                .frame(width: 44, height: 62)
             VStack(alignment: .leading, spacing: 4) {
                 Text(entry.anime.title)
                     .font(.body.weight(.medium))

@@ -85,38 +85,14 @@ struct OpenInNewWindowButton: View {
     }
 }
 
-/// Generated artwork (the scraper doesn't fetch posters): a stable gradient per show.
-struct MonogramTile: View {
-    let title: String
-    var size: CGFloat = 44
-
-    private var hue: Double {
-        let hash = title.unicodeScalars.reduce(UInt32(5381)) { ($0 &* 33) &+ $1.value }
-        return Double(hash % 360) / 360
-    }
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
-            .fill(LinearGradient(colors: [Color(hue: hue, saturation: 0.65, brightness: 0.85),
-                                          Color(hue: (hue + 0.12).truncatingRemainder(dividingBy: 1), saturation: 0.75, brightness: 0.55)],
-                                 startPoint: .topLeading, endPoint: .bottomTrailing))
-            .overlay {
-                Text(title.first.map { String($0).uppercased() } ?? "?")
-                    .font(.system(size: size * 0.45, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-            }
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
-    }
-}
-
 struct AnimeRow: View {
     let anime: Anime
     var detail: String?
 
     var body: some View {
         HStack(spacing: 12) {
-            MonogramTile(title: anime.title)
+            PosterImage(anime: anime, cornerRadius: 8)
+                .frame(width: 44, height: 62)
             VStack(alignment: .leading, spacing: 2) {
                 Text(anime.title)
                     .font(.body.weight(.medium))

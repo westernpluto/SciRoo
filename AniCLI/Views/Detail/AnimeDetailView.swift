@@ -74,7 +74,8 @@ struct AnimeDetailView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 14) {
-                MonogramTile(title: anime.title, size: 64)
+                PosterImage(anime: anime, cornerRadius: 12)
+                    .frame(width: 76, height: 108)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(anime.title)
                         .font(.title2.bold())

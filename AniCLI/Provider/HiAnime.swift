@@ -131,10 +131,13 @@ nonisolated struct HiAnime: Sendable {
             page = String(page[..<sidebar.lowerBound])
         }
         let pattern = #"<h3 class="film-name">\s*<a href="[^"]*/([^"/]*)"\s*title="([^"]*)""#
+        // posters sit in each card's `film-poster`, before its `film-detail`
+        let posters = Dictionary(parseItems(page).compactMap { item in item.anime.poster.map { (item.id, $0) } },
+                                 uniquingKeysWith: { first, _ in first })
         var seen = Set<String>()
         return page.components(separatedBy: "<div class=\"film-detail\">").dropFirst().compactMap { chunk in
             guard let c = chunk.captures(pattern), seen.insert(c[0]).inserted else { return nil }
-            return Anime(id: c[0], title: c[1].htmlDecoded)
+            return Anime(id: c[0], title: c[1].htmlDecoded, poster: posters[c[0]])
         }
     }
 

@@ -9,6 +9,11 @@ built for iPhone Duo with iOS 27.1 and Xcode 27.
   ani-cli uses now). Results are grouped by source, so if one site is down or asks for a
   Cloudflare check, the other's results still show. Pick a show, browse episodes and play them
   with AVPlayer (sub or dub).
+- **Home**: Continue Watching from your history, then hianime's home page: a spotlight carousel,
+  Trending, Top Airing, Most Popular, Most Favorite, Latest Completed, Latest Episodes, New,
+  Top Upcoming, the Top 10 (today / week / month) and genres, all with poster art.
+- **Browse**: every listing (Top Airing, Most Popular, Movies, TV, OVAs, ONAs, Specials, Subbed,
+  Dubbed …) and all ~90 genres as poster grids that keep loading as you scroll.
 - **History**, like ani-cli's histfile, plus resume positions for each episode and "Resume Episode N".
 - **Quality** picker (adaptive, 1080p, 720p, and so on), **subtitles** with an adjustable size,
   **AniSkip** "Skip Opening/Ending" buttons with optional auto-skip, autoplay of the next episode,
@@ -24,6 +29,11 @@ built for iPhone Duo with iOS 27.1 and Xcode 27.
   a master playlist fails it tries the embed's `backup_src`. Miruro lists several servers per
   episode: the app checks them in parallel, plays the best quality, and moves to the next server
   if playback fails (or on "Try Another Server").
+
+Home and Browse are two-pane split views: on the inner display the feed or listing sits on one
+side of the fold and the show you pick opens on the other; on the outer display they collapse
+into one stack. Poster grids keep an even number of columns, and in book pose they split into two
+mirrored halves with the hinge in the gutter.
 
 ## Built for iPhone Duo
 
@@ -46,7 +56,8 @@ The deployment target is **iOS 27.1**, the first release with `ArrangementView`,
 ```
 AniCLI/
   App/          AniApp (scenes, audio session), RootView (tabs)
-  Provider/     HiAnime and Miruro (ani-cli ports), Catalog, JS literal / HLS / WebVTT parsers, AniSkip
+  Provider/     HiAnime (+ home/category listings) and Miruro (ani-cli ports), Catalog,
+                JS literal / HLS / WebVTT parsers, AniSkip
   Networking/   SafariHTTPClient (URLSession), site addresses, Cloudflare challenge sheet
   Stores/       HistoryStore (history + resume positions), preferences
   Views/        Search, History, Detail (fold-aware grid), Player (ArrangementView), Settings

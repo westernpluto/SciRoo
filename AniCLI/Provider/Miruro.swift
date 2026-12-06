@@ -144,8 +144,20 @@ nonisolated struct Miruro: Sendable {
             guard let title = [english, romaji, titles?.string].compactMap({ $0 }).first(where: { !$0.isEmpty }) else { return nil }
             let id = "miruro:" + (anilist ?? miruroID)
             guard seen.insert(id).inserted else { return nil }
-            return Anime(id: id, title: title.htmlDecoded, source: .miruro, path: miruroID, malID: mal)
+            return Anime(id: id, title: title.htmlDecoded, source: .miruro, path: miruroID, malID: mal,
+                         poster: posterURL(in: item))
         }
+    }
+
+    /// Cover art under the names AniList-style listings use.
+    private static func posterURL(in item: JSValue) -> URL? {
+        let candidates: [String?] = [
+            item["coverImage"]?["extraLarge"]?.string, item["coverImage"]?["large"]?.string,
+            item["cover"]?["large"]?.string, item["poster"]?.string, item["cover"]?.string,
+            item["image"]?.string, item["thumbnail"]?.string,
+        ]
+        return candidates.lazy.compactMap { $0 }.compactMap { URL(string: $0) }
+            .first { $0.scheme == "https" || $0.scheme == "http" }
     }
 
     static func parseEpisodes(_ page: String) -> [Episode] {

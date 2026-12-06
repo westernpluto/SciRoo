@@ -34,16 +34,20 @@ nonisolated struct Anime: Identifiable, Hashable, Codable, Sendable {
     var path: String?
     /// MyAnimeList id, when the source lists it; AniSkip needs it.
     var malID: Int?
+    /// Cover art, when the listing it came from had one.
+    var poster: URL?
 
-    init(id: String, title: String, source: Source = .hianime, path: String? = nil, malID: Int? = nil) {
+    init(id: String, title: String, source: Source = .hianime, path: String? = nil,
+         malID: Int? = nil, poster: URL? = nil) {
         self.id = id
         self.title = title
         self.source = source
         self.path = path
         self.malID = malID
+        self.poster = poster
     }
 
-    private enum CodingKeys: String, CodingKey { case id, title, source, path, malID }
+    private enum CodingKeys: String, CodingKey { case id, title, source, path, malID, poster }
 
     /// History saved before sources existed has neither `source` nor `path`: it's hianime.
     init(from decoder: any Decoder) throws {
@@ -53,6 +57,7 @@ nonisolated struct Anime: Identifiable, Hashable, Codable, Sendable {
         source = try container.decodeIfPresent(Source.self, forKey: .source) ?? .hianime
         path = try container.decodeIfPresent(String.self, forKey: .path)
         malID = try container.decodeIfPresent(Int.self, forKey: .malID)
+        poster = try container.decodeIfPresent(URL.self, forKey: .poster)
     }
 }
 

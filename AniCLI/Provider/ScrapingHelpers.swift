@@ -31,6 +31,12 @@ nonisolated extension String {
         }
     }
 
+    /// Every match of `pattern` (for callers that need positions, not just captures).
+    func regexMatches(_ pattern: String, options: NSRegularExpression.Options = []) -> [NSTextCheckingResult] {
+        guard let regex = RegexCache.shared.regex(pattern, options: options) else { return [] }
+        return regex.matches(in: self, range: NSRange(startIndex..., in: self))
+    }
+
     /// Capture groups of every match of `pattern`.
     func allCaptures(_ pattern: String,
                      options: NSRegularExpression.Options = [.dotMatchesLineSeparators]) -> [[String]] {
