@@ -80,7 +80,7 @@ private struct HistoryRow: View {
                     .font(.body.weight(.medium))
                     .lineLimit(2)
                 HStack(spacing: 6) {
-                    Text("Episode \(entry.lastEpisode) · \(entry.mode.label)")
+                    Text("Episode \(entry.lastEpisode) · \(entry.mode.label) · \(entry.anime.source.name)")
                     Text("·")
                     Text(entry.updated, format: .relative(presentation: .named))
                 }

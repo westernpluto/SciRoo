@@ -1,29 +1,40 @@
 import Foundation
 
-/// Where the provider site currently lives. Sites like this move domains often (hianime.at now
-/// redirects to hianime.fm), so the scraper follows a permanent redirect once and remembers the
-/// new address, which saves a round trip on every later request. Settings can also set it by hand.
+/// Where each source currently lives. These sites move domains often (hianime.at now redirects
+/// to hianime.fm), so a permanent move is followed once and remembered, which saves a round trip
+/// on every later request. Settings can also set an address by hand.
 nonisolated enum SiteAddress {
-    static let defaultHost = "hianime.at"
     private static var defaults: UserDefaults { .standard }
 
-    /// The site's origin (`https://host`), always valid.
-    static var current: URL {
-        normalized(defaults.string(forKey: Prefs.siteAddress) ?? "") ?? URL(string: "https://\(defaultHost)")!
+    static func key(_ source: Source) -> String { "siteAddress.\(source.rawValue)" }
+
+    /// The source's origin (`https://host`), always valid.
+    static func current(for source: Source) -> URL {
+        normalized(defaults.string(forKey: key(source)) ?? "") ?? URL(string: "https://\(source.defaultHost)")!
     }
 
-    static var currentHost: String { current.host() ?? defaultHost }
+    static func currentHost(for source: Source) -> String {
+        current(for: source).host() ?? source.defaultHost
+    }
 
-    /// Remembers `finalURL`'s origin when a request to the current site ended up on another host.
+    /// Remembers `finalURL`'s host when a request to a source's current host ended up elsewhere.
     static func follow(from requested: URL, to finalURL: URL) {
-        guard let from = requested.host(), let to = finalURL.host(),
-              from != to, from == currentHost,
-              let origin = normalized(finalURL.absoluteString)
+        guard let from = requested.host(), let to = finalURL.host(), from != to,
+              let source = Source.allCases.first(where: { currentHost(for: $0) == from }),
+              let origin = normalized(finalURL.absoluteString), let host = origin.host()
         else { return }
-        defaults.set(origin.host() ?? to, forKey: Prefs.siteAddress)
+        defaults.set(origin.port.map { "\(host):\($0)" } ?? host, forKey: key(source))
     }
 
-    static func reset() { defaults.removeObject(forKey: Prefs.siteAddress) }
+    static func set(_ input: String, for source: Source) {
+        if let origin = normalized(input), let host = origin.host() {
+            defaults.set(origin.port.map { "\(host):\($0)" } ?? host, forKey: key(source))
+        } else {
+            reset(source)
+        }
+    }
+
+    static func reset(_ source: Source) { defaults.removeObject(forKey: key(source)) }
 
     /// Accepts `hianime.fm`, `https://hianime.fm/`, `hianime.fm/home` … and returns `https://hianime.fm`.
     static func normalized(_ input: String) -> URL? {
@@ -32,7 +43,7 @@ nonisolated enum SiteAddress {
         if !text.contains("://") { text = "https://" + text }
         guard let components = URLComponents(string: text),
               let host = components.host?.lowercased(), host.contains("."),
-              !host.contains(" ")
+              !host.contains(" "), !host.contains("%")
         else { return nil }
         var origin = URLComponents()
         origin.scheme = components.scheme == "http" ? "http" : "https"

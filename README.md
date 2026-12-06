@@ -1,11 +1,14 @@
 # AniCLI for iPhone Duo
 
-A native SwiftUI port of [ani-cli](https://github.com/pystardust/ani-cli)'s hianime scraper,
+A native SwiftUI port of [ani-cli](https://github.com/pystardust/ani-cli)'s scrapers,
 built for iPhone Duo with iOS 27.1 and Xcode 27.
 
 ## What it does
 
-- **Search** hianime, browse episodes and play them with AVPlayer (sub or dub).
+- **Two sources, searched at once**: hianime (ani-cli 5.1) and Miruro (ani-cli 5.2, the one
+  ani-cli uses now). Results are grouped by source, so if one site is down or asks for a
+  Cloudflare check, the other's results still show. Pick a show, browse episodes and play them
+  with AVPlayer (sub or dub).
 - **History**, like ani-cli's histfile, plus resume positions for each episode and "Resume Episode N".
 - **Quality** picker (adaptive, 1080p, 720p, and so on), **subtitles** with an adjustable size,
   **AniSkip** "Skip Opening/Ending" buttons with optional auto-skip, autoplay of the next episode,
@@ -17,8 +20,10 @@ built for iPhone Duo with iOS 27.1 and Xcode 27.
   shows a challenge, "Verify in Browser" clears it once, and the clearance cookie is shared with the scraper.
 - **Resilient to site moves**: hianime.at now redirects to hianime.fm. The app follows such a move
   once and remembers it, and Settings → Connection → Site lets you set the address by hand.
-- **Fallbacks**: if the ZokoAnime server fails it tries ZokoStream (its backup), and if a master
-  playlist fails it tries the embed's `backup_src`.
+- **Fallbacks**: on hianime, if the ZokoAnime server fails it tries ZokoStream (its backup), and if
+  a master playlist fails it tries the embed's `backup_src`. Miruro lists several servers per
+  episode: the app checks them in parallel, plays the best quality, and moves to the next server
+  if playback fails (or on "Try Another Server").
 
 ## Built for iPhone Duo
 
@@ -41,8 +46,8 @@ The deployment target is **iOS 27.1**, the first release with `ArrangementView`,
 ```
 AniCLI/
   App/          AniApp (scenes, audio session), RootView (tabs)
-  Provider/     HiAnime (ani-cli port), HLS master parser, WebVTT, AniSkip, scraping helpers
-  Networking/   SafariHTTPClient (URLSession), Cloudflare challenge sheet
+  Provider/     HiAnime and Miruro (ani-cli ports), Catalog, JS literal / HLS / WebVTT parsers, AniSkip
+  Networking/   SafariHTTPClient (URLSession), site addresses, Cloudflare challenge sheet
   Stores/       HistoryStore (history + resume positions), preferences
   Views/        Search, History, Detail (fold-aware grid), Player (ArrangementView), Settings
 AniCLITests/    Swift Testing suites for the scraper, HLS, WebVTT, AniSkip and history
@@ -71,14 +76,29 @@ and press Run. To run on a device, choose your team under Signing & Capabilities
 The CI IPA is unsigned. Sideload it with a tool that signs it with your Apple ID, such as
 AltStore, SideStore or Sideloadly, or re-sign it with your own certificate.
 
+## Sources
+
+ani-cli has scraped four sites. All four were checked on 2026-12-06:
+
+| ani-cli | Site | Status | In the app |
+|---|---|---|---|
+| v4.x (until July 2026) | allanime (`allmanga.to`, later `mkissa.to`) | the API keys v4.15 decrypted with are gone from the site | no |
+| v5.0 (August 2026) | `anidb.app` | every page redirects to an unrelated site | no |
+| v5.1 (September 2026) | hianime (`hianime.at` → `hianime.fm`) | works end to end | yes |
+| v5.2+ (25 November 2026) | Miruro (`miruro.cx`) | up; Cloudflare-checks datacenter IPs, so it couldn't be tested from CI | yes |
+
+Miruro's page data is a JavaScript object literal; `Provider/JSLiteral.swift` parses it rather
+than copying ani-cli's sed expressions, and `AniCLITests/MiruroTests.swift` checks the shapes
+those expressions read.
+
 ## Notes
 
-- The scraper follows the ani-cli 5.1.x hianime provider (search → episode list → ZokoAnime embed →
+- The hianime scraper follows the ani-cli 5.1.x provider (search → episode list → ZokoAnime embed →
   `window.__P` blob, base64 + XOR `otaku-embed-v1` → HLS master + VTT subtitles). If hianime
   changes its markup, compare `Provider/HiAnime.swift` with the matching ani-cli release.
 - `AniCLITests/LiveShapeTests.swift` holds trimmed responses captured from the live site on
   2026-12-06, so a failing test points at the step that changed.
-- Upstream ani-cli moved from hianime to another provider on 2026-11-25. hianime still worked
-  end to end when this was written (search → episodes → servers → embed → 360/720/1080 playlist
-  and English subtitles), but it may not stay up forever.
+- Upstream ani-cli moved from hianime to Miruro on 2026-11-25. hianime still worked end to end
+  when this was written (search → episodes → servers → embed → 360/720/1080 playlist and English
+  subtitles), but it may not stay up forever, which is why both are searched.
 - This app hosts no content. It plays what the provider site serves. Respect the laws where you live.

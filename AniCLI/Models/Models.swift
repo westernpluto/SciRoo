@@ -3,13 +3,61 @@ import Foundation
 // Value types are `nonisolated` so their Codable/Hashable conformances can be used from any
 // context (the target defaults to MainActor isolation).
 
+/// The sites the app scrapes. ani-cli has used four: allanime (v4), anidb.app (5.0), hianime (5.1)
+/// and Miruro (5.2+, current). allanime changed its API keys and anidb.app now redirects to an
+/// unrelated site, so the two that still work are offered.
+nonisolated enum Source: String, Codable, CaseIterable, Identifiable, Sendable {
+    case hianime, miruro
+
+    var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .hianime: "HiAnime"
+        case .miruro: "Miruro"
+        }
+    }
+    var defaultHost: String {
+        switch self {
+        case .hianime: "hianime.at"
+        case .miruro: "miruro.cx"
+        }
+    }
+}
+
 nonisolated struct Anime: Identifiable, Hashable, Codable, Sendable {
-    let id: String      // hianime slug, e.g. "some-show-12345"
+    /// Stable and unique across sources: the hianime slug ("some-show-12345") or
+    /// "miruro:<AniList id>" (Miruro's own ids can change, so history keys on AniList like ani-cli).
+    let id: String
     let title: String
+    var source: Source
+    /// Where the source serves the show, when that differs from `id` (Miruro's watch id).
+    var path: String?
+    /// MyAnimeList id, when the source lists it; AniSkip needs it.
+    var malID: Int?
+
+    init(id: String, title: String, source: Source = .hianime, path: String? = nil, malID: Int? = nil) {
+        self.id = id
+        self.title = title
+        self.source = source
+        self.path = path
+        self.malID = malID
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, title, source, path, malID }
+
+    /// History saved before sources existed has neither `source` nor `path`: it's hianime.
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        source = try container.decodeIfPresent(Source.self, forKey: .source) ?? .hianime
+        path = try container.decodeIfPresent(String.self, forKey: .path)
+        malID = try container.decodeIfPresent(Int.self, forKey: .malID)
+    }
 }
 
 nonisolated struct Episode: Identifiable, Hashable, Codable, Sendable {
-    let id: String      // hianime episode id
+    let id: String      // hianime episode id; the episode number on Miruro
     let number: String  // "1", "12.5", ...
 
     /// Numeric value used for ordering ("12.5" sorts between 12 and 13).
@@ -44,12 +92,26 @@ nonisolated struct SubtitleTrack: Identifiable, Hashable, Sendable {
 nonisolated struct StreamInfo: Sendable {
     let master: URL
     let variants: [StreamVariant]   // best first
-    let referer: String
+    let referer: String             // may be empty
     let subtitles: [SubtitleTrack]
-    /// MyAnimeList id carried by the embed URL; used for AniSkip intro/outro times.
+    /// MyAnimeList id (from the embed URL or the source's listing); used for AniSkip intro/outro times.
     let malID: Int?
+    /// Some Miruro servers also check `Origin`.
+    var origin: String? = nil
+    /// The server it came from, when the source names several.
+    var server: String? = nil
+    /// Other servers that answered, best first; the player moves on to them if this one fails.
+    var fallbacks: [StreamInfo] = []
 
     var subtitleURL: URL? { (subtitles.first(where: \.isDefault) ?? subtitles.first)?.url }
+
+    /// Headers the stream host expects (ani-cli passes them with `--referrer` / `-H`).
+    var httpHeaders: [String: String] {
+        var headers: [String: String] = [:]
+        if !referer.isEmpty { headers["Referer"] = referer }
+        if let origin, !origin.isEmpty { headers["Origin"] = origin }
+        return headers
+    }
 }
 
 nonisolated struct HistoryEntry: Codable, Identifiable, Hashable, Sendable {

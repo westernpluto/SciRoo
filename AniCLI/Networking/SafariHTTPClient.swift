@@ -43,10 +43,12 @@ nonisolated final class SafariHTTPClient: Sendable {
 
     /// GETs `url` and returns the body as text, the HTTP status code and the URL it ended up at
     /// after redirects.
-    func fetch(_ url: URL, referer: String? = nil, accept: String? = nil) async throws -> (body: String, status: Int, url: URL) {
+    func fetch(_ url: URL, referer: String? = nil, accept: String? = nil,
+               headers: [String: String] = [:]) async throws -> (body: String, status: Int, url: URL) {
         var request = URLRequest(url: url)
-        if let referer { request.setValue(referer, forHTTPHeaderField: "Referer") }
+        if let referer, !referer.isEmpty { request.setValue(referer, forHTTPHeaderField: "Referer") }
         if let accept { request.setValue(accept, forHTTPHeaderField: "Accept") }
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         do {
             let (data, response) = try await session.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -64,5 +66,21 @@ nonisolated final class SafariHTTPClient: Sendable {
         for cookie in storage.cookies ?? [] where host.hasSuffix(cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))) {
             storage.deleteCookie(cookie)
         }
+    }
+}
+
+/// The request every scraper makes (ani-cli's `*_curl`): Safari headers, Cloudflare and HTTP
+/// status checks, and following a site that moved to another domain.
+nonisolated enum ProviderHTTP {
+    @concurrent
+    static func fetch(_ url: URL, referer: String? = nil,
+                      headers: [String: String] = [:]) async throws -> (body: String, url: URL) {
+        let (body, code, finalURL) = try await SafariHTTPClient.shared.fetch(url, referer: referer, headers: headers)
+        if body.range(of: "<title>Just a moment", options: .caseInsensitive) != nil {
+            throw ProviderError.cloudflare
+        }
+        guard (200..<300).contains(code) else { throw ProviderError.http(code) }
+        SiteAddress.follow(from: url, to: finalURL)
+        return (body, finalURL)
     }
 }

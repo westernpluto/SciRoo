@@ -138,6 +138,24 @@ final class PlayerModel {
     func previous() { play(at: index - 1) }
     func retry() { load(resume: true) }
 
+    /// Other servers the source offered for this episode (Miruro lists several).
+    var canSwitchServer: Bool { !(stream?.fallbacks.isEmpty ?? true) }
+
+    /// Moves to the next server, keeping the position. Returns false when there's none left.
+    @discardableResult
+    func switchServer() -> Bool {
+        guard let current = stream, var next = current.fallbacks.first else { return false }
+        next.fallbacks = Array(current.fallbacks.dropFirst())
+        let position = currentTime
+        itemObservers.removeAll()
+        player.replaceCurrentItem(with: nil)
+        pendingSeek = position > 5 ? position : nil
+        phase = .loading
+        begin(next, episode: episode, switchingServer: true)
+        flash("Switched to \(next.server ?? "another server")")
+        return true
+    }
+
     /// Sub ↔ dub keeps the current position: it's the same episode.
     func switchMode(to newMode: AudioMode) {
         guard newMode != mode else { return }
@@ -182,7 +200,7 @@ final class PlayerModel {
 
         loadTask = Task { [weak self] in
             do {
-                let info = try await HiAnime.shared.stream(for: episode, mode: mode)
+                let info = try await Catalog.stream(for: episode, of: anime, mode: mode)
                 guard let self, !Task.isCancelled else { return }
                 self.begin(info, episode: episode)
             } catch is CancellationError {
@@ -194,12 +212,14 @@ final class PlayerModel {
         }
     }
 
-    private func begin(_ info: StreamInfo, episode: Episode) {
+    private func begin(_ info: StreamInfo, episode: Episode, switchingServer: Bool = false) {
         stream = info
-        // The stream host checks the referer (ani-cli passes the embed origin with `-e`/--referrer).
+        // The stream host checks the referer, and some Miruro servers the origin too
+        // (ani-cli passes them with `--referrer` / `-H`). AVPlayer sends them for every
+        // playlist and segment request of the asset.
         let options: [String: Any] = [
-            "AVURLAssetHTTPHeaderFieldsKey": ["Referer": info.referer],
-            AVURLAssetHTTPUserAgentKey: HiAnime.userAgent,
+            "AVURLAssetHTTPHeaderFieldsKey": info.httpHeaders,
+            AVURLAssetHTTPUserAgentKey: SafariHTTPClient.userAgent,
         ]
         let asset = AVURLAsset(url: info.master, options: options)
         let item = AVPlayerItem(asset: asset)
@@ -210,7 +230,7 @@ final class PlayerModel {
 
         history.record(anime, episode: episode, mode: mode)
         loadSubtitles(for: info)
-        loadSkipTimes(for: info, episode: episode)
+        if !switchingServer { loadSkipTimes(for: info, episode: episode) }
     }
 
     private func observe(_ item: AVPlayerItem) {
@@ -227,7 +247,8 @@ final class PlayerModel {
         NotificationCenter.default.publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification, object: item)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                self?.phase = .failed(.network("The stream stopped unexpectedly"))
+                guard let self, !self.switchServer() else { return }
+                self.phase = .failed(.network("The stream stopped unexpectedly"))
             }
             .store(in: &itemObservers)
     }
@@ -250,6 +271,8 @@ final class PlayerModel {
             }
             updateNowPlaying()
         case .failed:
+            // another server may still work: move on before giving up
+            guard !switchServer() else { return }
             phase = .failed(.network(item.error?.localizedDescription ?? "Playback failed"))
         default:
             break

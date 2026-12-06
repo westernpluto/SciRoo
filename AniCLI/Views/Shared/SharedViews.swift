@@ -4,7 +4,7 @@ nonisolated enum LoadPhase: Equatable, Sendable {
     case idle, loading, loaded, failed(ProviderError)
 }
 
-extension ProviderError {
+nonisolated extension ProviderError {
     init(_ error: any Error) {
         self = (error as? ProviderError) ?? .network(error.localizedDescription)
     }
@@ -13,6 +13,7 @@ extension ProviderError {
 /// Error state with a one-tap path through a Cloudflare interstitial.
 struct ErrorStateView: View {
     let error: ProviderError
+    let source: Source
     var retry: () -> Void
     @State private var showChallenge = false
 
@@ -21,7 +22,7 @@ struct ErrorStateView: View {
             Label(error == .cloudflare ? "Verification Needed" : "Something Went Wrong",
                   systemImage: error == .cloudflare ? "checkmark.shield" : "exclamationmark.triangle")
         } description: {
-            Text(error.localizedDescription)
+            Text("\(source.name): \(error.localizedDescription)")
         } actions: {
             if error == .cloudflare {
                 Button("Verify in Browser", systemImage: "checkmark.shield") { showChallenge = true }
@@ -31,7 +32,39 @@ struct ErrorStateView: View {
                 .buttonStyle(.glass)
         }
         .sheet(isPresented: $showChallenge) {
-            CloudflareChallengeView(onSolved: retry)
+            CloudflareChallengeView(source: source, onSolved: retry)
+        }
+    }
+}
+
+/// One source's failure inside a list that also shows other sources' results.
+struct SourceErrorRow: View {
+    let source: Source
+    let error: ProviderError
+    var retry: () -> Void
+    @State private var showChallenge = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(error == .cloudflare ? "\(source.name) wants a quick check" : "\(source.name) didn’t answer",
+                  systemImage: error == .cloudflare ? "checkmark.shield" : "exclamationmark.triangle")
+                .font(.subheadline.weight(.semibold))
+            Text(error.localizedDescription)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            HStack {
+                if error == .cloudflare {
+                    Button("Verify", systemImage: "checkmark.shield") { showChallenge = true }
+                        .buttonStyle(.glassProminent)
+                }
+                Button("Retry", systemImage: "arrow.clockwise", action: retry)
+                    .buttonStyle(.glass)
+            }
+            .controlSize(.small)
+        }
+        .padding(.vertical, 4)
+        .sheet(isPresented: $showChallenge) {
+            CloudflareChallengeView(source: source, onSolved: retry)
         }
     }
 }

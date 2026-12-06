@@ -22,14 +22,13 @@ nonisolated struct HiAnime: Sendable {
     /// Used by the scraper and by AVPlayer for the video stream (one consistent browser identity).
     static let userAgent = SafariHTTPClient.userAgent
     /// The site's current origin; follows domain moves (see `SiteAddress`).
-    static var base: URL { SiteAddress.current }
+    static var base: URL { SiteAddress.current(for: .hianime) }
 
     /// Embed servers whose player page uses the `window.__P` format, in the order to try them.
     /// ZokoStream is ZokoAnime's backup (`?s=backup`) and also lists a fallback master playlist.
     static let supportedServers = ["ZokoAnime", "ZokoStream"]
 
     var base: URL { Self.base }
-    private var client: SafariHTTPClient { .shared }
 
     // hianime_curl
     @concurrent
@@ -40,13 +39,7 @@ nonisolated struct HiAnime: Sendable {
     /// Like `get`, plus the URL the response came from (relative playlist entries resolve against it).
     @concurrent
     func fetch(_ url: URL, referer: String? = nil) async throws -> (body: String, url: URL) {
-        let (body, code, finalURL) = try await client.fetch(url, referer: referer)
-        if body.range(of: "<title>Just a moment", options: .caseInsensitive) != nil {
-            throw ProviderError.cloudflare
-        }
-        guard (200..<300).contains(code) else { throw ProviderError.http(code) }
-        SiteAddress.follow(from: url, to: finalURL)
-        return (body, finalURL)
+        try await ProviderHTTP.fetch(url, referer: referer)
     }
 
     // hianime_search

@@ -279,6 +279,11 @@ private struct PlayerOptions: View {
                 Toggle("Zoom to Fill", systemImage: "arrow.up.left.and.arrow.down.right", isOn: Binding(
                     get: { model.videoFill },
                     set: { model.videoFill = $0 }))
+                if model.canSwitchServer {
+                    Button("Try Another Server", systemImage: "arrow.triangle.2.circlepath") {
+                        model.switchServer()
+                    }
+                }
             } label: {
                 Label("Playback Options (\(model.qualityLabel))", systemImage: "gearshape")
             }
@@ -415,7 +420,7 @@ private struct PlayerErrorCard: View {
         .frame(maxWidth: 420)
         .glassEffect(in: .rect(cornerRadius: 24))
         .sheet(isPresented: $showChallenge) {
-            CloudflareChallengeView { model.retry() }
+            CloudflareChallengeView(source: model.anime.source) { model.retry() }
         }
     }
 }

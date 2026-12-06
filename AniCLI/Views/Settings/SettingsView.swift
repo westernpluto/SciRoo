@@ -8,10 +8,7 @@ struct SettingsView: View {
     @AppStorage(Prefs.autoplayNext) private var autoplayNext = true
     @AppStorage(Prefs.showSkipButtons) private var showSkipButtons = true
     @AppStorage(Prefs.autoSkipIntros) private var autoSkipIntros = false
-    @AppStorage(Prefs.siteAddress) private var siteAddress = ""
-    @State private var siteDraft = ""
-    @State private var showChallenge = false
-    @State private var cookiesCleared = false
+    @AppStorage(Prefs.preferredSource) private var preferredSource: Source = .hianime
 
     private var version: String {
         let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
@@ -62,37 +59,22 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    LabeledContent("Site") {
-                        TextField(SiteAddress.defaultHost, text: $siteDraft)
-                            .multilineTextAlignment(.trailing)
-                            .keyboardType(.URL)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .submitLabel(.done)
-                            .onSubmit(applySiteDraft)
-                    }
-                    if !siteAddress.isEmpty {
-                        Button("Use Default Site", systemImage: "arrow.uturn.backward") {
-                            SiteAddress.reset()
-                            siteDraft = ""
-                        }
-                    }
-                    Button("Verify in Browser", systemImage: "checkmark.shield") { showChallenge = true }
-                    Button("Reset Site Cookies", systemImage: "trash", role: .destructive) {
-                        SafariHTTPClient.clearCookies(for: SiteAddress.currentHost)
-                        cookiesCleared = true
+                    Picker("Show First", selection: $preferredSource) {
+                        ForEach(Source.allCases) { Text($0.name).tag($0) }
                     }
                 } header: {
-                    Text("Connection")
+                    Text("Sources")
                 } footer: {
-                    Text(cookiesCleared
-                         ? "Cookies cleared."
-                         : "The app follows the site when it moves to a new domain. If it shows a Cloudflare check, verify once here: the app uses the same Safari network stack, so the clearance carries over.")
+                    Text("Searches run on every source at once. ani-cli has used allanime, anidb.app, hianime and Miruro; allanime and anidb.app no longer work, so the other two are offered.")
+                }
+
+                ForEach(Source.allCases) { source in
+                    SourceConnectionSection(source: source)
                 }
 
                 Section {
                     LabeledContent("Version", value: version)
-                    LabeledContent("Provider", value: SiteAddress.currentHost)
+                    LabeledContent("Sources", value: Source.allCases.map { SiteAddress.currentHost(for: $0) }.formatted())
                 } header: {
                     Text("About")
                 } footer: {
@@ -100,20 +82,59 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
-            .sheet(isPresented: $showChallenge) {
-                CloudflareChallengeView(onSolved: {})
-            }
-            .onAppear { siteDraft = siteAddress }
-            .onChange(of: siteAddress) { _, newValue in siteDraft = newValue }
         }
     }
+}
 
-    private func applySiteDraft() {
-        if let origin = SiteAddress.normalized(siteDraft), let host = origin.host() {
-            siteAddress = origin.port.map { "\(host):\($0)" } ?? host
-        } else {
-            SiteAddress.reset()
+/// Address, Cloudflare verification and cookies for one source.
+private struct SourceConnectionSection: View {
+    let source: Source
+    @AppStorage private var siteAddress: String
+    @State private var siteDraft = ""
+    @State private var showChallenge = false
+    @State private var cookiesCleared = false
+
+    init(source: Source) {
+        self.source = source
+        _siteAddress = AppStorage(wrappedValue: "", SiteAddress.key(source))
+    }
+
+    var body: some View {
+        Section {
+            LabeledContent("Site") {
+                TextField(source.defaultHost, text: $siteDraft)
+                    .multilineTextAlignment(.trailing)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .onSubmit {
+                        SiteAddress.set(siteDraft, for: source)
+                        siteDraft = siteAddress
+                    }
+            }
+            if !siteAddress.isEmpty {
+                Button("Use Default Site", systemImage: "arrow.uturn.backward") {
+                    SiteAddress.reset(source)
+                    siteDraft = ""
+                }
+            }
+            Button("Verify in Browser", systemImage: "checkmark.shield") { showChallenge = true }
+            Button("Reset Site Cookies", systemImage: "trash", role: .destructive) {
+                SafariHTTPClient.clearCookies(for: SiteAddress.currentHost(for: source))
+                cookiesCleared = true
+            }
+        } header: {
+            Text(source.name)
+        } footer: {
+            Text(cookiesCleared
+                 ? "Cookies cleared."
+                 : "Follows the site when it moves to a new domain. If it shows a Cloudflare check, verify once here: the app uses the same Safari network stack, so the clearance carries over.")
         }
-        siteDraft = siteAddress
+        .sheet(isPresented: $showChallenge) {
+            CloudflareChallengeView(source: source, onSolved: {})
+        }
+        .onAppear { siteDraft = siteAddress }
+        .onChange(of: siteAddress) { _, newValue in siteDraft = newValue }
     }
 }

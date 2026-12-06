@@ -1,17 +1,18 @@
 import SwiftUI
 import WebKit
 
-/// When hianime answers with a Cloudflare interstitial, the person can clear it here once.
+/// When a source answers with a Cloudflare interstitial, the person can clear it here once.
 /// The web view uses the scraper's exact user agent on the same device (same IP and TLS stack),
 /// so the `cf_clearance` cookie it earns is valid for `SafariHTTPClient` too.
 struct CloudflareChallengeView: View {
+    let source: Source
     var onSolved: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var isLoading = true
 
     var body: some View {
         NavigationStack {
-            ChallengeWebView(url: HiAnime.base, isLoading: $isLoading) {
+            ChallengeWebView(url: SiteAddress.current(for: source), isLoading: $isLoading) {
                 onSolved()
                 dismiss()
             }
@@ -21,7 +22,7 @@ struct CloudflareChallengeView: View {
                     ProgressView().padding().glassEffect()
                 }
             }
-            .navigationTitle("Verify You’re Human")
+            .navigationTitle("Verify for \(source.name)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -43,7 +44,7 @@ private struct ChallengeWebView: UIViewRepresentable {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         let webView = WKWebView(frame: .zero, configuration: configuration)
-        webView.customUserAgent = HiAnime.userAgent
+        webView.customUserAgent = SafariHTTPClient.userAgent
         webView.navigationDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = false
         webView.load(URLRequest(url: url))

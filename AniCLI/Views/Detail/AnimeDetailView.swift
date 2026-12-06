@@ -54,10 +54,10 @@ struct AnimeDetailView: View {
         if episodes.isEmpty {
             switch phase {
             case .failed(let error):
-                ErrorStateView(error: error) { reloadToken += 1 }
+                ErrorStateView(error: error, source: anime.source) { reloadToken += 1 }
             case .loaded:
                 ContentUnavailableView("No Episodes", systemImage: "film.stack",
-                                       description: Text("hianime doesn’t list any episodes for this title yet."))
+                                       description: Text("\(anime.source.name) doesn’t list any episodes for this title yet."))
             case .idle, .loading:
                 ProgressView("Loading episodes…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -79,7 +79,7 @@ struct AnimeDetailView: View {
                     Text(anime.title)
                         .font(.title2.bold())
                         .lineLimit(3)
-                    Text(episodes.count == 1 ? "1 episode" : "\(episodes.count) episodes")
+                    Text("\(episodes.count == 1 ? "1 episode" : "\(episodes.count) episodes") · \(anime.source.name)")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -149,7 +149,7 @@ struct AnimeDetailView: View {
     private func load() async {
         if episodes.isEmpty { phase = .loading }
         do {
-            let list = try await HiAnime.shared.episodes(for: anime)
+            let list = try await Catalog.episodes(for: anime)
             episodes = list
             phase = .loaded
         } catch is CancellationError {

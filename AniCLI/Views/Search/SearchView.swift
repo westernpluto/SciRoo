@@ -1,17 +1,31 @@
 import SwiftUI
 
+/// What one source answered for the current search.
+nonisolated enum SourceOutcome: Equatable, Sendable {
+    case loading
+    case loaded([Anime])
+    case failed(ProviderError)
+}
+
 struct SearchView: View {
     @Environment(HistoryStore.self) private var history
     @State private var query = ""
     @State private var submittedQuery = ""
-    @State private var results: [Anime] = []
-    @State private var phase: LoadPhase = .idle
+    @State private var outcomes: [Source: SourceOutcome] = [:]
     @State private var selection: Anime?
     @State private var searchTask: Task<Void, Never>?
     @AppStorage(Prefs.recentSearches) private var recentStorage = ""
+    @AppStorage(Prefs.searchScope) private var scope = "all"
+    @AppStorage(Prefs.preferredSource) private var preferredSource: Source = .hianime
 
     private var recents: [String] {
         recentStorage.split(separator: "\n").map(String.init)
+    }
+
+    /// The preferred source first; the scope bar can narrow it to one.
+    private var visibleSources: [Source] {
+        if let only = Source(rawValue: scope) { return [only] }
+        return [preferredSource] + Source.allCases.filter { $0 != preferredSource }
     }
 
     var body: some View {
@@ -21,6 +35,12 @@ struct SearchView: View {
             sidebar
                 .navigationTitle("Search")
                 .searchable(text: $query, prompt: "Anime title")
+                .searchScopes($scope) {
+                    Text("All").tag("all")
+                    ForEach(Source.allCases) { source in
+                        Text(source.name).tag(source.rawValue)
+                    }
+                }
                 .searchSuggestions {
                     if query.isEmpty {
                         ForEach(recents, id: \.self) { recent in
@@ -36,57 +56,86 @@ struct SearchView: View {
                     .id(selection.id)
             } else {
                 ContentUnavailableView("Pick a Show", systemImage: "play.rectangle.on.rectangle",
-                                       description: Text("Search hianime, then choose a title to see its episodes."))
+                                       description: Text("Search \(Source.allCases.map(\.name).formatted()), then choose a title to see its episodes."))
             }
         }
     }
 
     @ViewBuilder
     private var sidebar: some View {
-        switch phase {
-        case .idle:
-            if recents.isEmpty {
-                ContentUnavailableView("Search Anime", systemImage: "magnifyingglass",
-                                       description: Text("Find a show by title, then pick an episode."))
-            } else {
-                List {
-                    Section("Recent Searches") {
-                        ForEach(recents, id: \.self) { recent in
-                            Button {
-                                query = recent
-                                submit(recent)
-                            } label: {
-                                Label(recent, systemImage: "clock.arrow.circlepath")
+        if submittedQuery.isEmpty || outcomes.isEmpty {
+            idleState
+        } else if visibleSources.allSatisfy({ isEmptyResult(outcomes[$0]) }) {
+            ContentUnavailableView.search(text: submittedQuery)
+        } else if visibleSources.count == 1, let source = visibleSources.first,
+                  case .failed(let error)? = outcomes[source] {
+            ErrorStateView(error: error, source: source) { submit(submittedQuery) }
+        } else {
+            List(selection: $selection) {
+                ForEach(visibleSources) { source in
+                    Section {
+                        switch outcomes[source] {
+                        case .loading, nil:
+                            HStack(spacing: 10) {
+                                ProgressView()
+                                Text("Searching \(source.name)…").foregroundStyle(.secondary)
                             }
-                            .foregroundStyle(.primary)
+                        case .failed(let error):
+                            SourceErrorRow(source: source, error: error) { retry(source) }
+                        case .loaded(let list) where list.isEmpty:
+                            Text("No matches on \(source.name).")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        case .loaded(let list):
+                            ForEach(list) { anime in
+                                NavigationLink(value: anime) {
+                                    AnimeRow(anime: anime, detail: historyDetail(for: anime))
+                                }
+                                .contextMenu {
+                                    OpenInNewWindowButton(anime: anime)
+                                }
+                            }
                         }
-                        .onDelete { offsets in
-                            var list = recents
-                            list.remove(atOffsets: offsets)
-                            recentStorage = list.joined(separator: "\n")
+                    } header: {
+                        if visibleSources.count > 1 {
+                            Text(source.name)
                         }
-                    }
-                }
-            }
-        case .loading:
-            ProgressView("Searching…")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .failed(let error):
-            ErrorStateView(error: error) { submit(submittedQuery) }
-        case .loaded:
-            if results.isEmpty {
-                ContentUnavailableView.search(text: submittedQuery)
-            } else {
-                List(results, selection: $selection) { anime in
-                    NavigationLink(value: anime) {
-                        AnimeRow(anime: anime, detail: historyDetail(for: anime))
-                    }
-                    .contextMenu {
-                        OpenInNewWindowButton(anime: anime)
                     }
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private var idleState: some View {
+        if recents.isEmpty {
+            ContentUnavailableView("Search Anime", systemImage: "magnifyingglass",
+                                   description: Text("Find a show by title on \(Source.allCases.map(\.name).formatted()), then pick an episode."))
+        } else {
+            List {
+                Section("Recent Searches") {
+                    ForEach(recents, id: \.self) { recent in
+                        Button {
+                            query = recent
+                            submit(recent)
+                        } label: {
+                            Label(recent, systemImage: "clock.arrow.circlepath")
+                        }
+                        .foregroundStyle(.primary)
+                    }
+                    .onDelete { offsets in
+                        var list = recents
+                        list.remove(atOffsets: offsets)
+                        recentStorage = list.joined(separator: "\n")
+                    }
+                }
+            }
+        }
+    }
+
+    private func isEmptyResult(_ outcome: SourceOutcome?) -> Bool {
+        guard case .loaded(let list)? = outcome else { return false }
+        return list.isEmpty
     }
 
     private func historyDetail(for anime: Anime) -> String? {
@@ -94,25 +143,44 @@ struct SearchView: View {
         return "Watched up to episode \(entry.lastEpisode) · \(entry.mode.label)"
     }
 
+    /// Searches every source at once; each section fills in as its source answers.
     private func submit(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         submittedQuery = trimmed
         remember(trimmed)
         searchTask?.cancel()
-        phase = .loading
+        outcomes = Dictionary(uniqueKeysWithValues: Source.allCases.map { ($0, SourceOutcome.loading) })
         searchTask = Task {
-            do {
-                let found = try await HiAnime.shared.search(trimmed)
-                guard !Task.isCancelled else { return }
-                results = found
-                phase = .loaded
-            } catch is CancellationError {
-                // superseded by a newer search
-            } catch {
-                guard !Task.isCancelled else { return }
-                phase = .failed(ProviderError(error))
+            await withTaskGroup(of: (Source, SourceOutcome).self) { group in
+                for source in Source.allCases {
+                    group.addTask { (source, await Self.outcome(of: trimmed, in: source)) }
+                }
+                for await (source, outcome) in group {
+                    guard !Task.isCancelled else { return }
+                    outcomes[source] = outcome
+                }
             }
+        }
+    }
+
+    private func retry(_ source: Source) {
+        let text = submittedQuery
+        guard !text.isEmpty else { return }
+        outcomes[source] = .loading
+        Task {
+            let outcome = await Self.outcome(of: text, in: source)
+            guard text == submittedQuery else { return }
+            outcomes[source] = outcome
+        }
+    }
+
+    @concurrent
+    private static func outcome(of query: String, in source: Source) async -> SourceOutcome {
+        do {
+            return .loaded(try await Catalog.search(query, in: source))
+        } catch {
+            return .failed(ProviderError(error))
         }
     }
 

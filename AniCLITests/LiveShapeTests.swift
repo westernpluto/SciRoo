@@ -170,20 +170,28 @@ struct SiteAddressTests {
     }
 
     @Test func followsAMoveFromTheCurrentHostOnly() throws {
-        SiteAddress.reset()
-        defer { SiteAddress.reset() }
-        #expect(SiteAddress.currentHost == SiteAddress.defaultHost)
+        for source in Source.allCases { SiteAddress.reset(source) }
+        defer { for source in Source.allCases { SiteAddress.reset(source) } }
+        #expect(SiteAddress.currentHost(for: .hianime) == "hianime.at")
+        #expect(SiteAddress.currentHost(for: .miruro) == "miruro.cx")
 
-        // a CDN redirect elsewhere doesn't move the site
+        // a CDN redirect elsewhere doesn't move any source
         let cdn = try #require(URL(string: "https://cdn.example.com/a"))
         let otherCDN = try #require(URL(string: "https://cdn2.example.com/a"))
         SiteAddress.follow(from: cdn, to: otherCDN)
-        #expect(SiteAddress.currentHost == "hianime.at")
+        #expect(SiteAddress.currentHost(for: .hianime) == "hianime.at")
 
         let old = try #require(URL(string: "https://hianime.at/search?keyword=x"))
         let moved = try #require(URL(string: "https://hianime.fm/search?keyword=x"))
         SiteAddress.follow(from: old, to: moved)
-        #expect(SiteAddress.current.absoluteString == "https://hianime.fm")
+        #expect(SiteAddress.current(for: .hianime).absoluteString == "https://hianime.fm")
         #expect(HiAnime.base.host() == "hianime.fm")
+        // only the source that moved
+        #expect(SiteAddress.currentHost(for: .miruro) == "miruro.cx")
+
+        SiteAddress.set("https://miruro.example:8443/home", for: .miruro)
+        #expect(Miruro.base.absoluteString == "https://miruro.example:8443")
+        SiteAddress.set("", for: .miruro)
+        #expect(Miruro.base.absoluteString == "https://miruro.cx")
     }
 }
