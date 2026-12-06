@@ -1,4 +1,4 @@
-name: iOS · Xcode 27 · iPhone Duo
+name: SciRoo · Xcode 27 · iPhone Duo
 
 on:
   push:
@@ -7,6 +7,15 @@ on:
     paths-ignore: ["**/*.md", "LICENSE"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Publish a release with this version (e.g. 1.0.0). Leave empty to only build."
+        required: false
+        default: ""
+      notes:
+        description: "What's new (shown in AltStore)"
+        required: false
+        default: ""
 
 concurrency:
   group: ios-${{ github.ref }}
@@ -16,9 +25,9 @@ permissions:
   contents: read
 
 env:
-  PROJECT: AniCLI.xcodeproj
-  SCHEME: AniCLI
-  BUNDLE_ID: dev.anicli.AniCLI
+  PROJECT: SciRoo.xcodeproj
+  SCHEME: SciRoo
+  BUNDLE_ID: dev.sciroo.SciRoo
 
 jobs:
   build:
@@ -28,9 +37,34 @@ jobs:
     timeout-minutes: 45
     env:
       DERIVED_DATA: ${{ github.workspace }}/build/DerivedData
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - name: Check out
         uses: actions/checkout@v5
+
+      - name: Version
+        id: version
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          set -euo pipefail
+          # A release version comes from a v* tag or the "Run workflow" field; the build number
+          # is the run number, so every build AltStore sees is newer than the last.
+          version=""
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          elif [ -n "${INPUT_VERSION:-}" ]; then
+            version="${INPUT_VERSION#v}"
+          fi
+          if [ -n "$version" ] && ! [[ "$version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
+            echo "::error::Version '$version' should look like 1.0 or 1.0.0"; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=${version:+v$version}" >> "$GITHUB_OUTPUT"
+          echo "build=$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "Version: ${version:-(project default)}, build $GITHUB_RUN_NUMBER"
 
       - name: Select the newest Xcode 27
         run: |
@@ -77,48 +111,26 @@ jobs:
         run: |
           set -euo pipefail
           UDID="${{ steps.sim.outputs.udid }}"
-          APP="$DERIVED_DATA/Build/Products/Debug-iphonesimulator/AniCLI.app"
+          APP="$DERIVED_DATA/Build/Products/Debug-iphonesimulator/SciRoo.app"
           xcrun simctl boot "$UDID" 2>/dev/null || true
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 || true
           xcrun simctl install "$UDID" "$APP"
 
-          # Record what this simulator can do (displays, posture controls) for later runs.
-          {
-            echo "== simctl io help"; xcrun simctl help io 2>&1 || true
-            echo "== simctl ui help"; xcrun simctl help ui 2>&1 || true
-          } > build/simctl-help.log
-          grep -i -E 'display|posture|fold|hinge' build/simctl-help.log || true
-
-          # iPhone Duo has two displays (outer "LCD", inner "LCD-1"): capture each one.
-          # simctl lists them, as "--display=N  NAME (...) WxH", when no display is given.
+          # iPhone Duo has two displays (outer "LCD", inner "LCD-1"); the simulator boots folded,
+          # so the app is on the outer one. simctl lists the displays, as
+          # "--display=N  NAME (...) WxH", when none is given.
           displays="$(xcrun simctl io "$UDID" screenshot /tmp/probe.png 2>&1 | sed -n 's/.*--display=\([0-9][0-9]*\)[[:space:]]*\([A-Za-z0-9-]*\).*/\1:\2/p' || true)"
-          echo "Displays: ${displays:-single}"
+          echo "Displays:" $displays
+          outer="$(echo "$displays" | sed -n 's/^\([0-9]*\):LCD$/\1/p')"
 
           for appearance in light dark; do
             xcrun simctl ui "$UDID" appearance "$appearance" || true
             xcrun simctl terminate "$UDID" "$BUNDLE_ID" 2>/dev/null || true
             xcrun simctl launch "$UDID" "$BUNDLE_ID"
             sleep 8
-            if [ -z "$displays" ]; then
-              xcrun simctl io "$UDID" screenshot "build/iphone-duo-$appearance.png"
-            else
-              for entry in $displays; do
-                id="${entry%%:*}"
-                case "${entry#*:}" in
-                  LCD) name=outer ;;     # 1398x2034
-                  LCD-1) name=inner ;;   # 2007x2853
-                  *) name="$(echo "${entry#*:}" | tr '[:upper:]' '[:lower:]')" ;;
-                esac
-                xcrun simctl io "$UDID" screenshot --display="$id" "build/iphone-duo-$name-$appearance.png" \
-                  || echo "::warning::Could not capture display $id ($name)"
-              done
-            fi
+            xcrun simctl io "$UDID" screenshot ${outer:+--display="$outer"} "build/iphone-duo-outer-$appearance.png"
           done
-          # The simulator boots folded, outer display on. Powering the inner panel with
-          # `simctl io screenConfig` doesn't move the app onto it (tried), so the unfolded
-          # layout needs the Simulator app's Device menu. List simctl's commands for later.
-          xcrun simctl help >> build/simctl-help.log 2>&1 || true
           ls -la build/iphone-duo-*.png
           # The app must still be running (no launch crash).
           # (capture first: `grep -q` stops reading early, and pipefail turns that into exit 141)
@@ -127,13 +139,17 @@ jobs:
           echo "App launched and stayed up on iPhone Duo."
 
       - name: Archive for device (Release, unsigned)
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD: ${{ steps.version.outputs.build }}
         run: |
           set -o pipefail
           xcodebuild archive \
             -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
             -destination "generic/platform=iOS" \
-            -archivePath build/AniCLI.xcarchive \
+            -archivePath build/SciRoo.xcarchive \
             -derivedDataPath "$DERIVED_DATA" \
+            ${VERSION:+MARKETING_VERSION="$VERSION"} CURRENT_PROJECT_VERSION="$BUILD" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             2>&1 | tee build/archive.log | xcbeautify --renderer github-actions
 
@@ -142,25 +158,26 @@ jobs:
           set -euo pipefail
           cd build
           rm -rf Payload && mkdir Payload
-          cp -R AniCLI.xcarchive/Products/Applications/AniCLI.app Payload/
-          zip -qry AniCLI-unsigned.ipa Payload
-          INFO=Payload/AniCLI.app/Info.plist
+          cp -R SciRoo.xcarchive/Products/Applications/SciRoo.app Payload/
+          zip -qry SciRoo.ipa Payload
+          INFO=Payload/SciRoo.app/Info.plist
           {
-            echo "### AniCLI for iPhone Duo"
+            echo "### SciRoo for iPhone Duo"
             echo "| | |"
             echo "|-|-|"
+            echo "| Version | $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INFO") ($(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$INFO")) |"
+            echo "| Bundle id | $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$INFO") |"
             echo "| Xcode | $(xcodebuild -version | head -n 1) |"
             echo "| SDK | $(/usr/libexec/PlistBuddy -c 'Print :DTSDKName' "$INFO") |"
             echo "| Minimum iOS | $(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$INFO") |"
-            echo "| Device family | $(/usr/libexec/PlistBuddy -c 'Print :UIDeviceFamily:0' "$INFO") (iPhone) |"
-            echo "| IPA size | $(du -h AniCLI-unsigned.ipa | cut -f1) |"
+            echo "| IPA size | $(du -h SciRoo.ipa | cut -f1) |"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: AniCLI-unsigned-ipa
-          path: build/AniCLI-unsigned.ipa
+          name: SciRoo-ipa
+          path: build/SciRoo.ipa
           if-no-files-found: error
 
       - name: Upload screenshots
@@ -182,19 +199,57 @@ jobs:
           if-no-files-found: ignore
 
   release:
-    name: Publish release
-    if: startsWith(github.ref, 'refs/tags/v')
+    name: Publish release and AltStore source
+    if: needs.build.outputs.tag != ''
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.build.outputs.tag }}
+      VERSION: ${{ needs.build.outputs.version }}
+      NOTES: ${{ github.event.inputs.notes }}
     steps:
+      - name: Check out
+        uses: actions/checkout@v5
+
       - uses: actions/download-artifact@v4
         with:
-          name: AniCLI-unsigned-ipa
-      - name: Create GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
+          name: SciRoo-ipa
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: iphone-duo-screenshots
+          path: shots
+
+      - name: Build the AltStore source
         run: |
-          gh release create "$GITHUB_REF_NAME" AniCLI-unsigned.ipa \
-            --repo "$GITHUB_REPOSITORY" --title "AniCLI $GITHUB_REF_NAME" --generate-notes
+          set -euo pipefail
+          # keep the version history from the current source, if there is one
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern altsource.json --output previous.json 2>/dev/null \
+            || echo "No earlier source; starting a new one."
+          cp SciRoo/Assets.xcassets/AppIcon.appiconset/AppIcon.png icon.png
+          shots=()
+          n=1
+          for appearance in light dark; do
+            file="shots/iphone-duo-outer-$appearance.png"
+            [ -f "$file" ] || continue
+            cp "$file" "screenshot-$n.png"
+            shots+=(--screenshot "screenshot-$n.png:1398x2034")
+            n=$((n + 1))
+          done
+          python3 scripts/altsource.py --ipa SciRoo.ipa --repo "$GITHUB_REPOSITORY" --tag "$TAG" \
+            --previous previous.json --notes "$NOTES" "${shots[@]}" --out altsource.json
+          cat altsource.json
+
+      - name: Create the GitHub release
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" SciRoo.ipa altsource.json icon.png screenshot-*.png \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "SciRoo $VERSION" \
+            --notes "${NOTES:-SciRoo $VERSION}" --latest
+          {
+            echo "### Released SciRoo $VERSION"
+            echo "AltStore / SideStore source: https://github.com/$GITHUB_REPOSITORY/releases/latest/download/altsource.json"
+          } >> "$GITHUB_STEP_SUMMARY"

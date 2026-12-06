@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import AniCLI
+@testable import SciRoo
 
 /// hianime's home page and a genre listing, captured on 2026-12-06 and trimmed to a few real
 /// items per section (markup unchanged).

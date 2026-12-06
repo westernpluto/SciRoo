@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import AniCLI
+@testable import SciRoo
 
 /// Miruro inlines its data as a JavaScript object literal (SvelteKit + devalue). These fixtures
 /// follow the shape ani-cli 5.2.1's sed expressions read (`items:[…],entityItems:`,

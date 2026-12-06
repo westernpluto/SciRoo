@@ -7,55 +7,55 @@
 	objects = {
 
 /* Begin PBXContainerItemProxy section */
-		54F1FA9CEF4DD0E42D9C2F6A /* PBXContainerItemProxy */ = {
+		DC3F7F6FB7F70AD2C35DBBC6 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
-			containerPortal = 48A53C7A15DFFFC8AA4E7F5A /* Project object */;
+			containerPortal = 8B22C589FAA40B3FF24C4B0E /* Project object */;
 			proxyType = 1;
-			remoteGlobalIDString = 322966306E91B6712FE51BD2;
-			remoteInfo = AniCLI;
+			remoteGlobalIDString = 81CB8419F4ACB66BADB0A2AD;
+			remoteInfo = SciRoo;
 		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
-		139A021AAA027710178A0D5B /* AniCLI.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AniCLI.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		F9B39D8CA16F99686323BF79 /* AniCLITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AniCLITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		25C81423826DFF71A39F1ED0 /* SciRoo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SciRoo.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		DDB433BEB01590044D117F49 /* SciRooTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SciRooTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
-		EA828DD9FF322BA490663CCF /* Exceptions for "AniCLI" folder in "AniCLI" target */ = {
+		9FD38A1D2F2D4F8B6BBF788E /* Exceptions for "SciRoo" folder in "SciRoo" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Info.plist,
 			);
-			target = 322966306E91B6712FE51BD2 /* AniCLI */;
+			target = 81CB8419F4ACB66BADB0A2AD /* SciRoo */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		16C4928ABAD3A88736732ED3 /* AniCLI */ = {
+		8342629DDFA5C785DE920902 /* SciRoo */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
-				EA828DD9FF322BA490663CCF /* Exceptions for "AniCLI" folder in "AniCLI" target */,
+				9FD38A1D2F2D4F8B6BBF788E /* Exceptions for "SciRoo" folder in "SciRoo" target */,
 			);
-			path = AniCLI;
+			path = SciRoo;
 			sourceTree = "<group>";
 		};
-		83DBB49CC07F89A6E6DB3E9B /* AniCLITests */ = {
+		0F65FEB834C219D7742D5600 /* SciRooTests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			path = AniCLITests;
+			path = SciRooTests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
-		E9F8D9CA9DB2D028AAA68610 /* Frameworks */ = {
+		E071BA1CDC2B647CCE431951 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		92AD53992D4AFE501AEC2A8C /* Frameworks */ = {
+		5198ED0EF2BFFBBE3BC69723 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -65,20 +65,20 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		51C0295200DDC07BBCC7317A = {
+		7B2B13EA6200809E15DB07FF = {
 			isa = PBXGroup;
 			children = (
-				16C4928ABAD3A88736732ED3 /* AniCLI */,
-				83DBB49CC07F89A6E6DB3E9B /* AniCLITests */,
-				443242CD36AEF244A650EF3B /* Products */,
+				8342629DDFA5C785DE920902 /* SciRoo */,
+				0F65FEB834C219D7742D5600 /* SciRooTests */,
+				D133818A1954C431F15EDC04 /* Products */,
 			);
 			sourceTree = "<group>";
 		};
-		443242CD36AEF244A650EF3B /* Products */ = {
+		D133818A1954C431F15EDC04 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				139A021AAA027710178A0D5B /* AniCLI.app */,
-				F9B39D8CA16F99686323BF79 /* AniCLITests.xctest */,
+				25C81423826DFF71A39F1ED0 /* SciRoo.app */,
+				DDB433BEB01590044D117F49 /* SciRooTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -86,99 +86,99 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		322966306E91B6712FE51BD2 /* AniCLI */ = {
+		81CB8419F4ACB66BADB0A2AD /* SciRoo */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 8F96B17EF6AE739E879179C6 /* Build configuration list for PBXNativeTarget "AniCLI" */;
+			buildConfigurationList = 72C7D6E236EA65A2748A9B24 /* Build configuration list for PBXNativeTarget "SciRoo" */;
 			buildPhases = (
-				724B752BCEB5326C6C1B2A21 /* Sources */,
-				E9F8D9CA9DB2D028AAA68610 /* Frameworks */,
-				B67F35908A49C7C5DC09D985 /* Resources */,
+				CD1BB26E1651A2EFF354D330 /* Sources */,
+				E071BA1CDC2B647CCE431951 /* Frameworks */,
+				95C9FBDC2F41F30DA8AEBA66 /* Resources */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				16C4928ABAD3A88736732ED3 /* AniCLI */,
+				8342629DDFA5C785DE920902 /* SciRoo */,
 			);
-			name = AniCLI;
+			name = SciRoo;
 			packageProductDependencies = (
 			);
-			productName = AniCLI;
-			productReference = 139A021AAA027710178A0D5B /* AniCLI.app */;
+			productName = SciRoo;
+			productReference = 25C81423826DFF71A39F1ED0 /* SciRoo.app */;
 			productType = "com.apple.product-type.application";
 		};
-		6F289E743C3AABE9A0F2E44C /* AniCLITests */ = {
+		F164E685A831E5CE8BDB73D6 /* SciRooTests */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 59C19BE5C4862C930F2B1065 /* Build configuration list for PBXNativeTarget "AniCLITests" */;
+			buildConfigurationList = 00FA46CD923795B7398A6C90 /* Build configuration list for PBXNativeTarget "SciRooTests" */;
 			buildPhases = (
-				DA19CE6B84283CEC75637F3E /* Sources */,
-				92AD53992D4AFE501AEC2A8C /* Frameworks */,
-				2B62ECC85848FADBB48B46F3 /* Resources */,
+				4915D5361884660A1D07BBCC /* Sources */,
+				5198ED0EF2BFFBBE3BC69723 /* Frameworks */,
+				747FEF3FF9CD886A5048385B /* Resources */,
 			);
 			buildRules = (
 			);
 			dependencies = (
-				8292A2C04B501FF97F723667 /* PBXTargetDependency */,
+				BF1840882B4DF81689D5AAE0 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
-				83DBB49CC07F89A6E6DB3E9B /* AniCLITests */,
+				0F65FEB834C219D7742D5600 /* SciRooTests */,
 			);
-			name = AniCLITests;
+			name = SciRooTests;
 			packageProductDependencies = (
 			);
-			productName = AniCLITests;
-			productReference = F9B39D8CA16F99686323BF79 /* AniCLITests.xctest */;
+			productName = SciRooTests;
+			productReference = DDB433BEB01590044D117F49 /* SciRooTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
-		48A53C7A15DFFFC8AA4E7F5A /* Project object */ = {
+		8B22C589FAA40B3FF24C4B0E /* Project object */ = {
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
 				LastSwiftUpdateCheck = 2720;
 				LastUpgradeCheck = 2720;
 				TargetAttributes = {
-					322966306E91B6712FE51BD2 = {
+					81CB8419F4ACB66BADB0A2AD = {
 						CreatedOnToolsVersion = 27.2;
 					};
-					6F289E743C3AABE9A0F2E44C = {
+					F164E685A831E5CE8BDB73D6 = {
 						CreatedOnToolsVersion = 27.2;
-						TestTargetID = 322966306E91B6712FE51BD2;
+						TestTargetID = 81CB8419F4ACB66BADB0A2AD;
 					};
 				};
 			};
-			buildConfigurationList = 08BDCF6774736724F4265CDB /* Build configuration list for PBXProject "AniCLI" */;
+			buildConfigurationList = 0326C03C0E69B3A559C0966D /* Build configuration list for PBXProject "SciRoo" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				en,
 				Base,
 			);
-			mainGroup = 51C0295200DDC07BBCC7317A;
+			mainGroup = 7B2B13EA6200809E15DB07FF;
 			minimizedProjectReferenceProxies = 1;
 			preferredProjectObjectVersion = 77;
-			productRefGroup = 443242CD36AEF244A650EF3B /* Products */;
+			productRefGroup = D133818A1954C431F15EDC04 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				322966306E91B6712FE51BD2 /* AniCLI */,
-				6F289E743C3AABE9A0F2E44C /* AniCLITests */,
+				81CB8419F4ACB66BADB0A2AD /* SciRoo */,
+				F164E685A831E5CE8BDB73D6 /* SciRooTests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
-		B67F35908A49C7C5DC09D985 /* Resources */ = {
+		95C9FBDC2F41F30DA8AEBA66 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		2B62ECC85848FADBB48B46F3 /* Resources */ = {
+		747FEF3FF9CD886A5048385B /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -188,14 +188,14 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		724B752BCEB5326C6C1B2A21 /* Sources */ = {
+		CD1BB26E1651A2EFF354D330 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		DA19CE6B84283CEC75637F3E /* Sources */ = {
+		4915D5361884660A1D07BBCC /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -205,15 +205,15 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
-		8292A2C04B501FF97F723667 /* PBXTargetDependency */ = {
+		BF1840882B4DF81689D5AAE0 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = 322966306E91B6712FE51BD2 /* AniCLI */;
-			targetProxy = 54F1FA9CEF4DD0E42D9C2F6A /* PBXContainerItemProxy */;
+			target = 81CB8419F4ACB66BADB0A2AD /* SciRoo */;
+			targetProxy = DC3F7F6FB7F70AD2C35DBBC6 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
-		E66F5A80943296412B40AB1A /* Debug */ = {
+		D62846F656F2293DBBD34A70 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -279,7 +279,7 @@
 			};
 			name = Debug;
 		};
-		F9DBD80B81E99C58BBA92FDC /* Release */ = {
+		3CFE7B7D36F9B3852BA5E65A /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -339,7 +339,7 @@
 			};
 			name = Release;
 		};
-		01E07D8BB170E1F11D1B2F1B /* Debug */ = {
+		6DD8985E21C4F3870979E884 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -349,8 +349,8 @@
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = AniCLI/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = AniCLI;
+				INFOPLIST_FILE = SciRoo/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = SciRoo;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.entertainment";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -360,7 +360,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.anicli.AniCLI;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.sciroo.SciRoo;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -374,7 +374,7 @@
 			};
 			name = Debug;
 		};
-		C53FC316591359AF5A9CA911 /* Release */ = {
+		BBA89B921DBE479EDBF398ED /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -384,8 +384,8 @@
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = AniCLI/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = AniCLI;
+				INFOPLIST_FILE = SciRoo/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = SciRoo;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.entertainment";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -395,7 +395,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.anicli.AniCLI;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.sciroo.SciRoo;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -409,7 +409,7 @@
 			};
 			name = Release;
 		};
-		C32638B57630C5926E7E2A55 /* Debug */ = {
+		A6B1D9992D2006F31F42B545 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
@@ -418,7 +418,7 @@
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.anicli.AniCLITests;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.sciroo.SciRooTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -426,11 +426,11 @@
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_STRICT_CONCURRENCY = complete;
 				TARGETED_DEVICE_FAMILY = 1;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AniCLI.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/AniCLI";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SciRoo.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/SciRoo";
 			};
 			name = Debug;
 		};
-		ED5979167C7C5F91157D10A9 /* Release */ = {
+		986888E9ACBEBD003519A8F8 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
@@ -439,7 +439,7 @@
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.anicli.AniCLITests;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.sciroo.SciRooTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -447,41 +447,41 @@
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_STRICT_CONCURRENCY = complete;
 				TARGETED_DEVICE_FAMILY = 1;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AniCLI.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/AniCLI";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SciRoo.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/SciRoo";
 			};
 			name = Release;
 		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		08BDCF6774736724F4265CDB /* Build configuration list for PBXProject "AniCLI" */ = {
+		0326C03C0E69B3A559C0966D /* Build configuration list for PBXProject "SciRoo" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				E66F5A80943296412B40AB1A /* Debug */,
-				F9DBD80B81E99C58BBA92FDC /* Release */,
+				D62846F656F2293DBBD34A70 /* Debug */,
+				3CFE7B7D36F9B3852BA5E65A /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		8F96B17EF6AE739E879179C6 /* Build configuration list for PBXNativeTarget "AniCLI" */ = {
+		72C7D6E236EA65A2748A9B24 /* Build configuration list for PBXNativeTarget "SciRoo" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				01E07D8BB170E1F11D1B2F1B /* Debug */,
-				C53FC316591359AF5A9CA911 /* Release */,
+				6DD8985E21C4F3870979E884 /* Debug */,
+				BBA89B921DBE479EDBF398ED /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		59C19BE5C4862C930F2B1065 /* Build configuration list for PBXNativeTarget "AniCLITests" */ = {
+		00FA46CD923795B7398A6C90 /* Build configuration list for PBXNativeTarget "SciRooTests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				C32638B57630C5926E7E2A55 /* Debug */,
-				ED5979167C7C5F91157D10A9 /* Release */,
+				A6B1D9992D2006F31F42B545 /* Debug */,
+				986888E9ACBEBD003519A8F8 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
 	};
-	rootObject = 48A53C7A15DFFFC8AA4E7F5A /* Project object */;
+	rootObject = 8B22C589FAA40B3FF24C4B0E /* Project object */;
 }

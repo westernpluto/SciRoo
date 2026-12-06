@@ -15,10 +15,10 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "322966306E91B6712FE51BD2"
-               BuildableName = "AniCLI.app"
-               BlueprintName = "AniCLI"
-               ReferencedContainer = "container:AniCLI.xcodeproj">
+               BlueprintIdentifier = "81CB8419F4ACB66BADB0A2AD"
+               BuildableName = "SciRoo.app"
+               BlueprintName = "SciRoo"
+               ReferencedContainer = "container:SciRoo.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -35,10 +35,10 @@
             parallelizable = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "6F289E743C3AABE9A0F2E44C"
-               BuildableName = "AniCLITests.xctest"
-               BlueprintName = "AniCLITests"
-               ReferencedContainer = "container:AniCLI.xcodeproj">
+               BlueprintIdentifier = "F164E685A831E5CE8BDB73D6"
+               BuildableName = "SciRooTests.xctest"
+               BlueprintName = "SciRooTests"
+               ReferencedContainer = "container:SciRoo.xcodeproj">
             </BuildableReference>
          </TestableReference>
       </Testables>
@@ -57,10 +57,10 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "322966306E91B6712FE51BD2"
-            BuildableName = "AniCLI.app"
-            BlueprintName = "AniCLI"
-            ReferencedContainer = "container:AniCLI.xcodeproj">
+            BlueprintIdentifier = "81CB8419F4ACB66BADB0A2AD"
+            BuildableName = "SciRoo.app"
+            BlueprintName = "SciRoo"
+            ReferencedContainer = "container:SciRoo.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -74,10 +74,10 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "322966306E91B6712FE51BD2"
-            BuildableName = "AniCLI.app"
-            BlueprintName = "AniCLI"
-            ReferencedContainer = "container:AniCLI.xcodeproj">
+            BlueprintIdentifier = "81CB8419F4ACB66BADB0A2AD"
+            BuildableName = "SciRoo.app"
+            BlueprintName = "SciRoo"
+            ReferencedContainer = "container:SciRoo.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

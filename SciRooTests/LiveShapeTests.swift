@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import AniCLI
+@testable import SciRoo
 
 /// Responses captured from the live site on 2026-12-06 (hianime.at → hianime.fm, ZokoAnime player),
 /// trimmed. If the site changes its markup, these show exactly which step broke.

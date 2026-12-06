@@ -78,7 +78,7 @@ struct SettingsView: View {
                 } header: {
                     Text("About")
                 } footer: {
-                    Text("AniCLI is a native port of the ani-cli scraper. It hosts no content; it only plays what the provider site serves.")
+                    Text("SciRoo is a native port of the ani-cli scrapers. It hosts no content; it only plays what the source sites serve.")
                 }
             }
             .navigationTitle("Settings")

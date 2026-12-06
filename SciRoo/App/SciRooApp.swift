@@ -2,7 +2,7 @@ import SwiftUI
 import AVFoundation
 
 @main
-struct AniApp: App {
+struct SciRooApp: App {
     @State private var history = HistoryStore()
     @State private var browse = BrowseStore()
     @Environment(\.scenePhase) private var scenePhase

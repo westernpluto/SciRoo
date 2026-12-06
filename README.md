@@ -1,7 +1,18 @@
-# AniCLI for iPhone Duo
+# SciRoo
 
-A native SwiftUI port of [ani-cli](https://github.com/pystardust/ani-cli)'s scrapers,
-built for iPhone Duo with iOS 27.1 and Xcode 27.
+Anime, made for iPhone Duo: a native SwiftUI port of [ani-cli](https://github.com/pystardust/ani-cli)'s
+scrapers, built with iOS 27.1 and Xcode 27.
+
+## Install with AltStore or SideStore
+
+Add this source in AltStore or SideStore (Sources → +):
+
+```
+https://github.com/westernpluto/SciRoo/releases/latest/download/altsource.json
+```
+
+SciRoo then installs and updates from the app like any other source app. The source is
+published with each release (see [Releasing](#releasing)).
 
 ## What it does
 
@@ -56,17 +67,20 @@ The deployment target is **iOS 27.1**, the first release with `ArrangementView`,
 ## Project layout
 
 ```
-AniCLI/
-  App/          AniApp (scenes, audio session), RootView (tabs)
+SciRoo/
+  App/          SciRooApp (scenes, audio session), RootView (tabs)
   Provider/     HiAnime (+ home/category listings) and Miruro (ani-cli ports), Catalog,
                 JS literal / HLS / WebVTT parsers, AniSkip
   Networking/   SafariHTTPClient (URLSession), site addresses, Cloudflare challenge sheet
   Stores/       HistoryStore (history + resume positions), preferences
-  Views/        Search, History, Detail (fold-aware grid), Player (ArrangementView), Settings
-AniCLITests/    Swift Testing suites for the scraper, HLS, WebVTT, AniSkip and history
+  Views/        Home, Browse, Search, History, Detail (fold-aware grid), Player
+                (ArrangementView), Settings
+SciRooTests/    Swift Testing suites for the scrapers, listings, combining sources, HLS, WebVTT,
+                AniSkip and history
+scripts/        altsource.py (writes the AltStore source for a release)
 ```
 
-The Xcode project uses folder-synchronized groups, so new files dropped into `AniCLI/` are
+The Xcode project uses folder-synchronized groups, so new files dropped into `SciRoo/` are
 picked up automatically.
 
 ## Building
@@ -75,19 +89,32 @@ picked up automatically.
 
 1. selects the newest installed Xcode 27 (27.2 on the current image),
 2. runs the unit tests on the **iPhone Duo** simulator,
-3. launches the app on iPhone Duo and saves light and dark screenshots of both displays
-   (outer and inner),
-4. archives a Release build for devices and uploads `AniCLI-unsigned.ipa` as an artifact.
+3. launches the app on iPhone Duo and saves light and dark screenshots of the outer display
+   (the simulator boots folded),
+4. archives a Release build for devices and uploads `SciRoo.ipa` as an artifact.
 
-Pushing a `v*` tag also attaches the IPA to a GitHub release.
-
-**Locally:** open `AniCLI.xcodeproj` in Xcode 27.1 or later, choose the iPhone Duo simulator,
+**Locally:** open `SciRoo.xcodeproj` in Xcode 27.1 or later, choose the iPhone Duo simulator,
 and press Run. To run on a device, choose your team under Signing & Capabilities.
 
-### Installing the IPA
+### Releasing
 
-The CI IPA is unsigned. Sideload it with a tool that signs it with your Apple ID, such as
-AltStore, SideStore or Sideloadly, or re-sign it with your own certificate.
+Either push a tag (`git tag v1.0.0 && git push origin v1.0.0`) or open **Actions → SciRoo ·
+Xcode 27 · iPhone Duo → Run workflow** and type a version (and optionally what's new). The
+workflow builds that version (the build number is the run number), then publishes a GitHub
+release with:
+
+- `SciRoo.ipa` (unsigned; AltStore and SideStore sign it with your Apple ID),
+- `altsource.json`, the AltStore source, which keeps the version history of the previous one,
+- the icon and screenshots the source shows.
+
+`releases/latest/download/altsource.json` always points at the newest release, so the source
+URL above never changes. The IPA can also be sideloaded directly (Sideloadly, or re-signed with
+your own certificate).
+
+### Icon
+
+A heavy katakana **ア** (the first letter of アニメ, "anime") with anime sparkles, on an
+indigo-to-magenta gradient, with dark and tinted variants for the iOS home screen styles.
 
 ## Sources
 
@@ -109,7 +136,7 @@ those expressions read.
 - The hianime scraper follows the ani-cli 5.1.x provider (search → episode list → ZokoAnime embed →
   `window.__P` blob, base64 + XOR `otaku-embed-v1` → HLS master + VTT subtitles). If hianime
   changes its markup, compare `Provider/HiAnime.swift` with the matching ani-cli release.
-- `AniCLITests/LiveShapeTests.swift` holds trimmed responses captured from the live site on
+- `SciRooTests/LiveShapeTests.swift` holds trimmed responses captured from the live site on
   2026-12-06, so a failing test points at the step that changed.
 - Upstream ani-cli moved from hianime to Miruro on 2026-11-25. hianime still worked end to end
   when this was written (search → episodes → servers → embed → 360/720/1080 playlist and English

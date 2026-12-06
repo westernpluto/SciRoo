@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import AniCLI
+@testable import SciRoo
 
 @Suite("Combined sources")
 struct CombinedSourcesTests {
