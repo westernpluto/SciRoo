@@ -115,30 +115,15 @@ jobs:
               done
             fi
           done
-          # The simulator boots folded (outer display on). Unfold it, inner display on and
-          # outer off, to capture the two-pane layout around the fold. Best effort.
-          inner_id="$(echo "$displays" | tr ' ' '\n' | sed -n 's/^\([0-9]*\):LCD-1$/\1/p')"
-          outer_id="$(echo "$displays" | tr ' ' '\n' | sed -n 's/^\([0-9]*\):LCD$/\1/p')"
-          if [ -n "$inner_id" ] && [ -n "$outer_id" ] \
-             && xcrun simctl io "$UDID" screenConfig --display="$inner_id" power on \
-             && xcrun simctl io "$UDID" screenConfig --display="$outer_id" power off; then
-            sleep 3
-            for appearance in light dark; do
-              xcrun simctl ui "$UDID" appearance "$appearance" || true
-              # relaunch so the system puts a fresh scene on the display that's now on
-              xcrun simctl terminate "$UDID" "$BUNDLE_ID" 2>/dev/null || true
-              xcrun simctl launch "$UDID" "$BUNDLE_ID" || true
-              sleep 10
-              xcrun simctl io "$UDID" screenshot --display="$inner_id" "build/iphone-duo-unfolded-$appearance.png" \
-                || echo "::warning::Could not capture the unfolded inner display"
-            done
-            xcrun simctl io "$UDID" screenConfig --display="$outer_id" power on || true
-          else
-            echo "::warning::Could not unfold the iPhone Duo simulator with screenConfig"
-          fi
+          # The simulator boots folded, outer display on. Powering the inner panel with
+          # `simctl io screenConfig` doesn't move the app onto it (tried), so the unfolded
+          # layout needs the Simulator app's Device menu. List simctl's commands for later.
+          xcrun simctl help >> build/simctl-help.log 2>&1 || true
           ls -la build/iphone-duo-*.png
           # The app must still be running (no launch crash).
-          xcrun simctl spawn "$UDID" launchctl list | grep -q "$BUNDLE_ID"
+          # (capture first: `grep -q` stops reading early, and pipefail turns that into exit 141)
+          services="$(xcrun simctl spawn "$UDID" launchctl list)"
+          grep -q "$BUNDLE_ID" <<< "$services"
           echo "App launched and stayed up on iPhone Duo."
 
       - name: Archive for device (Release, unsigned)
