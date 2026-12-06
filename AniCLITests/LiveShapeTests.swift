@@ -130,6 +130,35 @@ struct LiveShapeTests {
     }
 }
 
+@Suite("AniSkip selection")
+struct AniSkipSelectionTests {
+    /// api.aniskip.com/v2/skip-times/52991/1 on 2026-12-06: the "mixed-op" was submitted for a
+    /// 1470 s cut; the stream hianime serves is 1559.92 s, which matches the plain "op".
+    static let response = #"{"found":true,"results":[{"interval":{"startTime":3.221,"endTime":93.221},"skipType":"op","skipId":"c2cacbe5","episodeLength":1559.949},{"interval":{"startTime":1417.135,"endTime":1507.135},"skipType":"ed","skipId":"92965d0e","episodeLength":1510.102},{"interval":{"startTime":58.713,"endTime":148.713},"skipType":"mixed-op","skipId":"6d856a3b","episodeLength":1470}],"message":"Successfully found skip times","statusCode":200}"#
+
+    @Test func picksTheSubmissionMatchingTheStreamLength() {
+        let all = AniSkip.decode(Data(Self.response.utf8))
+        #expect(all.count == 3)
+        let picked = AniSkip.select(all, duration: 1559.92)
+        #expect(picked.map(\.kind) == [.opening, .ending])
+        #expect(picked.first?.start == 3.221)
+    }
+
+    @Test func prefersPlainKindsBeforeTheDurationIsKnown() {
+        let picked = AniSkip.select(AniSkip.decode(Data(Self.response.utf8)), duration: 0)
+        #expect(picked.map(\.kind) == [.opening, .ending])
+    }
+
+    @Test func dropsCutsThatDontMatch() {
+        // a 46-minute double episode shouldn't use 24-minute timestamps
+        let picked = AniSkip.select(AniSkip.decode(Data(Self.response.utf8)), duration: 2760)
+        #expect(picked.isEmpty)
+        // intervals missing a source length are kept
+        let unknown = [AniSkip.Interval(kind: .recap, start: 0, end: 60)]
+        #expect(AniSkip.select(unknown, duration: 2760) == unknown)
+    }
+}
+
 @Suite("site address", .serialized)
 struct SiteAddressTests {
     @Test func normalizesWhatPeopleType() {

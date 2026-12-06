@@ -41,6 +41,8 @@ final class PlayerModel {
     private let history: HistoryStore
     @ObservationIgnored private var cues: [WebVTT.Cue] = []
     @ObservationIgnored private var skipIntervals: [AniSkip.Interval] = []
+    @ObservationIgnored private var rawSkipIntervals: [AniSkip.Interval] = []
+    @ObservationIgnored private var skipIntervalsDuration: Double = -1
     @ObservationIgnored private var skippedIntervals: Set<AniSkip.Interval> = []
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
@@ -157,6 +159,8 @@ final class PlayerModel {
         caption = nil
         selectedSubtitle = nil
         skipIntervals = []
+        rawSkipIntervals = []
+        skipIntervalsDuration = -1
         skippedIntervals = []
         activeSkip = nil
         currentTime = 0
@@ -375,12 +379,18 @@ final class PlayerModel {
         skipTask = Task { [weak self] in
             let intervals = await AniSkip.intervals(malID: malID, episode: number)
             guard let self, !Task.isCancelled else { return }
-            self.skipIntervals = intervals
+            self.rawSkipIntervals = intervals
+            self.skipIntervalsDuration = -1
             self.updateSkip()
         }
     }
 
     private func updateSkip() {
+        // re-pick once the real duration is known (see AniSkip.select)
+        if skipIntervalsDuration != duration {
+            skipIntervalsDuration = duration
+            skipIntervals = AniSkip.select(rawSkipIntervals, duration: duration)
+        }
         let interval = skipIntervals.first { $0.contains(currentTime) && !skippedIntervals.contains($0) }
         if let interval, autoSkip {
             skippedIntervals.insert(interval)

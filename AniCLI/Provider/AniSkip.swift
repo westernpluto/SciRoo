@@ -9,6 +9,17 @@ nonisolated enum AniSkip {
         let kind: Kind
         let start: Double
         let end: Double
+        /// Length of the video the timestamps were submitted against.
+        var sourceLength: Double? = nil
+
+        /// Openings, endings and recaps; a plain and a "mixed" opening are the same slot.
+        var slot: Int {
+            switch kind {
+            case .opening, .mixedOpening: 0
+            case .ending, .mixedEnding: 1
+            case .recap: 2
+            }
+        }
 
         var label: String {
             switch kind {
@@ -26,6 +37,7 @@ nonisolated enum AniSkip {
             nonisolated struct Span: Decodable { let startTime: Double; let endTime: Double }
             let interval: Span
             let skipType: String
+            let episodeLength: Double?
         }
         let found: Bool
         let results: [Result]?
@@ -37,7 +49,34 @@ nonisolated enum AniSkip {
             guard let kind = Interval.Kind(rawValue: result.skipType),
                   result.interval.endTime > result.interval.startTime
             else { return nil }
-            return Interval(kind: kind, start: result.interval.startTime, end: result.interval.endTime)
+            return Interval(kind: kind, start: result.interval.startTime, end: result.interval.endTime,
+                            sourceLength: result.episodeLength.flatMap { $0 > 0 ? $0 : nil })
+        }
+        .sorted { $0.start < $1.start }
+    }
+
+    /// AniSkip returns every submission, often for different cuts of the episode (TV vs. web,
+    /// with or without a recap), so one episode can have an opening at 0:03 *and* a "mixed"
+    /// opening at 0:58. Keep one interval per slot: the one submitted for the video length
+    /// closest to `duration`, dropping cuts more than 10% off. Without a duration yet, prefer
+    /// the plain kinds.
+    static func select(_ intervals: [Interval], duration: Double) -> [Interval] {
+        let known = duration.isFinite && duration > 0
+        let candidates = intervals.filter { !known || $0.start < duration }
+        let bySlot = Dictionary(grouping: candidates, by: \.slot)
+        return bySlot.values.compactMap { group -> Interval? in
+            func mismatch(_ interval: Interval) -> Double {
+                guard known, let length = interval.sourceLength else { return .infinity }
+                return abs(length - duration)
+            }
+            let best = group.min { a, b in
+                let (ma, mb) = (mismatch(a), mismatch(b))
+                if ma != mb { return ma < mb }
+                return a.kind.rawValue.count < b.kind.rawValue.count  // "op" before "mixed-op"
+            }
+            guard let best else { return nil }
+            if known, let length = best.sourceLength, abs(length - duration) > duration * 0.1 { return nil }
+            return best
         }
         .sorted { $0.start < $1.start }
     }
