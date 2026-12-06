@@ -10,6 +10,7 @@ nonisolated enum Prefs {
     static let autoSkipIntros = "autoSkipIntros"           // ani-cli --skip
     static let showSkipButtons = "showSkipButtons"
     static let recentSearches = "recentSearches"
+    static let siteAddress = "siteAddress"                 // host of the provider site
 }
 
 nonisolated enum QualityOption: Int, CaseIterable, Identifiable, Sendable {

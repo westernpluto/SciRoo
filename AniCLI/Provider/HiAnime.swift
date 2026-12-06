@@ -15,13 +15,18 @@ nonisolated enum ProviderError: LocalizedError, Equatable, Sendable {
     }
 }
 
-/// Swift port of the SCRAPING section of ani-cli 5.1.x (hianime.at).
+/// Swift port of the SCRAPING section of ani-cli 5.1.x (hianime.at, now served from hianime.fm).
 /// Network calls are `@concurrent`, so page parsing never runs on the main actor.
 nonisolated struct HiAnime: Sendable {
     static let shared = HiAnime()
     /// Used by the scraper and by AVPlayer for the video stream (one consistent browser identity).
     static let userAgent = SafariHTTPClient.userAgent
-    static let base = URL(string: "https://hianime.at")!
+    /// The site's current origin; follows domain moves (see `SiteAddress`).
+    static var base: URL { SiteAddress.current }
+
+    /// Embed servers whose player page uses the `window.__P` format, in the order to try them.
+    /// ZokoStream is ZokoAnime's backup (`?s=backup`) and also lists a fallback master playlist.
+    static let supportedServers = ["ZokoAnime", "ZokoStream"]
 
     var base: URL { Self.base }
     private var client: SafariHTTPClient { .shared }
@@ -29,12 +34,19 @@ nonisolated struct HiAnime: Sendable {
     // hianime_curl
     @concurrent
     func get(_ url: URL, referer: String? = nil) async throws -> String {
-        let (body, code) = try await client.fetch(url, referer: referer)
+        try await fetch(url, referer: referer).body
+    }
+
+    /// Like `get`, plus the URL the response came from (relative playlist entries resolve against it).
+    @concurrent
+    func fetch(_ url: URL, referer: String? = nil) async throws -> (body: String, url: URL) {
+        let (body, code, finalURL) = try await client.fetch(url, referer: referer)
         if body.range(of: "<title>Just a moment", options: .caseInsensitive) != nil {
             throw ProviderError.cloudflare
         }
         guard (200..<300).contains(code) else { throw ProviderError.http(code) }
-        return body
+        SiteAddress.follow(from: url, to: finalURL)
+        return (body, finalURL)
     }
 
     // hianime_search
@@ -60,10 +72,29 @@ nonisolated struct HiAnime: Sendable {
             .appending(queryItems: [URLQueryItem(name: "episodeId", value: episode.id)])
         let servers = try await get(serversURL)
 
-        // like ani-cli, only the ZokoAnime embed is understood
-        guard let embedURL = Self.embedURL(fromServers: servers, mode: mode),
-              let host = embedURL.host()
-        else { throw ProviderError.noSources(mode) }
+        // like ani-cli, only the ZokoAnime player is understood; its ZokoStream twin is the fallback
+        let embeds = Self.embedURLs(fromServers: servers, mode: mode)
+        guard !embeds.isEmpty else { throw ProviderError.noSources(mode) }
+
+        var lastError: any Error = ProviderError.noSources(mode)
+        for embedURL in embeds {
+            do {
+                return try await stream(fromEmbed: embedURL)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch ProviderError.cloudflare {
+                throw ProviderError.cloudflare
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
+    /// Reads one embed player page and verifies its master playlist (or the backup playlist) loads.
+    @concurrent
+    private func stream(fromEmbed embedURL: URL) async throws -> StreamInfo {
+        guard let host = embedURL.host() else { throw ProviderError.badResponse("the server list") }
 
         // the stream host wants the embed site as referer
         let port = embedURL.port.map { ":\($0)" } ?? ""
@@ -76,17 +107,26 @@ nonisolated struct HiAnime: Sendable {
             throw ProviderError.badResponse("the embed player")
         }
 
-        // quality variants are listed (often relatively) in the master playlist
-        let playlist = try await get(config.master, referer: referer)
-        var variants = HLSMasterPlaylist.parse(playlist, baseURL: config.master).variants
-        if variants.isEmpty {
-            guard playlist.contains("#EXTINF") else { throw ProviderError.badResponse("the stream host") }
-            // a plain media playlist: a single quality
-            variants = [StreamVariant(height: 0, width: 0, bandwidth: 0, url: config.master)]
+        var lastError: any Error = ProviderError.badResponse("the stream host")
+        for candidate in [config.master] + [config.backup].compactMap({ $0 }) {
+            do {
+                // quality variants are listed (often relatively) in the master playlist
+                let (playlist, finalURL) = try await fetch(candidate, referer: referer)
+                var variants = HLSMasterPlaylist.parse(playlist, baseURL: finalURL).variants
+                if variants.isEmpty {
+                    guard playlist.contains("#EXTINF") else { throw ProviderError.badResponse("the stream host") }
+                    // a plain media playlist: a single quality
+                    variants = [StreamVariant(height: 0, width: 0, bandwidth: 0, url: finalURL)]
+                }
+                return StreamInfo(master: finalURL, variants: variants, referer: referer,
+                                  subtitles: config.subtitles, malID: malID)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                lastError = error
+            }
         }
-
-        return StreamInfo(master: config.master, variants: variants, referer: referer,
-                          subtitles: config.subtitles, malID: malID)
+        throw lastError
     }
 
     // MARK: - Parsing (pure functions, covered by unit tests)
@@ -119,23 +159,34 @@ nonisolated struct HiAnime: Sendable {
         return episodes.sorted { $0.sortKey < $1.sortKey }
     }
 
-    /// Picks the ZokoAnime server for `mode` and decodes its base64 `data-hash` into the embed URL.
+    /// The ZokoAnime server for `mode`, its base64 `data-hash` decoded into the embed URL.
     static func embedURL(fromServers servers: String, mode: AudioMode) -> URL? {
+        embedURLs(fromServers: servers, mode: mode).first
+    }
+
+    /// Embed URLs of every supported server for `mode`, in `supportedServers` order, without duplicates.
+    static func embedURLs(fromServers servers: String, mode: AudioMode) -> [URL] {
         let unescaped = servers.replacingOccurrences(of: "\\\"", with: "\"").replacingOccurrences(of: "\\/", with: "/")
-        guard let server = unescaped.components(separatedBy: "server-item").first(where: {
-                  $0.contains("data-type=\"\(mode.rawValue)\"") && $0.contains("data-server-name=\"ZokoAnime\"")
-              }),
-              let hash = server.captures(#"data-hash="([^"]*)""#)?.first,
-              let embedData = Obfuscation.base64Decode(hash)
-        else { return nil }
-        let string = String(decoding: embedData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: string), url.host() != nil else { return nil }
-        return url
+        let items = unescaped.components(separatedBy: "server-item").dropFirst()
+            .filter { $0.contains("data-type=\"\(mode.rawValue)\"") }
+        var urls: [URL] = []
+        for name in supportedServers {
+            for item in items where item.contains("data-server-name=\"\(name)\"") {
+                guard let hash = item.captures(#"data-hash="([^"]*)""#)?.first,
+                      let data = Obfuscation.base64Decode(hash)
+                else { continue }
+                let string = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                if let url = URL(string: string), url.host() != nil, !urls.contains(url) { urls.append(url) }
+            }
+        }
+        return urls
     }
 
     nonisolated struct EmbedConfig: Sendable, Equatable {
         let master: URL
         let subtitles: [SubtitleTrack]
+        /// Fallback master playlist (`backup_src`), usually on the embed host.
+        var backup: URL? = nil
     }
 
     /// Extracts `window.__P`, deobfuscates it and reads the HLS source and subtitle tracks.
@@ -158,7 +209,9 @@ nonisolated struct HiAnime: Sendable {
            let src = firstString(in: object, forKey: "src", where: { $0.contains(".m3u8") }),
            let master = resolve(src) {
             let tracks = subtitleTracks(in: object, resolve: resolve)
-            return EmbedConfig(master: master, subtitles: tracks)
+            let backup = firstString(in: object, forKey: "backup_src", where: { $0.contains(".m3u8") })
+                .flatMap(resolve).flatMap { url -> URL? in url == master ? nil : url }
+            return EmbedConfig(master: master, subtitles: tracks, backup: backup)
         }
 
         // … and fall back to ani-cli's regexes for almost-JSON.
@@ -174,7 +227,8 @@ nonisolated struct HiAnime: Sendable {
                 tracks.append(SubtitleTrack(label: label, url: url, isDefault: entry.contains(#""default":true"#)))
             }
         }
-        return EmbedConfig(master: master, subtitles: tracks)
+        let backup = flat.captures(#""backup_src"\s*:\s*"([^"]*\.m3u8[^"]*)""#)?.first.flatMap(resolve)
+        return EmbedConfig(master: master, subtitles: tracks, backup: backup == master ? nil : backup)
     }
 
     private static func firstString(in object: Any, forKey key: String, where predicate: (String) -> Bool) -> String? {

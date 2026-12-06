@@ -41,15 +41,16 @@ nonisolated final class SafariHTTPClient: Sendable {
         }.joined(separator: ",")
     }
 
-    /// GETs `url` and returns the body as text plus the HTTP status code.
-    func fetch(_ url: URL, referer: String? = nil, accept: String? = nil) async throws -> (body: String, status: Int) {
+    /// GETs `url` and returns the body as text, the HTTP status code and the URL it ended up at
+    /// after redirects.
+    func fetch(_ url: URL, referer: String? = nil, accept: String? = nil) async throws -> (body: String, status: Int, url: URL) {
         var request = URLRequest(url: url)
         if let referer { request.setValue(referer, forHTTPHeaderField: "Referer") }
         if let accept { request.setValue(accept, forHTTPHeaderField: "Accept") }
         do {
             let (data, response) = try await session.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            return (String(decoding: data, as: UTF8.self), status)
+            return (String(decoding: data, as: UTF8.self), status, response.url ?? url)
         } catch let error as URLError where error.code == .cancelled {
             throw CancellationError()
         } catch let error as URLError {

@@ -8,6 +8,8 @@ struct SettingsView: View {
     @AppStorage(Prefs.autoplayNext) private var autoplayNext = true
     @AppStorage(Prefs.showSkipButtons) private var showSkipButtons = true
     @AppStorage(Prefs.autoSkipIntros) private var autoSkipIntros = false
+    @AppStorage(Prefs.siteAddress) private var siteAddress = ""
+    @State private var siteDraft = ""
     @State private var showChallenge = false
     @State private var cookiesCleared = false
 
@@ -60,9 +62,24 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    LabeledContent("Site") {
+                        TextField(SiteAddress.defaultHost, text: $siteDraft)
+                            .multilineTextAlignment(.trailing)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .submitLabel(.done)
+                            .onSubmit(applySiteDraft)
+                    }
+                    if !siteAddress.isEmpty {
+                        Button("Use Default Site", systemImage: "arrow.uturn.backward") {
+                            SiteAddress.reset()
+                            siteDraft = ""
+                        }
+                    }
                     Button("Verify in Browser", systemImage: "checkmark.shield") { showChallenge = true }
                     Button("Reset Site Cookies", systemImage: "trash", role: .destructive) {
-                        SafariHTTPClient.clearCookies(for: HiAnime.base.host() ?? "hianime.at")
+                        SafariHTTPClient.clearCookies(for: SiteAddress.currentHost)
                         cookiesCleared = true
                     }
                 } header: {
@@ -70,12 +87,12 @@ struct SettingsView: View {
                 } footer: {
                     Text(cookiesCleared
                          ? "Cookies cleared."
-                         : "If hianime shows a Cloudflare check, verify once here. The app uses the same Safari network stack, so the clearance carries over.")
+                         : "The app follows the site when it moves to a new domain. If it shows a Cloudflare check, verify once here: the app uses the same Safari network stack, so the clearance carries over.")
                 }
 
                 Section {
                     LabeledContent("Version", value: version)
-                    LabeledContent("Provider", value: HiAnime.base.host() ?? "hianime.at")
+                    LabeledContent("Provider", value: SiteAddress.currentHost)
                 } header: {
                     Text("About")
                 } footer: {
@@ -86,6 +103,17 @@ struct SettingsView: View {
             .sheet(isPresented: $showChallenge) {
                 CloudflareChallengeView(onSolved: {})
             }
+            .onAppear { siteDraft = siteAddress }
+            .onChange(of: siteAddress) { _, newValue in siteDraft = newValue }
         }
+    }
+
+    private func applySiteDraft() {
+        if let origin = SiteAddress.normalized(siteDraft), let host = origin.host() {
+            siteAddress = origin.port.map { "\(host):\($0)" } ?? host
+        } else {
+            SiteAddress.reset()
+        }
+        siteDraft = siteAddress
     }
 }

@@ -82,13 +82,40 @@ jobs:
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 || true
           xcrun simctl install "$UDID" "$APP"
+
+          # Record what this simulator can do (displays, posture controls) for later runs.
+          {
+            echo "== simctl io help"; xcrun simctl help io 2>&1 || true
+            echo "== simctl ui help"; xcrun simctl help ui 2>&1 || true
+          } > build/simctl-help.log
+          grep -i -E 'display|posture|fold|hinge' build/simctl-help.log || true
+
+          # iPhone Duo has two displays (outer "LCD", inner "LCD-1"): capture each one.
+          # simctl lists them, as "--display=N  NAME (...) WxH", when no display is given.
+          displays="$(xcrun simctl io "$UDID" screenshot /tmp/probe.png 2>&1 | sed -n 's/.*--display=\([0-9][0-9]*\)[[:space:]]*\([A-Za-z0-9-]*\).*/\1:\2/p' || true)"
+          echo "Displays: ${displays:-single}"
+
           for appearance in light dark; do
             xcrun simctl ui "$UDID" appearance "$appearance" || true
             xcrun simctl terminate "$UDID" "$BUNDLE_ID" 2>/dev/null || true
             xcrun simctl launch "$UDID" "$BUNDLE_ID"
             sleep 8
-            xcrun simctl io "$UDID" screenshot "build/iphone-duo-$appearance.png"
+            if [ -z "$displays" ]; then
+              xcrun simctl io "$UDID" screenshot "build/iphone-duo-$appearance.png"
+            else
+              for entry in $displays; do
+                id="${entry%%:*}"
+                case "${entry#*:}" in
+                  LCD) name=outer ;;     # 1398x2034
+                  LCD-1) name=inner ;;   # 2007x2853
+                  *) name="$(echo "${entry#*:}" | tr '[:upper:]' '[:lower:]')" ;;
+                esac
+                xcrun simctl io "$UDID" screenshot --display="$id" "build/iphone-duo-$name-$appearance.png" \
+                  || echo "::warning::Could not capture display $id ($name)"
+              done
+            fi
           done
+          ls -la build/iphone-duo-*.png
           # The app must still be running (no launch crash).
           xcrun simctl spawn "$UDID" launchctl list | grep -q "$BUNDLE_ID"
           echo "App launched and stayed up on iPhone Duo."
@@ -139,7 +166,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload logs and test results
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: build-logs

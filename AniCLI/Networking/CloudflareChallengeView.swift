@@ -67,12 +67,16 @@ private struct ChallengeWebView: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             parent.isLoading = false
             let title = webView.title ?? ""
+            // The site may have moved (hianime.at → hianime.fm), so accept whatever host it
+            // redirected to, as long as it's no longer a challenge page.
             guard !finished,
+                  let pageURL = webView.url, let host = pageURL.host(),
+                  !host.contains("cloudflare"),
                   !title.localizedCaseInsensitiveContains("just a moment"),
-                  !title.localizedCaseInsensitiveContains("attention required"),
-                  webView.url?.host()?.hasSuffix(HiAnime.base.host() ?? "") == true
+                  !title.localizedCaseInsensitiveContains("attention required")
             else { return }
             finished = true
+            SiteAddress.follow(from: parent.url, to: pageURL)
             Task { @MainActor in
                 let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
                 for cookie in cookies { HTTPCookieStorage.shared.setCookie(cookie) }

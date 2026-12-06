@@ -10,9 +10,15 @@ built for iPhone Duo with iOS 27.1 and Xcode 27.
 - **Quality** picker (adaptive, 1080p, 720p, and so on), **subtitles** with an adjustable size,
   **AniSkip** "Skip Opening/Ending" buttons with optional auto-skip, autoplay of the next episode,
   **Picture in Picture**, and lock-screen controls.
-- **Cloudflare**: on iOS, `URLSession` runs on Safari's own TLS/HTTP2 stack, so the requests already
-  look like Safari and curl-impersonate isn't needed. If the site still shows a challenge,
-  "Verify in Browser" lets you clear it once. The clearance cookie is then shared with the scraper.
+- **Cloudflare**: desktop ani-cli setups use [curl-impersonate](https://github.com/lexiforest/curl-impersonate)
+  so that Cloudflare sees a real browser's TLS and HTTP/2 fingerprint. On iOS, `URLSession` runs on
+  Safari's own network stack, which is exactly what curl-impersonate's `safari270_ios` target copies,
+  so the requests already *are* iOS Safari and no impersonation layer is needed. If the site still
+  shows a challenge, "Verify in Browser" clears it once, and the clearance cookie is shared with the scraper.
+- **Resilient to site moves**: hianime.at now redirects to hianime.fm. The app follows such a move
+  once and remembers it, and Settings → Connection → Site lets you set the address by hand.
+- **Fallbacks**: if the ZokoAnime server fails it tries ZokoStream (its backup), and if a master
+  playlist fails it tries the embed's `backup_src`.
 
 ## Built for iPhone Duo
 
@@ -51,7 +57,8 @@ picked up automatically.
 
 1. selects the newest installed Xcode 27 (27.2 on the current image),
 2. runs the unit tests on the **iPhone Duo** simulator,
-3. launches the app on iPhone Duo and saves light and dark screenshots,
+3. launches the app on iPhone Duo and saves light and dark screenshots of both displays
+   (outer and inner),
 4. archives a Release build for devices and uploads `AniCLI-unsigned.ipa` as an artifact.
 
 Pushing a `v*` tag also attaches the IPA to a GitHub release.
@@ -69,4 +76,9 @@ AltStore, SideStore or Sideloadly, or re-sign it with your own certificate.
 - The scraper follows the ani-cli 5.1.x hianime provider (search → episode list → ZokoAnime embed →
   `window.__P` blob, base64 + XOR `otaku-embed-v1` → HLS master + VTT subtitles). If hianime
   changes its markup, compare `Provider/HiAnime.swift` with the matching ani-cli release.
+- `AniCLITests/LiveShapeTests.swift` holds trimmed responses captured from the live site on
+  2026-12-06, so a failing test points at the step that changed.
+- Upstream ani-cli moved from hianime to another provider on 2026-11-25. hianime still worked
+  end to end when this was written (search → episodes → servers → embed → 360/720/1080 playlist
+  and English subtitles), but it may not stay up forever.
 - This app hosts no content. It plays what the provider site serves. Respect the laws where you live.
