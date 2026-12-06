@@ -189,6 +189,7 @@ final class PlayerModel {
 
         let episode = self.episode
         let mode = self.mode
+        let anime = self.anime
         if let startAt {
             pendingSeek = startAt
         } else if resume, let saved = history.progress(for: anime, episode: episode), saved.isResumable {
