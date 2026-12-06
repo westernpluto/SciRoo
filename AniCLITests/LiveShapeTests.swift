@@ -61,10 +61,11 @@ struct LiveShapeTests {
 """#
 
     @Test func searchUsesAbsoluteLinksOnTheNewDomain() {
-        #expect(HiAnime.parseSearchResults(Self.searchPage) == [
-            Anime(id: "frieren-beyond-journeys-end-481", title: "Frieren: Beyond Journey's End"),
-            Anime(id: "frieren-beyond-journeys-end-season-2-808", title: "Frieren: Beyond Journey's End Season 2"),
-        ])
+        let results = HiAnime.parseSearchResults(Self.searchPage)
+        #expect(results.map(\.id) == ["frieren-beyond-journeys-end-481", "frieren-beyond-journeys-end-season-2-808"])
+        #expect(results.map(\.title) == ["Frieren: Beyond Journey's End", "Frieren: Beyond Journey's End Season 2"])
+        // the romanized name, for matching the show on other sources
+        #expect(results.map(\.altTitles) == [["Sousou no Frieren"], ["Sousou no Frieren 2nd Season"]])
     }
 
     @Test func episodeListWithMultilineAnchors() {

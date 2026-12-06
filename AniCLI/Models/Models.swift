@@ -24,6 +24,13 @@ nonisolated enum Source: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// The same show on another source.
+nonisolated struct SourceLink: Codable, Hashable, Sendable {
+    let source: Source
+    let id: String
+    var path: String?
+}
+
 nonisolated struct Anime: Identifiable, Hashable, Codable, Sendable {
     /// Stable and unique across sources: the hianime slug ("some-show-12345") or
     /// "miruro:<AniList id>" (Miruro's own ids can change, so history keys on AniList like ani-cli).
@@ -36,18 +43,24 @@ nonisolated struct Anime: Identifiable, Hashable, Codable, Sendable {
     var malID: Int?
     /// Cover art, when the listing it came from had one.
     var poster: URL?
+    /// The same show on the other sources it's been matched with.
+    var links: [SourceLink]
+    /// Other names (romaji, English) used to match the show across sources.
+    var altTitles: [String]
 
     init(id: String, title: String, source: Source = .hianime, path: String? = nil,
-         malID: Int? = nil, poster: URL? = nil) {
+         malID: Int? = nil, poster: URL? = nil, links: [SourceLink] = [], altTitles: [String] = []) {
         self.id = id
         self.title = title
         self.source = source
         self.path = path
         self.malID = malID
         self.poster = poster
+        self.links = links
+        self.altTitles = altTitles
     }
 
-    private enum CodingKeys: String, CodingKey { case id, title, source, path, malID, poster }
+    private enum CodingKeys: String, CodingKey { case id, title, source, path, malID, poster, links, altTitles }
 
     /// History saved before sources existed has neither `source` nor `path`: it's hianime.
     init(from decoder: any Decoder) throws {
@@ -58,12 +71,65 @@ nonisolated struct Anime: Identifiable, Hashable, Codable, Sendable {
         path = try container.decodeIfPresent(String.self, forKey: .path)
         malID = try container.decodeIfPresent(Int.self, forKey: .malID)
         poster = try container.decodeIfPresent(URL.self, forKey: .poster)
+        links = try container.decodeIfPresent([SourceLink].self, forKey: .links) ?? []
+        altTitles = try container.decodeIfPresent([String].self, forKey: .altTitles) ?? []
+    }
+
+    /// Every source known to have the show, its own first.
+    var sources: [Source] {
+        [source] + links.map(\.source).filter { $0 != source }
+    }
+
+    /// The show as `target` lists it, when it's on that source.
+    func listing(on target: Source) -> Anime? {
+        if target == source { return self }
+        guard let link = links.first(where: { $0.source == target }) else { return nil }
+        return Anime(id: link.id, title: title, source: target, path: link.path, malID: malID,
+                     poster: poster, altTitles: altTitles)
+    }
+
+    /// Adds `other` (the same show on another source) as a link, filling in what this one lacks.
+    mutating func merge(_ other: Anime) {
+        if other.source != source, !links.contains(where: { $0.source == other.source }) {
+            links.append(SourceLink(source: other.source, id: other.id, path: other.path))
+        }
+        for link in other.links where link.source != source && !links.contains(where: { $0.source == link.source }) {
+            links.append(link)
+        }
+        if malID == nil { malID = other.malID }
+        if poster == nil { poster = other.poster }
+        for name in [other.title] + other.altTitles where name != title && !altTitles.contains(name) {
+            altTitles.append(name)
+        }
+    }
+
+    /// Normalized names for matching ("Frieren: Beyond Journey's End" → "frieren beyond journey s end").
+    var matchKeys: Set<String> {
+        Set(([title] + altTitles).map(Anime.matchKey).filter { !$0.isEmpty })
+    }
+
+    static func matchKey(_ name: String) -> String {
+        var text = name.folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive], locale: nil)
+            .replacingOccurrences(of: "&", with: " and ")
+        // "2nd Season" and "Season 2" are the same season
+        text = text.replacingOccurrences(of: #"\b(\d+)(?:st|nd|rd|th)\s+season\b"#, with: "season $1",
+                                         options: .regularExpression)
+        return text.replacingOccurrences(of: #"[^\p{L}\p{N}]+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
     }
 }
 
 nonisolated struct Episode: Identifiable, Hashable, Codable, Sendable {
     let id: String      // hianime episode id; the episode number on Miruro
     let number: String  // "1", "12.5", ...
+    /// The source the id belongs to.
+    var source: Source = .hianime
+
+    /// Same episode, whatever the source ("1" and "1.0" match).
+    func isSameNumber(as other: Episode) -> Bool {
+        if let a = Double(number), let b = Double(other.number) { return a == b }
+        return number == other.number
+    }
 
     /// Numeric value used for ordering ("12.5" sorts between 12 and 13).
     var sortKey: Double { Double(number) ?? .greatestFiniteMagnitude }
@@ -103,6 +169,8 @@ nonisolated struct StreamInfo: Sendable {
     let malID: Int?
     /// Some Miruro servers also check `Origin`.
     var origin: String? = nil
+    /// The source that answered (the player says so when it isn't the show's usual one).
+    var source: Source = .hianime
     /// The server it came from, when the source names several.
     var server: String? = nil
     /// Other servers that answered, best first; the player moves on to them if this one fails.
@@ -140,7 +208,7 @@ nonisolated struct EpisodeProgress: Codable, Hashable, Sendable {
 
 /// A request to open the player, passed to `fullScreenCover(item:)`.
 nonisolated struct PlayerRequest: Identifiable, Hashable, Sendable {
-    let anime: Anime
+    var anime: Anime
     let episodes: [Episode]
     let startIndex: Int
     let mode: AudioMode

@@ -88,7 +88,7 @@ nonisolated struct Miruro: Sendable {
         }
         return StreamInfo(master: finalURL, variants: variants, referer: candidate.referer,
                           subtitles: candidate.subtitles, malID: candidate.malID,
-                          origin: candidate.origin, server: candidate.server)
+                          origin: candidate.origin, source: candidate.source, server: candidate.server)
     }
 
     /// `/watch/<id>/x?ep=N`. Miruro's ids can change, so when the stored one stops working the
@@ -144,8 +144,14 @@ nonisolated struct Miruro: Sendable {
             guard let title = [english, romaji, titles?.string].compactMap({ $0 }).first(where: { !$0.isEmpty }) else { return nil }
             let id = "miruro:" + (anilist ?? miruroID)
             guard seen.insert(id).inserted else { return nil }
+            // English and romaji names, to match the show on other sources
+            var others: [String] = []
+            for name in [english, romaji].compactMap({ $0?.htmlDecoded })
+            where !name.isEmpty && name != title.htmlDecoded && !others.contains(name) {
+                others.append(name)
+            }
             return Anime(id: id, title: title.htmlDecoded, source: .miruro, path: miruroID, malID: mal,
-                         poster: posterURL(in: item))
+                         poster: posterURL(in: item), altTitles: others)
         }
     }
 
@@ -169,7 +175,7 @@ nonisolated struct Miruro: Sendable {
             guard let value = Double(text), seen.insert(value).inserted else { continue }
             unique.append((value, text))
         }
-        return unique.sorted { $0.value < $1.value }.map { Episode(id: $0.text, number: $0.text) }
+        return unique.sorted { $0.value < $1.value }.map { Episode(id: $0.text, number: $0.text, source: .miruro) }
     }
 
     /// Every server for `mode`, in page order, as unverified `StreamInfo`s (HLS ones without variants).
@@ -213,8 +219,8 @@ nonisolated struct Miruro: Sendable {
                             variants = [StreamVariant(height: height, width: 0, bandwidth: 0, url: url)]
                         }
                         sources.append(StreamInfo(master: url, variants: variants, referer: referer,
-                                                  subtitles: subtitles, malID: malID,
-                                                  origin: origin, server: label.isEmpty ? nil : label))
+                                                  subtitles: subtitles, malID: malID, origin: origin,
+                                                  source: .miruro, server: label.isEmpty ? nil : label))
                     }
                 }
             }
@@ -239,8 +245,9 @@ nonisolated struct Miruro: Sendable {
         func isEnglish(_ entry: [String: JSValue]) -> Bool {
             let language = (entry["language"] ?? entry["lang"] ?? entry["srclang"])?.string?.lowercased() ?? ""
             let label = entry["label"]?.string?.lowercased() ?? ""
+            // a label wins: some players tag every track "en" whatever its language
+            if !label.isEmpty { return label.hasPrefix("english") || label == "en" }
             return language == "en" || language == "eng" || language.hasPrefix("en-") || language == "english"
-                || label.hasPrefix("english")
         }
 
         var tracks: [(track: SubtitleTrack, english: Bool, flagged: Bool)] = []

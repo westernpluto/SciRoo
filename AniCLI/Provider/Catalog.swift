@@ -1,7 +1,16 @@
 import Foundation
 
-/// One entry point for every source, so views don't care which site a show comes from.
+/// One entry point for every source. Shows are combined across sources: a show found on one is
+/// linked to the same show on the others (by MAL id when both know it, otherwise by title), and
+/// episodes and streams come from whichever source answers, the preferred one first.
 nonisolated enum Catalog {
+    /// The source tried first for episodes and playback (Settings → Preferred Source).
+    static var preferredSource: Source {
+        UserDefaults.standard.string(forKey: Prefs.preferredSource).flatMap(Source.init(rawValue:)) ?? .hianime
+    }
+
+    // MARK: Search
+
     @concurrent
     static func search(_ query: String, in source: Source) async throws -> [Anime] {
         switch source {
@@ -10,19 +19,186 @@ nonisolated enum Catalog {
         }
     }
 
-    @concurrent
-    static func episodes(for anime: Anime) async throws -> [Episode] {
-        switch anime.source {
-        case .hianime: try await HiAnime.shared.episodes(for: anime)
-        case .miruro: try await Miruro.shared.episodes(for: anime)
+    /// Combines per-source results into one list: the first list's order, with the same show
+    /// from later lists folded in as links, and shows only later lists have appended.
+    static func merge(_ lists: [[Anime]]) -> [Anime] {
+        var merged: [Anime] = []
+        for list in lists {
+            for anime in list {
+                if let index = merged.firstIndex(where: { isSameShow($0, anime) }) {
+                    merged[index].merge(anime)
+                } else {
+                    merged.append(anime)
+                }
+            }
+        }
+        return merged
+    }
+
+    /// Same MAL id when both know it; otherwise a shared normalized title, and never two shows
+    /// from the same source.
+    static func isSameShow(_ a: Anime, _ b: Anime) -> Bool {
+        if a.sources.contains(b.source) { return a.listing(on: b.source)?.id == b.id }
+        if let x = a.malID, let y = b.malID { return x == y }
+        return !a.matchKeys.isDisjoint(with: b.matchKeys)
+    }
+
+    /// The candidate that is `anime`, if any.
+    static func bestMatch(for anime: Anime, in candidates: [Anime]) -> Anime? {
+        if let mal = anime.malID, let match = candidates.first(where: { $0.malID == mal }) { return match }
+        let keys = anime.matchKeys
+        return candidates.first { candidate in
+            (candidate.malID == nil || anime.malID == nil) && !candidate.matchKeys.isDisjoint(with: keys)
         }
     }
 
+    // MARK: Linking
+
+    /// Finds `anime` on `target` (one search there, remembered for this run) and returns it with
+    /// the link added; nil when the source doesn't have it.
+    @concurrent
+    static func link(_ anime: Anime, to target: Source) async throws -> Anime? {
+        if anime.listing(on: target) != nil { return anime }
+        if let known = LinkCache.shared.lookup(anime.id, target) {
+            guard let found = known else { return nil }
+            var linked = anime
+            linked.merge(found)
+            return linked
+        }
+        var found: Anime?
+        for query in [anime.title] + anime.altTitles.prefix(1) where found == nil {
+            found = bestMatch(for: anime, in: try await search(query, in: target))
+        }
+        LinkCache.shared.store(found, for: anime.id, target)
+        guard let found else { return nil }
+        var linked = anime
+        linked.merge(found)
+        return linked
+    }
+
+    // MARK: Episodes
+
+    /// Episodes from the first source that has them: `preferring` (or the preferred source),
+    /// then the show's own, then the rest. Also returns the show with any links learned.
+    @concurrent
+    static func episodes(for anime: Anime, preferring: Source? = nil) async throws -> (anime: Anime, episodes: [Episode]) {
+        var show = anime
+        var firstError: (any Error)?
+        for source in order(for: anime, preferring: preferring ?? preferredSource) {
+            do {
+                guard let linked = try await link(show, to: source), let listing = linked.listing(on: source) else { continue }
+                show = linked
+                let list = try await episodes(onSourceOf: listing)
+                if !list.isEmpty { return (show, list) }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                firstError = firstError ?? error
+            }
+        }
+        if let firstError { throw firstError }
+        return (show, [])
+    }
+
+    @concurrent
+    private static func episodes(onSourceOf listing: Anime) async throws -> [Episode] {
+        switch listing.source {
+        case .hianime: try await HiAnime.shared.episodes(for: listing)
+        case .miruro: try await Miruro.shared.episodes(for: listing)
+        }
+    }
+
+    // MARK: Streams
+
+    /// The episode's stream from its own source; failing that, the MAL-keyed player hianime
+    /// embeds (any show with a MAL id); failing that, the same episode number on another source.
     @concurrent
     static func stream(for episode: Episode, of anime: Anime, mode: AudioMode) async throws -> StreamInfo {
-        switch anime.source {
-        case .hianime: try await HiAnime.shared.stream(for: episode, mode: mode)
-        case .miruro: try await Miruro.shared.stream(for: episode, of: anime, mode: mode)
+        var errors: [any Error] = []
+
+        if let listing = anime.listing(on: episode.source) {
+            do {
+                return try await stream(episode, on: listing, mode: mode)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                errors.append(error)
+            }
         }
+
+        if let malID = anime.malID, let number = episode.integerNumber {
+            do {
+                return try await HiAnime.shared.stream(malID: malID, episode: number, mode: mode)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                errors.append(error)
+            }
+        }
+
+        for source in order(for: anime, preferring: preferredSource) where source != episode.source {
+            do {
+                guard let linked = try await link(anime, to: source), let listing = linked.listing(on: source) else { continue }
+                let match: Episode?
+                switch source {
+                case .miruro:
+                    match = Episode(id: episode.number, number: episode.number, source: .miruro)
+                case .hianime:
+                    match = try await HiAnime.shared.episodes(for: listing).first { $0.isSameNumber(as: episode) }
+                }
+                guard let match else { continue }
+                return try await stream(match, on: listing, mode: mode)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                errors.append(error)
+            }
+        }
+
+        // a sub/dub that doesn't exist anywhere says so; otherwise the first failure explains best
+        if !errors.isEmpty, errors.allSatisfy({ ($0 as? ProviderError) == .noSources(mode) }) {
+            throw ProviderError.noSources(mode)
+        }
+        throw errors.first ?? ProviderError.noSources(mode)
+    }
+
+    @concurrent
+    private static func stream(_ episode: Episode, on listing: Anime, mode: AudioMode) async throws -> StreamInfo {
+        var info: StreamInfo
+        switch listing.source {
+        case .hianime: info = try await HiAnime.shared.stream(for: episode, mode: mode)
+        case .miruro: info = try await Miruro.shared.stream(for: episode, of: listing, mode: mode)
+        }
+        info.source = listing.source
+        return info
+    }
+
+    /// `preferring` first if the show is (or may be) there, then the show's known sources, then the rest.
+    static func order(for anime: Anime, preferring: Source) -> [Source] {
+        var order = [preferring]
+        for source in anime.sources + Source.allCases where !order.contains(source) {
+            order.append(source)
+        }
+        return order
+    }
+}
+
+/// Cross-source matches found during this run (a miss is remembered for ten minutes).
+nonisolated private final class LinkCache: @unchecked Sendable {
+    static let shared = LinkCache()
+    private let lock = NSLock()
+    private var entries: [String: (anime: Anime?, date: Date)] = [:]
+
+    /// `.some(nil)` means "looked, not there".
+    func lookup(_ id: String, _ source: Source) -> Anime?? {
+        lock.withLock {
+            guard let entry = entries["\(id)|\(source.rawValue)"] else { return nil }
+            if entry.anime == nil, Date.now.timeIntervalSince(entry.date) > 600 { return nil }
+            return .some(entry.anime)
+        }
+    }
+
+    func store(_ anime: Anime?, for id: String, _ source: Source) {
+        lock.withLock { entries["\(id)|\(source.rawValue)"] = (anime, .now) }
     }
 }

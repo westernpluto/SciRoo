@@ -68,6 +68,7 @@ nonisolated struct HiAnime: Sendable {
         // like ani-cli, only the ZokoAnime player is understood; its ZokoStream twin is the fallback
         let embeds = Self.embedURLs(fromServers: servers, mode: mode)
         guard !embeds.isEmpty else { throw ProviderError.noSources(mode) }
+        if let first = embeds.first { Self.rememberEmbedOrigin(of: first) }
 
         var lastError: any Error = ProviderError.noSources(mode)
         for embedURL in embeds {
@@ -82,6 +83,45 @@ nonisolated struct HiAnime: Sendable {
             }
         }
         throw lastError
+    }
+
+    // MARK: The player by MAL id
+
+    /// ZokoAnime, the player hianime embeds, keys its pages by MAL id and episode number
+    /// (`/stream/mal/52991/1/sub`, with `?s=backup` for its twin), so any show with a known MAL id
+    /// plays without hianime's own API. Checked on several shows on 2026-12-06; a missing episode
+    /// has no `window.__P` and fails cleanly.
+    @concurrent
+    func stream(malID: Int, episode: Int, mode: AudioMode) async throws -> StreamInfo {
+        var lastError: any Error = ProviderError.noSources(mode)
+        for url in Self.embedURLs(malID: malID, episode: episode, mode: mode) {
+            do {
+                var info = try await stream(fromEmbed: url)
+                info.server = url.query()?.contains("backup") == true ? "ZokoStream" : "ZokoAnime"
+                return info
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
+    static func embedURLs(malID: Int, episode: Int, mode: AudioMode) -> [URL] {
+        let primary = embedOrigin.appending(path: "stream/mal/\(malID)/\(episode)/\(mode.rawValue)")
+        return [primary, primary.appending(queryItems: [URLQueryItem(name: "s", value: "backup")])]
+    }
+
+    /// The player's address, as last seen in hianime's server list (it may move like the site).
+    static var embedOrigin: URL {
+        UserDefaults.standard.string(forKey: "embedOrigin").flatMap(SiteAddress.normalized)
+            ?? URL(string: "https://zokoanime.video")!
+    }
+
+    static func rememberEmbedOrigin(of url: URL) {
+        guard let origin = SiteAddress.normalized(url.absoluteString), let host = origin.host() else { return }
+        UserDefaults.standard.set(origin.port.map { "\(host):\($0)" } ?? host, forKey: "embedOrigin")
     }
 
     /// Reads one embed player page and verifies its master playlist (or the backup playlist) loads.
@@ -137,7 +177,11 @@ nonisolated struct HiAnime: Sendable {
         var seen = Set<String>()
         return page.components(separatedBy: "<div class=\"film-detail\">").dropFirst().compactMap { chunk in
             guard let c = chunk.captures(pattern), seen.insert(c[0]).inserted else { return nil }
-            return Anime(id: c[0], title: c[1].htmlDecoded, poster: posters[c[0]])
+            let title = c[1].htmlDecoded
+            // the romanized Japanese name, which other sources list too
+            let jname = chunk.captures(#"data-jname="([^"]*)""#)?.first?.htmlDecoded
+            return Anime(id: c[0], title: title, poster: posters[c[0]],
+                         altTitles: jname.flatMap { $0.isEmpty || $0 == title ? nil : [$0] } ?? [])
         }
     }
 

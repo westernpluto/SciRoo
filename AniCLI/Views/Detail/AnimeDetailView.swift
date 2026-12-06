@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct AnimeDetailView: View {
+    /// The show as it was opened; `show` adds what's learned (links to other sources, history).
     let anime: Anime
 
     @Environment(HistoryStore.self) private var history
@@ -11,6 +12,19 @@ struct AnimeDetailView: View {
     @State private var newestFirst = false
     @State private var playerRequest: PlayerRequest?
     @State private var reloadToken = 0
+    @State private var learned: Anime?
+    /// The source the episodes came from, and the one picked by hand (nil: preferred first).
+    @State private var episodeSource: Source?
+    @State private var chosenSource: Source?
+    @AppStorage(Prefs.preferredSource) private var preferredSource: Source = .hianime
+
+    /// Links learned while loading, plus whatever history knows (artwork, MAL id, links).
+    private var show: Anime {
+        var show = learned ?? anime
+        if let saved = entry?.anime { show.merge(saved) }
+        return show
+    }
+    private var activeSource: Source { episodeSource ?? chosenSource ?? show.source }
 
     private var entry: HistoryEntry? { history.entry(for: anime) }
     private var mode: AudioMode { modeOverride ?? entry?.mode ?? defaultMode }
@@ -54,10 +68,10 @@ struct AnimeDetailView: View {
         if episodes.isEmpty {
             switch phase {
             case .failed(let error):
-                ErrorStateView(error: error, source: anime.source) { reloadToken += 1 }
+                ErrorStateView(error: error, source: chosenSource ?? preferredSource) { reloadToken += 1 }
             case .loaded:
                 ContentUnavailableView("No Episodes", systemImage: "film.stack",
-                                       description: Text("\(anime.source.name) doesn’t list any episodes for this title yet."))
+                                       description: Text("No source lists any episodes for this title yet."))
             case .idle, .loading:
                 ProgressView("Loading episodes…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -74,15 +88,16 @@ struct AnimeDetailView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 14) {
-                PosterImage(anime: anime, cornerRadius: 12)
+                PosterImage(anime: show, cornerRadius: 12)
                     .frame(width: 76, height: 108)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(anime.title)
                         .font(.title2.bold())
                         .lineLimit(3)
-                    Text("\(episodes.count == 1 ? "1 episode" : "\(episodes.count) episodes") · \(anime.source.name)")
+                    Text(episodes.count == 1 ? "1 episode" : "\(episodes.count) episodes")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                    sourceMenu
                 }
             }
 
@@ -104,6 +119,38 @@ struct AnimeDetailView: View {
             .frame(maxWidth: 380)
             .disabled(primaryIndex == nil)
         }
+    }
+
+    /// Where the episodes come from, and a way to switch. Other sources take over by themselves
+    /// when the preferred one doesn't answer.
+    private var sourceMenu: some View {
+        Menu {
+            Picker("Source", selection: Binding(get: { activeSource }, set: { pick($0) })) {
+                ForEach(Source.allCases) { source in
+                    Label(source.name, systemImage: show.sources.contains(source) ? "checkmark.circle" : "magnifyingglass")
+                        .tag(source)
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text("From \(activeSource.name)")
+                if episodeSource != nil, episodeSource != (chosenSource ?? preferredSource) {
+                    Text("(\((chosenSource ?? preferredSource).name) unavailable)")
+                        .foregroundStyle(.secondary)
+                }
+                Image(systemName: "chevron.up.chevron.down").imageScale(.small)
+            }
+            .font(.footnote)
+        }
+        .accessibilityLabel("Source: \(activeSource.name)")
+    }
+
+    private func pick(_ source: Source) {
+        guard source != activeSource else { return }
+        chosenSource = source
+        episodes = []
+        phase = .loading
+        reloadToken += 1
     }
 
     @ToolbarContentBuilder
@@ -136,7 +183,7 @@ struct AnimeDetailView: View {
             Button(newestFirst ? "Oldest First" : "Newest First", systemImage: "arrow.up.arrow.down") {
                 newestFirst.toggle()
             }
-            OpenInNewWindowButton(anime: anime)
+            OpenInNewWindowButton(anime: show)
             Button("Copy Title", systemImage: "doc.on.doc") {
                 UIPasteboard.general.string = anime.title
             }
@@ -150,7 +197,10 @@ struct AnimeDetailView: View {
     private func load() async {
         if episodes.isEmpty { phase = .loading }
         do {
-            let list = try await Catalog.episodes(for: anime)
+            let result = try await Catalog.episodes(for: show, preferring: chosenSource)
+            learned = result.anime
+            episodeSource = result.episodes.first?.source
+            let list = result.episodes
             episodes = list
             phase = .loaded
         } catch is CancellationError {
@@ -167,6 +217,6 @@ struct AnimeDetailView: View {
 
     private func play(_ episode: Episode) {
         guard let index = episodes.firstIndex(of: episode) else { return }
-        playerRequest = PlayerRequest(anime: anime, episodes: episodes, startIndex: index, mode: mode)
+        playerRequest = PlayerRequest(anime: show, episodes: episodes, startIndex: index, mode: mode)
     }
 }

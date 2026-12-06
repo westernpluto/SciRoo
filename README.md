@@ -5,10 +5,12 @@ built for iPhone Duo with iOS 27.1 and Xcode 27.
 
 ## What it does
 
-- **Two sources, searched at once**: hianime (ani-cli 5.1) and Miruro (ani-cli 5.2, the one
-  ani-cli uses now). Results are grouped by source, so if one site is down or asks for a
-  Cloudflare check, the other's results still show. Pick a show, browse episodes and play them
-  with AVPlayer (sub or dub).
+- **Combined sources**: hianime (ani-cli 5.1) and Miruro (ani-cli 5.2, the one ani-cli uses now)
+  work as one catalog. Search lists each show once (matched by MAL id, or by title including the
+  romanized Japanese name), and episodes and playback come from your preferred source, with the
+  other taking over when it doesn't answer or doesn't have the show. A show from one source is
+  found on the other only when needed (one search, remembered). Any show with a MAL id can also
+  play through the player hianime embeds, which is keyed by MAL id and episode number.
 - **Home**: Continue Watching from your history, then hianime's home page: a spotlight carousel,
   Trending, Top Airing, Most Popular, Most Favorite, Latest Completed, Latest Episodes, New,
   Top Upcoming, the Top 10 (today / week / month) and genres, all with poster art.

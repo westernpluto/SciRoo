@@ -72,38 +72,46 @@ struct SearchView: View {
             ErrorStateView(error: error, source: source) { submit(submittedQuery) }
         } else {
             List(selection: $selection) {
+                // sources still searching, or that failed, say so above the results
                 ForEach(visibleSources) { source in
-                    Section {
-                        switch outcomes[source] {
-                        case .loading, nil:
-                            HStack(spacing: 10) {
-                                ProgressView()
-                                Text("Searching \(source.name)…").foregroundStyle(.secondary)
-                            }
-                        case .failed(let error):
-                            SourceErrorRow(source: source, error: error) { retry(source) }
-                        case .loaded(let list) where list.isEmpty:
-                            Text("No matches on \(source.name).")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        case .loaded(let list):
-                            ForEach(list) { anime in
-                                NavigationLink(value: anime) {
-                                    AnimeRow(anime: anime, detail: historyDetail(for: anime))
-                                }
-                                .contextMenu {
-                                    OpenInNewWindowButton(anime: anime)
-                                }
-                            }
+                    switch outcomes[source] {
+                    case .loading, nil:
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("Searching \(source.name)…").foregroundStyle(.secondary)
                         }
-                    } header: {
-                        if visibleSources.count > 1 {
-                            Text(source.name)
+                    case .failed(let error):
+                        SourceErrorRow(source: source, error: error) { retry(source) }
+                    case .loaded:
+                        EmptyView()
+                    }
+                }
+                Section {
+                    ForEach(results) { anime in
+                        NavigationLink(value: anime) {
+                            AnimeRow(anime: anime, detail: rowDetail(for: anime))
                         }
+                        .contextMenu {
+                            OpenInNewWindowButton(anime: anime)
+                        }
+                    }
+                } footer: {
+                    if visibleSources.count > 1, !results.isEmpty {
+                        Text("Results from \(visibleSources.map(\.name).formatted()), combined: a show on both is listed once and plays from whichever source answers.")
                     }
                 }
             }
         }
+    }
+
+    /// One list for every visible source: the preferred source's order, the same show from the
+    /// others folded in, and shows only the others have after.
+    private var results: [Anime] {
+        let lists = visibleSources.map { source -> [Anime] in
+            if case .loaded(let list)? = outcomes[source] { return list }
+            return []
+        }
+        return Catalog.merge(lists)
     }
 
     @ViewBuilder
@@ -138,9 +146,11 @@ struct SearchView: View {
         return list.isEmpty
     }
 
-    private func historyDetail(for anime: Anime) -> String? {
-        guard let entry = history.entry(for: anime) else { return nil }
-        return "Watched up to episode \(entry.lastEpisode) · \(entry.mode.label)"
+    /// Where the show is available, and how far you've got.
+    private func rowDetail(for anime: Anime) -> String {
+        let sources = anime.sources.map(\.name).joined(separator: " · ")
+        guard let entry = history.entry(for: anime) else { return sources }
+        return "Episode \(entry.lastEpisode) · \(entry.mode.label) · \(sources)"
     }
 
     /// Searches every source at once; each section fills in as its source answers.

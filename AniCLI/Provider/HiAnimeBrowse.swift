@@ -103,8 +103,9 @@ nonisolated extension HiAnime {
             ?? chunk.captures(#"<a\s+href="([^"]*)"\s+class="film-poster"\s+title="([^"]*)""#)
         guard let link, let slug = slug(fromLink: link[0]), !link[1].isEmpty else { return nil }
 
-        var item = BrowseItem(anime: Anime(id: slug, title: link[1].htmlDecoded, source: .hianime,
-                                           poster: posterURL(in: chunk)))
+        let title = link[1].htmlDecoded
+        var item = BrowseItem(anime: Anime(id: slug, title: title, source: .hianime,
+                                           poster: posterURL(in: chunk), altTitles: japaneseName(in: chunk, besides: title)))
         // "TV (? eps)" on upcoming shows: the count isn't known yet
         item.type = chunk.captures(#"class="fdi-item">\s*([^<]+?)\s*<"#)?.first?
             .replacingOccurrences(of: #"\s*\(\?\s*eps\)"#, with: "", options: .regularExpression)
@@ -123,7 +124,8 @@ nonisolated extension HiAnime {
               let title = chunk.captures(#"desi-head-title[^>]*>\s*([^<]+?)\s*<"#)?.first
         else { return nil }
         let banner = posterURL(in: chunk)
-        var item = BrowseItem(anime: Anime(id: slug, title: title.htmlDecoded, source: .hianime))
+        var item = BrowseItem(anime: Anime(id: slug, title: title.htmlDecoded, source: .hianime,
+                                           altTitles: japaneseName(in: chunk, besides: title.htmlDecoded)))
         item.type = chunk.captures(#"fa-play-circle[^>]*></i>\s*([^<]+?)\s*<"#)?.first
         item.sub = number(after: "tick-sub", in: chunk)
         item.dub = number(after: "tick-dub", in: chunk)
@@ -158,6 +160,15 @@ nonisolated extension HiAnime {
         guard let tag = chunk.captures(#"(<img[^>]*film-poster-img[^>]*>)"#)?.first else { return nil }
         let source = tag.captures(#"data-src="([^"]+)""#)?.first ?? tag.captures(#"\ssrc="([^"]+)""#)?.first
         return source.flatMap { URL(string: $0.htmlDecoded, relativeTo: base)?.absoluteURL }
+    }
+
+    /// `data-jname`: the romanized Japanese title, which helps match the show on other sources.
+    private static func japaneseName(in chunk: String, besides title: String) -> [String] {
+        guard let name = chunk.captures(#"data-jname="([^"]*)""#)?.first?.htmlDecoded
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty, name != title
+        else { return [] }
+        return [name]
     }
 
     private static func number(after marker: String, in chunk: String) -> Int? {

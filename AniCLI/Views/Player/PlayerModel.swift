@@ -229,6 +229,12 @@ final class PlayerModel {
         player.replaceCurrentItem(with: item)
         if pendingSeek == nil { player.play() }
 
+        // hianime streams reveal the show's MAL id: keep it, so a later failure can fall back to
+        // the MAL-keyed player and AniSkip works from the start next time
+        if anime.malID == nil, let malID = info.malID { request.anime.malID = malID }
+        if !switchingServer, info.source != episode.source {
+            flash("Playing from \(info.source.name)")
+        }
         history.record(anime, episode: episode, mode: mode)
         loadSubtitles(for: info)
         if !switchingServer { loadSkipTimes(for: info, episode: episode) }

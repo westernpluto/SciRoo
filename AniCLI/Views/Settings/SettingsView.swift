@@ -59,13 +59,13 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Picker("Show First", selection: $preferredSource) {
+                    Picker("Preferred Source", selection: $preferredSource) {
                         ForEach(Source.allCases) { Text($0.name).tag($0) }
                     }
                 } header: {
                     Text("Sources")
                 } footer: {
-                    Text("Searches run on every source at once. ani-cli has used allanime, anidb.app, hianime and Miruro; allanime and anidb.app no longer work, so the other two are offered.")
+                    Text("Sources are combined: search lists each show once, and episodes and playback come from the preferred source, with the other taking over when it doesn’t answer or doesn’t have the show. ani-cli has also used allanime and anidb.app; neither works any more.")
                 }
 
                 ForEach(Source.allCases) { source in
