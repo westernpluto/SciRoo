@@ -11,14 +11,6 @@ nonisolated struct BrowseItem: Identifiable, Hashable, Sendable {
     var rank: Int?              // Trending / Top 10 position
     var id: String { anime.id }
 
-    /// "TV · 12 sub · 8 dub"
-    var summary: String {
-        var parts: [String] = []
-        if let type { parts.append(type) }
-        if let sub { parts.append("\(sub) sub") }
-        if let dub { parts.append("\(dub) dub") }
-        return parts.joined(separator: " · ")
-    }
 }
 
 /// The big banner carousel at the top of the home page.

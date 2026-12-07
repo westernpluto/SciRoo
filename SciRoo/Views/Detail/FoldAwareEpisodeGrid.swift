@@ -80,21 +80,24 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
     let episodes: [Episode]
     let lastWatched: String?
     let onSelect: (Episode) -> Void
+    /// Art shown blurred behind the top of the page.
+    var backdrop: URL?
     let header: Header
 
     @Environment(HistoryStore.self) private var history
     @State private var geometry = FoldGeometry()
 
-    private let margin: CGFloat = 16
+    private let margin: CGFloat = 20
     private let spacing: CGFloat = 10
     private let minCellWidth: CGFloat = 68
     private let foldGap: CGFloat = 12
 
-    init(anime: Anime, episodes: [Episode], lastWatched: String?,
+    init(anime: Anime, episodes: [Episode], lastWatched: String?, backdrop: URL? = nil,
          onSelect: @escaping (Episode) -> Void, @ViewBuilder header: () -> Header) {
         self.anime = anime
         self.episodes = episodes
         self.lastWatched = lastWatched
+        self.backdrop = backdrop
         self.onSelect = onSelect
         self.header = header()
     }
@@ -123,6 +126,23 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
             }
             .padding(.vertical, 16)
             .animation(.smooth, value: geometry)
+            .background(alignment: .top) {
+                if let backdrop {
+                    AsyncImage(url: backdrop) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Color.clear
+                    }
+                    .frame(height: 420)
+                    .frame(maxWidth: .infinity)
+                    .clipped()
+                    .blur(radius: 40)
+                    .opacity(0.45)
+                    .mask(LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom))
+                    .padding(.top, -120) // up under the navigation bar
+                    .accessibilityHidden(true)
+                }
+            }
         }
         .onGeometryChange(for: FoldGeometry.self) { proxy in
             FoldGeometry.read(proxy)

@@ -70,10 +70,11 @@ struct CombinedSourcesTests {
 
     @Test func sourceOrder() {
         var show = Anime(id: "x-1", title: "X")
-        #expect(Catalog.order(for: show, preferring: .hianime) == [.hianime, .miruro])
-        #expect(Catalog.order(for: show, preferring: .miruro) == [.miruro, .hianime])
-        show.links = [SourceLink(source: .miruro, id: "miruro:1")]
-        #expect(Catalog.order(for: show, preferring: .hianime) == [.hianime, .miruro])
+        #expect(Catalog.order(for: show, preferring: .hianime) == [.hianime, .miruro, .animeheaven, .animegg])
+        #expect(Catalog.order(for: show, preferring: .miruro) == [.miruro, .hianime, .animeheaven, .animegg])
+        // the show's known sources come before ones it hasn't been found on
+        show.links = [SourceLink(source: .animegg, id: "animegg:x")]
+        #expect(Catalog.order(for: show, preferring: .miruro) == [.miruro, .hianime, .animegg, .animeheaven])
     }
 
     @Test func malKeyedPlayerURLs() {

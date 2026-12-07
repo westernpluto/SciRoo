@@ -62,19 +62,17 @@ struct SettingsView: View {
                     Picker("Preferred Source", selection: $preferredSource) {
                         ForEach(Source.allCases) { Text($0.name).tag($0) }
                     }
+                    NavigationLink("Sites & Verification") {
+                        SourcesConnectionView()
+                    }
                 } header: {
                     Text("Sources")
                 } footer: {
-                    Text("Sources are combined: search lists each show once, and episodes and playback come from the preferred source, with the other taking over when it doesn’t answer or doesn’t have the show. ani-cli has also used allanime and anidb.app; neither works any more.")
-                }
-
-                ForEach(Source.allCases) { source in
-                    SourceConnectionSection(source: source)
+                    Text("Search lists each show once across every source. Episodes and playback come from the preferred source, and the others take over when it doesn’t answer or doesn’t have the show.")
                 }
 
                 Section {
                     LabeledContent("Version", value: version)
-                    LabeledContent("Sources", value: Source.allCases.map { SiteAddress.currentHost(for: $0) }.formatted())
                 } header: {
                     Text("About")
                 } footer: {
@@ -83,6 +81,19 @@ struct SettingsView: View {
             }
             .navigationTitle("Settings")
         }
+    }
+}
+
+/// Each source's address, Cloudflare verification and cookies, on one page.
+private struct SourcesConnectionView: View {
+    var body: some View {
+        Form {
+            ForEach(Source.allCases) { source in
+                SourceConnectionSection(source: source)
+            }
+        }
+        .navigationTitle("Sites & Verification")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

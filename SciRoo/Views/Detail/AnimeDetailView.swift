@@ -19,6 +19,7 @@ struct AnimeDetailView: View {
     @State private var episodeSource: Source?
     @State private var chosenSource: Source?
     @AppStorage(Prefs.preferredSource) private var preferredSource: Source = .hianime
+    @Environment(\.isWideLayout) private var isWide
 
     /// Links learned while loading, plus whatever history knows (artwork, MAL id, links).
     private var show: Anime {
@@ -49,9 +50,9 @@ struct AnimeDetailView: View {
         guard let index = primaryIndex else { return "Play" }
         let episode = episodes[index]
         if history.progress(for: anime, episode: episode)?.isResumable == true {
-            return "Resume Episode \(episode.number)"
+            return "Resume \(episode.number)"
         }
-        return "Play Episode \(episode.number)"
+        return episodes.count == 1 ? "Play" : "Play \(episode.number)"
     }
 
     var body: some View {
@@ -83,71 +84,75 @@ struct AnimeDetailView: View {
             }
         } else {
             FoldAwareEpisodeGrid(anime: anime, episodes: orderedEpisodes, lastWatched: entry?.lastEpisode,
-                                 onSelect: play) {
+                                 backdrop: show.poster, onSelect: play) {
                 header
             }
             .refreshable { await load() }
         }
     }
 
+    /// Poster, title and one line of detail, then Play and the audio choice. Unfolded, a larger
+    /// poster with everything beside it; folded, the same stacked for a narrow screen.
     private var header: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 14) {
-                PosterImage(anime: show, cornerRadius: 12)
-                    .frame(width: 76, height: 108)
-                VStack(alignment: .leading, spacing: 4) {
+        let posterWidth: CGFloat = isWide ? 150 : 108
+        return VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: isWide ? .center : .bottom, spacing: isWide ? 24 : 16) {
+                PosterImage(anime: show, cornerRadius: 14)
+                    .frame(width: posterWidth, height: posterWidth * 1.5)
+                    .shadow(color: .black.opacity(0.25), radius: 12, y: 6)
+                VStack(alignment: .leading, spacing: 8) {
                     Text(anime.title)
-                        .font(.title2.bold())
+                        .font(isWide ? Font.title.bold() : Font.title2.bold())
                         .lineLimit(3)
-                    Text(episodes.count == 1 ? "1 episode" : "\(episodes.count) episodes")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    sourceMenu
+                    details
+                    if isWide { actions.padding(.top, 8) }
                 }
             }
-
-            Picker("Audio", selection: modeBinding) {
-                ForEach(AudioMode.allCases) { mode in
-                    Text(mode.label).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 260)
-
-            Button(action: playPrimary) {
-                Label(primaryTitle, systemImage: "play.fill")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.glassProminent)
-            .controlSize(.large)
-            .frame(maxWidth: 380)
-            .disabled(primaryIndex == nil)
+            if !isWide { actions }
         }
     }
 
-    /// Where the episodes come from, and a way to switch. Other sources take over by themselves
-    /// when the preferred one doesn't answer.
-    private var sourceMenu: some View {
-        Menu {
-            Picker("Source", selection: Binding(get: { activeSource }, set: { pick($0) })) {
-                ForEach(Source.allCases) { source in
-                    Label(source.name, systemImage: show.sources.contains(source) ? "checkmark.circle" : "magnifyingglass")
-                        .tag(source)
+    /// "28 episodes · HiAnime", where the source opens a menu to switch.
+    private var details: some View {
+        HStack(spacing: 6) {
+            Text(episodes.count == 1 ? "1 episode" : "\(episodes.count) episodes")
+            Text("·")
+            Menu {
+                Picker("Source", selection: Binding(get: { activeSource }, set: { pick($0) })) {
+                    ForEach(Source.allCases) { source in
+                        Text(source.name).tag(source)
+                    }
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Text(activeSource.name)
+                    Image(systemName: "chevron.up.chevron.down").imageScale(.small)
                 }
             }
-        } label: {
-            HStack(spacing: 4) {
-                Text("From \(activeSource.name)")
-                if episodeSource != nil, episodeSource != (chosenSource ?? preferredSource) {
-                    Text("(\((chosenSource ?? preferredSource).name) unavailable)")
-                        .foregroundStyle(.secondary)
-                }
-                Image(systemName: "chevron.up.chevron.down").imageScale(.small)
-            }
-            .font(.footnote)
+            .accessibilityLabel("Source: \(activeSource.name)")
         }
-        .accessibilityLabel("Source: \(activeSource.name)")
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+    }
+
+    private var actions: some View {
+        HStack(spacing: 12) {
+            Button(action: playPrimary) {
+                Label(primaryTitle, systemImage: "play.fill")
+                    .font(.headline)
+                    .frame(maxWidth: isWide ? nil : .infinity)
+                    .padding(.horizontal, isWide ? 12 : 0)
+            }
+            .buttonStyle(.glassProminent)
+            .controlSize(.large)
+            .disabled(primaryIndex == nil)
+
+            Picker("Audio", selection: modeBinding) {
+                ForEach(AudioMode.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .frame(width: 120)
+        }
     }
 
     private func pick(_ source: Source) {
@@ -160,8 +165,8 @@ struct AnimeDetailView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        // Back first, then the prominent action: pinned so it never overflows,
-        // and labelled with an icon so it can sit in the vertical bar of iPhone Duo.
+        // Play is pinned so it never overflows, with an icon so it can sit in iPhone Duo's
+        // vertical bar on the outer display; everything else is in the overflow menu.
         ToolbarItem(placement: .topBarPinnedTrailing) {
             Button(action: playPrimary) {
                 Label(primaryTitle, systemImage: "play.fill")
@@ -169,20 +174,6 @@ struct AnimeDetailView: View {
             .disabled(primaryIndex == nil)
         }
         .visibilityPriority(.high)
-
-        ToolbarItem(placement: .primaryAction) {
-            Menu {
-                Picker("Audio", selection: modeBinding) {
-                    ForEach(AudioMode.allCases) { mode in
-                        Label(mode.label, systemImage: mode == .sub ? "captions.bubble" : "person.wave.2")
-                            .tag(mode)
-                    }
-                }
-            } label: {
-                Label("Audio: \(mode.label)", systemImage: mode == .sub ? "captions.bubble" : "person.wave.2")
-            }
-        }
-        .axisBehavior(.verticalPreferred)
 
         ToolbarOverflowMenu {
             Button(newestFirst ? "Oldest First" : "Newest First", systemImage: "arrow.up.arrow.down") {

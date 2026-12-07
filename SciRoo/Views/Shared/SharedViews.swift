@@ -115,26 +115,3 @@ struct OpenInNewWindowButton: View {
         }
     }
 }
-
-struct AnimeRow: View {
-    let anime: Anime
-    var detail: String?
-
-    var body: some View {
-        HStack(spacing: 12) {
-            PosterImage(anime: anime, cornerRadius: 8)
-                .frame(width: 44, height: 62)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(anime.title)
-                    .font(.body.weight(.medium))
-                    .lineLimit(2)
-                if let detail {
-                    Text(detail)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-        .padding(.vertical, 2)
-    }
-}

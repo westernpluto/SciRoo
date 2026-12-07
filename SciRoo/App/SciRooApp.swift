@@ -29,7 +29,9 @@ struct SciRooApp: App {
             if let anime {
                 NavigationStack {
                     AnimeDetailView(anime: anime)
+                        .browseDestinations()
                 }
+                .measuresWideLayout()
                 .environment(history)
                 .environment(browse)
             }

@@ -7,121 +7,121 @@ nonisolated enum SourceOutcome: Equatable, Sendable {
     case failed(ProviderError)
 }
 
+nonisolated struct SourceFailure: Identifiable, Sendable {
+    let source: Source
+    let error: ProviderError
+    var id: Source { source }
+}
+
+/// Searches every source at once and shows one combined grid: a show on several sources is
+/// listed once and plays from whichever answers. A source that's slow or failing says so in a
+/// line above the results instead of holding them up.
 struct SearchView: View {
     @Environment(HistoryStore.self) private var history
     @State private var query = ""
     @State private var submittedQuery = ""
     @State private var outcomes: [Source: SourceOutcome] = [:]
-    @State private var selection: Anime?
     @State private var searchTask: Task<Void, Never>?
+    @State private var geometry = FoldGeometry()
     @AppStorage(Prefs.recentSearches) private var recentStorage = ""
-    @AppStorage(Prefs.searchScope) private var scope = "all"
     @AppStorage(Prefs.preferredSource) private var preferredSource: Source = .hianime
 
     private var recents: [String] {
         recentStorage.split(separator: "\n").map(String.init)
     }
 
-    /// The preferred source first; the scope bar can narrow it to one.
-    private var visibleSources: [Source] {
-        if let only = Source(rawValue: scope) { return [only] }
-        return [preferredSource] + Source.allCases.filter { $0 != preferredSource }
+    /// The preferred source first, so its order leads the combined list.
+    private var sources: [Source] {
+        [preferredSource] + Source.allCases.filter { $0 != preferredSource }
+    }
+
+    private var results: [Anime] {
+        Catalog.merge(sources.map { source -> [Anime] in
+            if case .loaded(let list)? = outcomes[source] { return list }
+            return []
+        })
+    }
+
+    private var pending: [Source] { sources.filter { outcomes[$0] == .loading } }
+
+    private var failures: [SourceFailure] {
+        sources.compactMap { source -> SourceFailure? in
+            if case .failed(let error)? = outcomes[source] { return SourceFailure(source: source, error: error) }
+            return nil
+        }
     }
 
     var body: some View {
-        // Outer display: one column. Inner display: results beside the selected show,
-        // and the split view keeps both columns clear of the fold.
-        NavigationSplitView {
-            sidebar
-                .navigationTitle("Search")
-                .searchable(text: $query, prompt: "Anime title")
-                .searchScopes($scope) {
-                    Text("All").tag("all")
-                    ForEach(Source.allCases) { source in
-                        Text(source.name).tag(source.rawValue)
+        content
+            .navigationTitle("Search")
+            .searchable(text: $query, prompt: "Anime title")
+            .searchSuggestions {
+                if query.isEmpty {
+                    ForEach(recents, id: \.self) { recent in
+                        Label(recent, systemImage: "clock.arrow.circlepath")
+                            .searchCompletion(recent)
                     }
                 }
-                .searchSuggestions {
-                    if query.isEmpty {
-                        ForEach(recents, id: \.self) { recent in
-                            Label(recent, systemImage: "clock.arrow.circlepath")
-                                .searchCompletion(recent)
-                        }
-                    }
-                }
-                .onSubmit(of: .search) { submit(query) }
-        } detail: {
-            if let selection {
-                AnimeDetailView(anime: selection)
-                    .id(selection.id)
-            } else {
-                ContentUnavailableView("Pick a Show", systemImage: "play.rectangle.on.rectangle",
-                                       description: Text("Search \(Source.allCases.map(\.name).formatted()), then choose a title to see its episodes."))
             }
-        }
+            .onSubmit(of: .search) { submit(query) }
     }
 
     @ViewBuilder
-    private var sidebar: some View {
+    private var content: some View {
         if submittedQuery.isEmpty || outcomes.isEmpty {
-            idleState
-        } else if visibleSources.allSatisfy({ isEmptyResult(outcomes[$0]) }) {
+            idle
+        } else if results.isEmpty, pending.isEmpty, failures.isEmpty {
             ContentUnavailableView.search(text: submittedQuery)
-        } else if visibleSources.count == 1, let source = visibleSources.first,
-                  case .failed(let error)? = outcomes[source] {
-            ErrorStateView(error: error, source: source) { submit(submittedQuery) }
+        } else if results.isEmpty, pending.isEmpty, failures.count == sources.count, let first = failures.first {
+            ErrorStateView(error: first.error, source: first.source) { submit(submittedQuery) }
         } else {
-            List(selection: $selection) {
-                // sources still searching, or that failed, say so above the results
-                ForEach(visibleSources) { source in
-                    switch outcomes[source] {
-                    case .loading, nil:
-                        HStack(spacing: 10) {
-                            ProgressView()
-                            Text("Searching \(source.name)…").foregroundStyle(.secondary)
+            let layout = FoldGridLayout.make(for: geometry, minCellWidth: 112, spacing: 14, margin: 20, maxColumns: 8)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    status
+                        .padding(.horizontal, 20)
+                    LazyVGrid(columns: layout.columns, alignment: .leading, spacing: 20) {
+                        ForEach(results) { anime in
+                            NavigationLink(value: BrowseRoute.anime(anime)) {
+                                PosterCard(anime: anime, caption: caption(for: anime))
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu { OpenInNewWindowButton(anime: anime) }
                         }
-                    case .failed(let error):
-                        SourceErrorRow(source: source, error: error) { retry(source) }
-                    case .loaded:
-                        EmptyView()
                     }
+                    .padding(.leading, layout.leadingInset)
+                    .padding(.trailing, layout.trailingInset)
                 }
-                Section {
-                    ForEach(results) { anime in
-                        NavigationLink(value: anime) {
-                            AnimeRow(anime: anime, detail: rowDetail(for: anime))
-                        }
-                        .contextMenu {
-                            OpenInNewWindowButton(anime: anime)
-                        }
-                    }
-                } footer: {
-                    if visibleSources.count > 1, !results.isEmpty {
-                        Text("Results from \(visibleSources.map(\.name).formatted()), combined: a show on both is listed once and plays from whichever source answers.")
-                    }
-                }
+                .padding(.vertical, 8)
             }
+            .onGeometryChange(for: FoldGeometry.self) { FoldGeometry.read($0) } action: { geometry = $0 }
         }
     }
 
-    /// One list for every visible source: the preferred source's order, the same show from the
-    /// others folded in, and shows only the others have after.
-    private var results: [Anime] {
-        let lists = visibleSources.map { source -> [Anime] in
-            if case .loaded(let list)? = outcomes[source] { return list }
-            return []
+    /// Sources still searching, and any that failed (with Verify/Retry).
+    @ViewBuilder
+    private var status: some View {
+        if !pending.isEmpty {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Searching \(pending.map(\.name).formatted())…")
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
         }
-        return Catalog.merge(lists)
+        ForEach(failures) { failure in
+            SourceErrorRow(source: failure.source, error: failure.error) { retry(failure.source) }
+        }
     }
 
     @ViewBuilder
-    private var idleState: some View {
+    private var idle: some View {
         if recents.isEmpty {
             ContentUnavailableView("Search Anime", systemImage: "magnifyingglass",
-                                   description: Text("Find a show by title on \(Source.allCases.map(\.name).formatted()), then pick an episode."))
+                                   description: Text("Every source at once: \(Source.allCases.map(\.name).formatted())."))
         } else {
             List {
-                Section("Recent Searches") {
+                Section("Recent") {
                     ForEach(recents, id: \.self) { recent in
                         Button {
                             query = recent
@@ -138,22 +138,17 @@ struct SearchView: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
         }
     }
 
-    private func isEmptyResult(_ outcome: SourceOutcome?) -> Bool {
-        guard case .loaded(let list)? = outcome else { return false }
-        return list.isEmpty
+    /// Where it's available, or how far you've got.
+    private func caption(for anime: Anime) -> String {
+        if let entry = history.entry(for: anime) { return "Episode \(entry.lastEpisode)" }
+        return anime.sources.map(\.name).joined(separator: " · ")
     }
 
-    /// Where the show is available, and how far you've got.
-    private func rowDetail(for anime: Anime) -> String {
-        let sources = anime.sources.map(\.name).joined(separator: " · ")
-        guard let entry = history.entry(for: anime) else { return sources }
-        return "Episode \(entry.lastEpisode) · \(entry.mode.label) · \(sources)"
-    }
-
-    /// Searches every source at once; each section fills in as its source answers.
+    /// Searches every source at once; the grid fills in as each answers.
     private func submit(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }

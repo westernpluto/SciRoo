@@ -43,9 +43,14 @@ nonisolated final class SafariHTTPClient: Sendable {
 
     /// GETs `url` and returns the body as text, the HTTP status code and the URL it ended up at
     /// after redirects.
+    /// `cookies` replaces the stored cookies for this one request (AnimeHeaven's episode key).
     func fetch(_ url: URL, referer: String? = nil, accept: String? = nil,
-               headers: [String: String] = [:]) async throws -> (body: String, status: Int, url: URL) {
+               headers: [String: String] = [:], cookies: [String: String]? = nil) async throws -> (body: String, status: Int, url: URL) {
         var request = URLRequest(url: url)
+        if let cookies {
+            request.httpShouldHandleCookies = false
+            request.setValue(cookies.map { "\($0.key)=\($0.value)" }.joined(separator: "; "), forHTTPHeaderField: "Cookie")
+        }
         if let referer, !referer.isEmpty { request.setValue(referer, forHTTPHeaderField: "Referer") }
         if let accept { request.setValue(accept, forHTTPHeaderField: "Accept") }
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
@@ -73,9 +78,10 @@ nonisolated final class SafariHTTPClient: Sendable {
 /// status checks, and following a site that moved to another domain.
 nonisolated enum ProviderHTTP {
     @concurrent
-    static func fetch(_ url: URL, referer: String? = nil,
-                      headers: [String: String] = [:]) async throws -> (body: String, url: URL) {
-        let (body, code, finalURL) = try await SafariHTTPClient.shared.fetch(url, referer: referer, headers: headers)
+    static func fetch(_ url: URL, referer: String? = nil, headers: [String: String] = [:],
+                      cookies: [String: String]? = nil) async throws -> (body: String, url: URL) {
+        let (body, code, finalURL) = try await SafariHTTPClient.shared.fetch(url, referer: referer, headers: headers,
+                                                                            cookies: cookies)
         if body.range(of: "<title>Just a moment", options: .caseInsensitive) != nil {
             throw ProviderError.cloudflare
         }

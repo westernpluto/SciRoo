@@ -16,6 +16,8 @@ nonisolated enum Catalog {
         switch source {
         case .hianime: try await HiAnime.shared.search(query)
         case .miruro: try await Miruro.shared.search(query)
+        case .animeheaven: try await AnimeHeaven.shared.search(query)
+        case .animegg: try await AnimeGG.shared.search(query)
         }
     }
 
@@ -105,6 +107,8 @@ nonisolated enum Catalog {
         switch listing.source {
         case .hianime: try await HiAnime.shared.episodes(for: listing)
         case .miruro: try await Miruro.shared.episodes(for: listing)
+        case .animeheaven: try await AnimeHeaven.shared.episodes(for: listing)
+        case .animegg: try await AnimeGG.shared.episodes(for: listing)
         }
     }
 
@@ -139,12 +143,14 @@ nonisolated enum Catalog {
         for source in order(for: anime, preferring: preferredSource) where source != episode.source {
             do {
                 guard let linked = try await link(anime, to: source), let listing = linked.listing(on: source) else { continue }
+                // a source without dubs can't help a dub
+                guard mode == .sub || source.hasDub else { continue }
                 let match: Episode?
                 switch source {
                 case .miruro:
                     match = Episode(id: episode.number, number: episode.number, source: .miruro)
-                case .hianime:
-                    match = try await HiAnime.shared.episodes(for: listing).first { $0.isSameNumber(as: episode) }
+                default:
+                    match = try await episodes(onSourceOf: listing).first { $0.isSameNumber(as: episode) }
                 }
                 guard let match else { continue }
                 return try await stream(match, on: listing, mode: mode)
@@ -168,6 +174,8 @@ nonisolated enum Catalog {
         switch listing.source {
         case .hianime: info = try await HiAnime.shared.stream(for: episode, mode: mode)
         case .miruro: info = try await Miruro.shared.stream(for: episode, of: listing, mode: mode)
+        case .animeheaven: info = try await AnimeHeaven.shared.stream(for: episode, mode: mode)
+        case .animegg: info = try await AnimeGG.shared.stream(for: episode, mode: mode)
         }
         info.source = listing.source
         return info

@@ -3,25 +3,32 @@ import Foundation
 // Value types are `nonisolated` so their Codable/Hashable conformances can be used from any
 // context (the target defaults to MainActor isolation).
 
-/// The sites the app scrapes. ani-cli has used four: allanime (v4), anidb.app (5.0), hianime (5.1)
-/// and Miruro (5.2+, current). allanime changed its API keys and anidb.app now redirects to an
-/// unrelated site, so the two that still work are offered.
+/// The sites the app scrapes. From ani-cli's history: hianime (5.1) and Miruro (5.2+, current);
+/// allanime (v4) changed its API keys and anidb.app (5.0) redirects to an unrelated site. Added
+/// from other maintained scrapers (Aniyomi's extensions), checked on 2026-12-07: AnimeHeaven
+/// (MP4, burned-in English subtitles) and AnimeGG (MP4, sub and dub, up to 1080p).
 nonisolated enum Source: String, Codable, CaseIterable, Identifiable, Sendable {
-    case hianime, miruro
+    case hianime, miruro, animeheaven, animegg
 
     var id: String { rawValue }
     var name: String {
         switch self {
         case .hianime: "HiAnime"
         case .miruro: "Miruro"
+        case .animeheaven: "AnimeHeaven"
+        case .animegg: "AnimeGG"
         }
     }
     var defaultHost: String {
         switch self {
         case .hianime: "hianime.at"
         case .miruro: "miruro.cx"
+        case .animeheaven: "animeheaven.me"
+        case .animegg: "www.animegg.org"
         }
     }
+    /// Whether the source has English dubs at all.
+    var hasDub: Bool { self != .animeheaven }
 }
 
 /// The same show on another source.

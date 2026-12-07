@@ -38,45 +38,61 @@ struct MonogramArtwork: View {
     var body: some View {
         let hash = title.unicodeScalars.reduce(UInt32(5381)) { ($0 &* 33) &+ $1.value }
         let hue = Double(hash % 360) / 360
-        LinearGradient(colors: [Color(hue: hue, saturation: 0.65, brightness: 0.85),
-                                Color(hue: (hue + 0.12).truncatingRemainder(dividingBy: 1), saturation: 0.75, brightness: 0.55)],
+        LinearGradient(colors: [Color(hue: hue, saturation: 0.55, brightness: 0.8),
+                                Color(hue: (hue + 0.1).truncatingRemainder(dividingBy: 1), saturation: 0.65, brightness: 0.5)],
                        startPoint: .topLeading, endPoint: .bottomTrailing)
             .overlay {
                 Text(title.first.map { String($0).uppercased() } ?? "?")
                     .font(.system(size: 200, weight: .bold, design: .rounded))
                     .minimumScaleFactor(0.05)
-                    .foregroundStyle(.white.opacity(0.9))
+                    .foregroundStyle(.white.opacity(0.85))
                     .padding(8)
             }
     }
 }
 
-/// A 2:3 poster with its title, as used in rows and grids.
+/// A 2:3 poster with its title and one quiet line under it. Nothing on the art but a rank,
+/// when there is one.
 struct PosterCard: View {
-    let item: BrowseItem
+    let anime: Anime
+    var caption: String?
+    var rank: Int?
     /// Fixed width in horizontal rows; nil to fill a grid cell.
     var width: CGFloat?
 
+    init(item: BrowseItem, width: CGFloat? = nil) {
+        self.anime = item.anime
+        self.caption = item.caption
+        self.rank = item.rank
+        self.width = width
+    }
+
+    init(anime: Anime, caption: String?, width: CGFloat? = nil) {
+        self.anime = anime
+        self.caption = caption
+        self.width = width
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            PosterImage(anime: item.anime)
+            PosterImage(anime: anime, cornerRadius: 12)
                 .aspectRatio(2 / 3, contentMode: .fit)
                 .overlay(alignment: .topLeading) {
-                    HStack(spacing: 4) {
-                        if let rank = item.rank { Badge(text: "#\(rank)", prominent: true) }
-                        if item.isAdult { Badge(text: "18+", prominent: false) }
+                    if let rank {
+                        Text("\(rank)")
+                            .font(.caption.weight(.heavy).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .frame(minWidth: 24, minHeight: 24)
+                            .background(.black.opacity(0.55), in: .circle)
+                            .padding(6)
                     }
-                    .padding(6)
                 }
-                .overlay(alignment: .bottomLeading) {
-                    EpisodeTicks(item: item).padding(6)
-                }
-            Text(item.anime.title)
-                .font(.footnote.weight(.semibold))
+            Text(anime.title)
+                .font(.footnote.weight(.medium))
                 .lineLimit(2, reservesSpace: true)
                 .multilineTextAlignment(.leading)
-            if let type = item.type {
-                Text(type)
+            if let caption, !caption.isEmpty {
+                Text(caption)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -86,123 +102,146 @@ struct PosterCard: View {
         .contentShape(.rect)
         .hoverEffect()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(item.anime.title)
-        .accessibilityValue(item.summary)
+        .accessibilityLabel(anime.title)
+        .accessibilityValue(caption ?? "")
         .accessibilityAddTraits(.isButton)
     }
 }
 
-/// Sub/dub episode counts over the poster, like the site shows them.
-struct EpisodeTicks: View {
-    let item: BrowseItem
+extension BrowseItem {
+    /// "TV · 28 eps · Dub": format, episodes out, and whether there's a dub.
+    var caption: String {
+        var parts: [String] = []
+        if let type { parts.append(type) }
+        if let count = episodes ?? sub { parts.append(count == 1 ? "1 ep" : "\(count) eps") }
+        if dub != nil { parts.append("Dub") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// The big banner: art, then title and one line of detail on a scrim deep enough to read on
+/// any image.
+struct SpotlightCard: View {
+    let spotlight: SpotlightItem
+    var showsSynopsis = false
 
     var body: some View {
-        if item.sub != nil || item.dub != nil {
-            HStack(spacing: 6) {
-                if let sub = item.sub { Label("\(sub)", systemImage: "captions.bubble.fill") }
-                if let dub = item.dub { Label("\(dub)", systemImage: "mic.fill") }
+        PosterImage(anime: spotlight.item.anime, url: spotlight.banner, cornerRadius: 20)
+            .overlay {
+                // dark from about the middle down, then nearly opaque behind the text
+                LinearGradient(stops: [.init(color: .clear, location: 0.3),
+                                       .init(color: .black.opacity(0.55), location: 0.6),
+                                       .init(color: .black.opacity(0.88), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+                    .clipShape(.rect(cornerRadius: 20, style: .continuous))
             }
-            .labelStyle(.titleAndIcon)
-            .font(.caption2.weight(.semibold).monospacedDigit())
-            .foregroundStyle(.white)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .background(.black.opacity(0.6), in: .capsule)
-        }
+            .overlay(alignment: .bottomLeading) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(spotlight.item.anime.title)
+                        .font(.title2.bold())
+                        .lineLimit(2)
+                    Text([spotlight.item.caption, spotlight.aired].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.subheadline)
+                        .opacity(0.85)
+                        .lineLimit(1)
+                    if showsSynopsis, let synopsis = spotlight.synopsis {
+                        Text(synopsis)
+                            .font(.subheadline)
+                            .opacity(0.85)
+                            .lineLimit(2)
+                            .padding(.top, 2)
+                    }
+                }
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.6), radius: 6, y: 1)
+                .padding(18)
+                .frame(maxWidth: 560, alignment: .leading)
+            }
+            .contentShape(.rect(cornerRadius: 20))
+            .hoverEffect()
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
     }
 }
 
-private struct Badge: View {
-    let text: String
-    let prominent: Bool
+/// A titled section whose title opens the full listing, when there is one.
+struct SectionTitle: View {
+    let title: String
+    var destination: BrowseRoute?
 
     var body: some View {
-        Text(text)
-            .font(.caption2.weight(.bold).monospacedDigit())
-            .foregroundStyle(.white)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .background(prominent ? AnyShapeStyle(.tint) : AnyShapeStyle(.red.opacity(0.85)), in: .capsule)
+        Group {
+            if let destination {
+                NavigationLink(value: destination) {
+                    HStack(spacing: 4) {
+                        Text(title)
+                        Image(systemName: "chevron.forward")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .buttonStyle(.plain)
+            } else {
+                Text(title)
+            }
+        }
+        .font(.title3.bold())
+        .padding(.horizontal, 20)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
-/// Shows a show (in the detail column, or pushed on the outer display).
-typealias OpenAnime = @MainActor (Anime) -> Void
-
-/// What the detail column of Home and Browse can show.
+/// Where a tab's navigation stack can go.
 nonisolated enum BrowseRoute: Hashable, Sendable {
     case anime(Anime)
     case category(BrowseCategory)
     case genres
 }
 
-/// Handed to the leading column: shows a route in the detail column.
-struct BrowseNavigator {
-    /// What the detail column shows now (for highlighting the row that opened it).
-    let selection: BrowseRoute?
-    let show: @MainActor (BrowseRoute) -> Void
-
-    func open(_ anime: Anime) { show(.anime(anime)) }
-    func open(_ category: BrowseCategory) { show(.category(category)) }
-}
-
-/// Home and Browse: a feed or category list in the leading column, and everything it opens
-/// (a show, a category grid, the genre list) in the detail column, which owns the only
-/// navigation stack. That's the layout NavigationSplitView is built for: on iPhone Duo's inner
-/// display the two columns sit either side of the fold; on the outer display they collapse into
-/// one stack with the usual back navigation. (A second stack inside the leading column made the
-/// show page rebuild over and over, restarting its episode load.)
-struct BrowseSplitView<Root: View>: View {
-    let placeholder: String
-    let root: (BrowseNavigator) -> Root
-
-    @State private var selection: BrowseRoute?
-    @State private var path: [BrowseRoute] = []
-    @State private var column: NavigationSplitViewColumn = .sidebar
-
-    init(placeholder: String, @ViewBuilder root: @escaping (BrowseNavigator) -> Root) {
-        self.placeholder = placeholder
-        self.root = root
-    }
-
-    var body: some View {
-        NavigationSplitView(preferredCompactColumn: $column) {
-            root(BrowseNavigator(selection: selection, show: { route in show(route) }))
-        } detail: {
-            NavigationStack(path: $path) {
-                Group {
-                    if let selection {
-                        destination(selection)
-                    } else {
-                        ContentUnavailableView("Pick a Show", systemImage: "play.rectangle.on.rectangle",
-                                               description: Text(placeholder))
-                    }
-                }
-                .navigationDestination(for: BrowseRoute.self) { route in
-                    destination(route)
-                }
+extension View {
+    /// Every tab's stack opens shows, listings and the genre list the same way.
+    func browseDestinations() -> some View {
+        navigationDestination(for: BrowseRoute.self) { route in
+            switch route {
+            case .anime(let anime):
+                AnimeDetailView(anime: anime)
+                    .id(anime.id)
+            case .category(let category):
+                CategoryGridView(category: category)
+                    .id(category.id)
+            case .genres:
+                GenreListView()
             }
         }
     }
+}
 
-    /// From the leading column: replaces what the detail column shows.
-    private func show(_ route: BrowseRoute) {
-        path = []
-        selection = route
-        column = .detail
+/// Width-aware layouts: "wide" is the unfolded inner display (and anything that size).
+nonisolated struct WideLayoutKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+nonisolated extension EnvironmentValues {
+    var isWideLayout: Bool {
+        get { self[WideLayoutKey.self] }
+        set { self[WideLayoutKey.self] = newValue }
     }
+}
 
-    @ViewBuilder
-    private func destination(_ route: BrowseRoute) -> some View {
-        switch route {
-        case .anime(let anime):
-            AnimeDetailView(anime: anime)
-                .id(anime.id)
-        case .category(let category):
-            CategoryGridView(category: category, open: { anime in path.append(.anime(anime)) })
-                .id(category.id)
-        case .genres:
-            GenreListView(openCategory: { category in path.append(.category(category)) })
-        }
+extension View {
+    /// Measures the view's width and tells everything inside whether it's wide.
+    func measuresWideLayout(threshold: CGFloat = 560) -> some View {
+        modifier(WideLayoutReader(threshold: threshold))
+    }
+}
+
+private struct WideLayoutReader: ViewModifier {
+    let threshold: CGFloat
+    @State private var isWide = false
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.isWideLayout, isWide)
+            .onGeometryChange(for: Bool.self) { $0.size.width >= threshold } action: { isWide = $0 }
     }
 }

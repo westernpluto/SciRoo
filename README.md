@@ -19,8 +19,8 @@ The source lists two apps:
 
 ## What it does
 
-- **Combined sources**: hianime (ani-cli 5.1) and Miruro (ani-cli 5.2, the one ani-cli uses now)
-  work as one catalog. Search lists each show once (matched by MAL id, or by title including the
+- **Combined sources**: hianime (ani-cli 5.1), Miruro (ani-cli 5.2, the one ani-cli uses now),
+  AnimeHeaven and AnimeGG work as one catalog. Search lists each show once (matched by MAL id, or by title including the
   romanized Japanese name), and episodes and playback come from your preferred source, with the
   other taking over when it doesn't answer or doesn't have the show. A show from one source is
   found on the other only when needed (one search, remembered). Any show with a MAL id can also
@@ -46,10 +46,10 @@ The source lists two apps:
   episode: the app checks them in parallel, plays the best quality, and moves to the next server
   if playback fails (or on "Try Another Server").
 
-Home and Browse are two-pane split views: on the inner display the feed or listing sits on one
-side of the fold and the show you pick opens on the other; on the outer display they collapse
-into one stack. Poster grids keep an even number of columns, and in book pose they split into two
-mirrored halves with the hinge in the gutter.
+Layouts use the width they get instead of splitting it: each tab is one navigation stack, and
+unfolded the same screens get bigger art, more grid columns, a spotlight with its synopsis, a
+two-column Top 10 and a wider show header. The fold only matters when the phone is half open
+like a book: then grids keep the hinge in a gutter and headers stay on one side.
 
 ## Built for iPhone Duo
 
@@ -138,6 +138,21 @@ ani-cli has scraped four sites. All four were checked on 2026-12-06:
 | v5.0 (August 2026) | `anidb.app` | every page redirects to an unrelated site | no |
 | v5.1 (September 2026) | hianime (`hianime.at` → `hianime.fm`) | works end to end | yes |
 | v5.2+ (25 November 2026) | Miruro (`miruro.cx`) | up; Cloudflare-checks datacenter IPs, so it couldn't be tested from CI | yes |
+
+Beyond ani-cli, the sites other maintained scrapers use (Aniyomi's extensions) were checked on
+2026-12-07, end to end where possible:
+
+| Site | Status | In the app |
+|---|---|---|
+| AnimeHeaven (`animeheaven.me`) | works: plain HTML, direct MP4 with burned-in English subtitles (no dub) | yes |
+| AnimeGG (`animegg.org`) | works: sub and dub, MP4 in 360p–1080p (files are served from port 8161, which CI's proxy can't reach) | yes |
+| AnimePahe (`animepahe.pw`) | Cloudflare-checks every domain from CI | not yet |
+| AnimeParadise | search and episodes work; the stream link is now behind an encrypted call | no |
+| AniZone | search runs through Livewire (session-token requests) | not yet |
+| Anitaku (Gogoanime clone) | search redirects to a browse page | no |
+| AnimeKai, Kaido, 9animetv | unreachable from CI | no |
+| KickAssAnime | encrypted player | no |
+| YugenAnime | shut down | no |
 
 Miruro's page data is a JavaScript object literal; `Provider/JSLiteral.swift` parses it rather
 than copying ani-cli's sed expressions, and `AniCLITests/MiruroTests.swift` checks the shapes
