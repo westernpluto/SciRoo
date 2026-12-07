@@ -21,6 +21,8 @@ struct SearchView: View {
     @State private var query = ""
     @State private var submittedQuery = ""
     @State private var outcomes: [Source: SourceOutcome] = [:]
+    /// The combined list, merged once each time a source answers rather than on every redraw.
+    @State private var results: [Anime] = []
     @State private var searchTask: Task<Void, Never>?
     @State private var geometry = FoldGeometry()
     @AppStorage(Prefs.recentSearches) private var recentStorage = ""
@@ -35,7 +37,7 @@ struct SearchView: View {
         [preferredSource] + Source.allCases.filter { $0 != preferredSource }
     }
 
-    private var results: [Anime] {
+    private func merged() -> [Anime] {
         Catalog.merge(sources.map { source -> [Anime] in
             if case .loaded(let list)? = outcomes[source] { return list }
             return []
@@ -64,6 +66,8 @@ struct SearchView: View {
                 }
             }
             .onSubmit(of: .search) { submit(query) }
+            .onChange(of: outcomes) { results = merged() }
+            .onChange(of: preferredSource) { results = merged() }
     }
 
     @ViewBuilder

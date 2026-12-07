@@ -93,10 +93,13 @@ final class HistoryStore {
         }
     }
 
+    /// At most one write every few seconds: playback reports progress continuously, and each
+    /// write encodes the whole history. A pending save picks up every change made before it
+    /// runs; closing the player and leaving the app save at once.
     private func scheduleSave() {
-        saveTask?.cancel()
+        guard saveTask == nil else { return }
         saveTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: .seconds(8))
             guard !Task.isCancelled else { return }
             self?.saveNow()
         }

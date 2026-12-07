@@ -9,25 +9,14 @@ struct PosterImage: View {
     var cornerRadius: CGFloat = 10
 
     var body: some View {
-        Color.clear
-            .overlay {
-                if let source = url ?? anime.poster {
-                    AsyncImage(url: source, transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
-                        switch phase {
-                        case .success(let image):
-                            image.resizable().scaledToFill()
-                        case .failure:
-                            MonogramArtwork(title: anime.title)
-                        default:
-                            Rectangle().fill(.fill.tertiary)
-                        }
-                    }
-                } else {
-                    MonogramArtwork(title: anime.title)
-                }
-            }
-            .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
-            .accessibilityHidden(true)
+        // downsampled to the size shown, cached in memory (see ImagePipeline)
+        RemoteImage(url: url ?? anime.poster) {
+            Rectangle().fill(.fill.tertiary)
+        } failure: {
+            MonogramArtwork(title: anime.title)
+        }
+        .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
+        .accessibilityHidden(true)
     }
 }
 

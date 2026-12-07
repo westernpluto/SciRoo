@@ -12,14 +12,21 @@ nonisolated extension HiAnime {
         return feed
     }
 
-    /// One page of a listing such as `most-popular` or `genres/action` (30 shows a page).
+    /// One page of a listing such as `most-popular` or `genres/action` (30 shows a page), kept
+    /// for five minutes unless `fresh`.
     @concurrent
-    func category(_ category: BrowseCategory, page: Int = 1) async throws -> CategoryPage {
+    func category(_ category: BrowseCategory, page: Int = 1, fresh: Bool = false) async throws -> CategoryPage {
+        let key = "\(category.path)|\(page)"
+        if !fresh, let kept = Self.pages.value(for: key) { return kept }
         var url = base.appending(path: category.path)
         if page > 1 { url.append(queryItems: [URLQueryItem(name: "page", value: String(page))]) }
         let html = try await get(url)
-        return Self.parseCategoryPage(html, page: page)
+        let parsed = Self.parseCategoryPage(html, page: page)
+        if !parsed.items.isEmpty { Self.pages.store(parsed, for: key) }
+        return parsed
     }
+
+    private static let pages = TimedCache<CategoryPage>()
 
     // MARK: - Parsing (pure functions, covered by unit tests)
 

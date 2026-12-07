@@ -104,7 +104,7 @@ struct AnimeDetailView: View {
                                  mode: mode, backdrop: show.poster, onSelect: play) {
                 header
             }
-            .refreshable { await load() }
+            .refreshable { await load(fresh: true) }
         }
     }
 
@@ -220,11 +220,13 @@ struct AnimeDetailView: View {
         }
     }
 
-    private func load() async {
+    private func load(fresh: Bool = false) async {
         if episodes.isEmpty { phase = .loading }
         do {
-            // the source you picked (here, or earlier in the player) first
-            let result = try await Catalog.episodes(for: show, preferring: chosenSource ?? entry?.chosenSource)
+            // the source you picked (here, or earlier in the player) first; kept five minutes,
+            // pull to refresh to look again
+            let result = try await Catalog.episodes(for: show, preferring: chosenSource ?? entry?.chosenSource,
+                                                    fresh: fresh)
             loadedToken = reloadToken
             learned = result.anime
             episodeSource = result.episodes.first?.source

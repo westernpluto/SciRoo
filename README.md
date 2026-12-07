@@ -50,6 +50,13 @@ The source lists two apps:
   episode: the app checks them in parallel, plays the best quality, and moves to the next server
   if playback fails (or on "Try Another Server").
 
+- **Fast**: artwork is decoded off the main thread at the size it's shown (not the full banner)
+  and kept in memory, so grids scroll smoothly and scrolling back shows art at once. Searches,
+  episode lists and listings are kept for five minutes (pull to refresh asks again), so going
+  back is instant and the sites see fewer requests. If the preferred source can't list a show,
+  the others are asked at once rather than one after another. Playback writes history at most
+  every 8 seconds.
+
 Layouts use the width they get instead of splitting it: each tab is one navigation stack, and
 unfolded the same screens get bigger art, more grid columns, a spotlight with its synopsis, a
 two-column Top 10 and a wider show header. The fold only matters when the phone is half open
@@ -76,10 +83,10 @@ The deployment target is **iOS 27.1**, the first release with `ArrangementView`,
 ```
 SciRoo/
   App/          SciRooApp (scenes, audio session), RootView (tabs)
-  Provider/     HiAnime (+ home/category listings) and Miruro (ani-cli ports), Catalog,
-                JS literal / HLS / WebVTT parsers, AniSkip
+  Provider/     HiAnime (+ home/category listings), Miruro, AnimeHeaven, AnimeGG, Catalog
+                (combining, caching, fallback), JS literal / HLS / WebVTT parsers, AniSkip
   Networking/   SafariHTTPClient (URLSession), site addresses, Cloudflare challenge sheet
-  Stores/       HistoryStore (history + resume positions), preferences
+  Stores/       HistoryStore (history + resume positions), DownloadStore, BrowseStore, preferences
   Views/        Home, Browse, Search, History, Detail (fold-aware grid), Player
                 (ArrangementView), Settings
 SciRooTests/    Swift Testing suites for the scrapers, listings, combining sources, HLS, WebVTT,

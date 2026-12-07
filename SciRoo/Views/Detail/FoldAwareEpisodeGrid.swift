@@ -158,11 +158,8 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
             .animation(.smooth, value: geometry)
             .background(alignment: .top) {
                 if let backdrop {
-                    AsyncImage(url: backdrop) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: {
-                        Color.clear
-                    }
+                    // blurred heavily, so a small decode is plenty
+                    RemoteImage(url: backdrop) { Color.clear } failure: { Color.clear }
                     .frame(height: 420)
                     .frame(maxWidth: .infinity)
                     .clipped()

@@ -11,8 +11,21 @@ nonisolated enum Catalog {
 
     // MARK: Search
 
+    private static let searches = TimedCache<[Anime]>()
+    private static let episodeLists = TimedCache<(anime: Anime, episodes: [Episode])>()
+
     @concurrent
     static func search(_ query: String, in source: Source) async throws -> [Anime] {
+        let key = "\(source.rawValue)|\(query.lowercased())"
+        if let kept = searches.value(for: key) { return kept }
+        let results = try await searchUncached(query, in: source)
+        // an empty answer may be a blocked page read as "no results": ask again next time
+        if !results.isEmpty { searches.store(results, for: key) }
+        return results
+    }
+
+    @concurrent
+    private static func searchUncached(_ query: String, in source: Source) async throws -> [Anime] {
         switch source {
         case .hianime: try await HiAnime.shared.search(query)
         case .miruro: try await Miruro.shared.search(query)
@@ -25,12 +38,16 @@ nonisolated enum Catalog {
     /// from later lists folded in as links, and shows only later lists have appended.
     static func merge(_ lists: [[Anime]]) -> [Anime] {
         var merged: [Anime] = []
+        var mergedKeys: [Set<String>] = [] // normalized titles, worked out once per show
         for list in lists {
             for anime in list {
-                if let index = merged.firstIndex(where: { isSameShow($0, anime) }) {
+                let keys = anime.matchKeys
+                if let index = merged.indices.first(where: { isSameShow(merged[$0], mergedKeys[$0], anime, keys) }) {
                     merged[index].merge(anime)
+                    mergedKeys[index].formUnion(keys)
                 } else {
                     merged.append(anime)
+                    mergedKeys.append(keys)
                 }
             }
         }
@@ -40,9 +57,13 @@ nonisolated enum Catalog {
     /// Same MAL id when both know it; otherwise a shared normalized title, and never two shows
     /// from the same source.
     static func isSameShow(_ a: Anime, _ b: Anime) -> Bool {
+        isSameShow(a, a.matchKeys, b, b.matchKeys)
+    }
+
+    private static func isSameShow(_ a: Anime, _ aKeys: Set<String>, _ b: Anime, _ bKeys: Set<String>) -> Bool {
         if a.sources.contains(b.source) { return a.listing(on: b.source)?.id == b.id }
         if let x = a.malID, let y = b.malID { return x == y }
-        return !a.matchKeys.isDisjoint(with: b.matchKeys)
+        return !aKeys.isDisjoint(with: bKeys)
     }
 
     /// The candidate that is `anime`, if any.
@@ -82,24 +103,86 @@ nonisolated enum Catalog {
 
     /// Episodes from the first source that has them: `preferring` (or the preferred source),
     /// then the show's own, then the rest. Also returns the show with any links learned.
+    /// The preferred source is asked alone first (it usually answers); if it fails, the others
+    /// are asked at once and the first in order of preference that has them wins, so a slow or
+    /// unreachable source doesn't hold up the rest. Kept for five minutes unless `fresh`.
     @concurrent
-    static func episodes(for anime: Anime, preferring: Source? = nil) async throws -> (anime: Anime, episodes: [Episode]) {
-        var show = anime
-        var firstError: (any Error)?
-        for source in order(for: anime, preferring: preferring ?? preferredSource) {
-            do {
-                guard let linked = try await link(show, to: source), let listing = linked.listing(on: source) else { continue }
-                show = linked
-                let list = try await episodes(onSourceOf: listing)
-                if !list.isEmpty { return (show, list) }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                firstError = firstError ?? error
-            }
+    static func episodes(for anime: Anime, preferring: Source? = nil,
+                         fresh: Bool = false) async throws -> (anime: Anime, episodes: [Episode]) {
+        let sources = order(for: anime, preferring: preferring ?? preferredSource)
+        let key = "\(anime.id)|\(sources[0].rawValue)"
+        if !fresh, let kept = episodeLists.value(for: key) {
+            var show = kept.anime
+            show.merge(anime)
+            return (show, kept.episodes)
         }
-        if let firstError { throw firstError }
-        return (show, [])
+
+        let attempt: @Sendable (Source) async throws -> (anime: Anime, episodes: [Episode])? = { source in
+            guard let linked = try await link(anime, to: source), let listing = linked.listing(on: source) else { return nil }
+            let list = try await episodes(onSourceOf: listing)
+            return list.isEmpty ? nil : (linked, list)
+        }
+
+        var errors: [any Error] = []
+        do {
+            if let found = try await attempt(sources[0]) {
+                episodeLists.store(found, for: key)
+                return found
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            errors.append(error)
+        }
+
+        let rest: [@Sendable () async throws -> (anime: Anime, episodes: [Episode])?] = sources.dropFirst().map { source in
+            { try await attempt(source) }
+        }
+        let (found, more) = await firstSuccess(rest)
+        try Task.checkCancellation()
+        if let found {
+            episodeLists.store(found, for: key)
+            return found
+        }
+        errors += more
+        if let first = errors.first { throw first }
+        return (anime, [])
+    }
+
+    /// Runs the attempts at once and returns the first success in their order (nil means "not
+    /// here"): an earlier attempt wins even if a later one answers first, but nothing waits for
+    /// a later one once an earlier one has succeeded. Also returns the errors, in order.
+    static func firstSuccess<T: Sendable>(_ attempts: [@Sendable () async throws -> T?]) async -> (value: T?, errors: [any Error]) {
+        await withTaskGroup(of: (Int, Result<T?, any Error>).self) { group in
+            for (index, attempt) in attempts.enumerated() {
+                group.addTask {
+                    do {
+                        return (index, .success(try await attempt()))
+                    } catch {
+                        return (index, .failure(error))
+                    }
+                }
+            }
+            var results = [Result<T?, any Error>?](repeating: nil, count: attempts.count)
+            var next = 0
+            func errors() -> [any Error] {
+                results.compactMap { result -> (any Error)? in
+                    if case .failure(let error)? = result { return error }
+                    return nil
+                }
+            }
+            for await (index, result) in group {
+                results[index] = result
+                while next < results.count, let settled = results[next] {
+                    if case .success(let value?) = settled {
+                        group.cancelAll()
+                        return (value, errors())
+                    }
+                    next += 1
+                }
+            }
+            return (nil, errors())
+        }
     }
 
     @concurrent

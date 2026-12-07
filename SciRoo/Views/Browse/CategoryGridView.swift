@@ -63,7 +63,7 @@ struct CategoryGridView: View {
                     .padding(.bottom, 24)
                 }
             }
-            .refreshable { await loadFirstPage() }
+            .refreshable { await loadFirstPage(fresh: true) }
             .onGeometryChange(for: FoldGeometry.self) { proxy in
                 FoldGeometry.read(proxy)
             } action: { newValue in
@@ -72,10 +72,10 @@ struct CategoryGridView: View {
         }
     }
 
-    private func loadFirstPage() async {
+    private func loadFirstPage(fresh: Bool = false) async {
         if items.isEmpty { phase = .loading }
         do {
-            let first = try await HiAnime.shared.category(category, page: 1)
+            let first = try await HiAnime.shared.category(category, page: 1, fresh: fresh)
             items = first.items
             page = first.page
             lastPage = first.lastPage
