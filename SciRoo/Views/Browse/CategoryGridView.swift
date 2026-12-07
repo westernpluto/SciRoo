@@ -110,13 +110,14 @@ struct CategoryGridView: View {
 
 /// Every genre the site lists, as a grid of tiles.
 struct GenreListView: View {
+    let openCategory: @MainActor (BrowseCategory) -> Void
     @Environment(BrowseStore.self) private var store
 
     var body: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
                 ForEach(store.genres) { genre in
-                    NavigationLink(value: genre) {
+                    Button { openCategory(genre) } label: {
                         GenreTile(genre: genre)
                     }
                     .buttonStyle(.plain)

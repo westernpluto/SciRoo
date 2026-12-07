@@ -5,7 +5,8 @@ import SwiftUI
 /// and genres. Rows scroll sideways, so on iPhone Duo's inner display the feed fits the leading
 /// half and the chosen show opens in the other.
 struct HomeView: View {
-    let open: OpenAnime
+    let navigator: BrowseNavigator
+    private var open: OpenAnime { { anime in navigator.open(anime) } }
 
     @Environment(BrowseStore.self) private var store
     @Environment(HistoryStore.self) private var history
@@ -35,10 +36,12 @@ struct HomeView: View {
                 SpotlightCarousel(items: home.spotlight, cardWidth: max(width - 32, 200), open: open)
             }
             if !home.trending.isEmpty {
-                PosterRow(title: "Trending", items: home.trending, category: nil, open: open)
+                PosterRow(title: "Trending", items: home.trending, category: nil, open: open,
+                          seeAll: { navigator.open($0) })
             }
             ForEach(home.sections) { section in
-                PosterRow(title: section.title, items: section.items, category: section.category, open: open)
+                PosterRow(title: section.title, items: section.items, category: section.category, open: open,
+                          seeAll: { navigator.open($0) })
             }
             if !home.top10.isEmpty {
                 topTen(home.top10)
@@ -125,14 +128,12 @@ struct HomeView: View {
             HStack {
                 SectionHeader(title: "Genres")
                 Spacer()
-                NavigationLink(value: GenreIndex()) {
-                    Text("See All")
-                }
-                .padding(.trailing, 16)
+                Button("See All") { navigator.show(.genres) }
+                    .padding(.trailing, 16)
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 10)], spacing: 10) {
                 ForEach(genres.prefix(12)) { genre in
-                    NavigationLink(value: genre) {
+                    Button { navigator.open(genre) } label: {
                         GenreTile(genre: genre)
                     }
                     .buttonStyle(.plain)
@@ -161,6 +162,7 @@ struct PosterRow: View {
     let items: [BrowseItem]
     let category: BrowseCategory?
     let open: OpenAnime
+    let seeAll: @MainActor (BrowseCategory) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -168,10 +170,8 @@ struct PosterRow: View {
                 SectionHeader(title: title)
                 Spacer()
                 if let category {
-                    NavigationLink(value: category) {
-                        Text("See All")
-                    }
-                    .padding(.trailing, 16)
+                    Button("See All") { seeAll(category) }
+                        .padding(.trailing, 16)
                 }
             }
             ScrollView(.horizontal) {

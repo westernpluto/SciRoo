@@ -12,6 +12,8 @@ struct AnimeDetailView: View {
     @State private var newestFirst = false
     @State private var playerRequest: PlayerRequest?
     @State private var reloadToken = 0
+    /// The reload the current episodes came from: appearing again doesn't refetch them.
+    @State private var loadedToken: Int?
     @State private var learned: Anime?
     /// The source the episodes came from, and the one picked by hand (nil: preferred first).
     @State private var episodeSource: Source?
@@ -57,7 +59,10 @@ struct AnimeDetailView: View {
             .navigationTitle(anime.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbarContent }
-            .task(id: reloadToken) { await load() }
+            .task(id: reloadToken) {
+                guard loadedToken != reloadToken || episodes.isEmpty else { return }
+                await load()
+            }
             .fullScreenCover(item: $playerRequest) { request in
                 PlayerScreen(request: request, history: history)
             }
@@ -198,6 +203,7 @@ struct AnimeDetailView: View {
         if episodes.isEmpty { phase = .loading }
         do {
             let result = try await Catalog.episodes(for: show, preferring: chosenSource)
+            loadedToken = reloadToken
             learned = result.anime
             episodeSource = result.episodes.first?.source
             let list = result.episodes

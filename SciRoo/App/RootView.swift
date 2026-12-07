@@ -13,13 +13,13 @@ struct RootView: View {
     var body: some View {
         TabView(selection: $selectedTab) {
             Tab("Home", systemImage: "house", value: AppTab.home) {
-                BrowseSplitView(placeholder: "Choose a show from the home page to see its episodes.") { open in
-                    HomeView(open: open)
+                BrowseSplitView(placeholder: "Choose a show from the home page to see its episodes.") { navigator in
+                    HomeView(navigator: navigator)
                 }
             }
             Tab("Browse", systemImage: "square.grid.2x2", value: AppTab.browse) {
-                BrowseSplitView(placeholder: "Choose a category, then a show.") { _ in
-                    BrowseView()
+                BrowseSplitView(placeholder: "Choose a category, then a show.") { navigator in
+                    BrowseView(navigator: navigator)
                 }
             }
             Tab("History", systemImage: "clock.arrow.circlepath", value: AppTab.history) {

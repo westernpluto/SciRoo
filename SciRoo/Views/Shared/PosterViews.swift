@@ -126,51 +126,83 @@ private struct Badge: View {
     }
 }
 
-/// Shows a show in the detail column (or pushes it on the outer display).
+/// Shows a show (in the detail column, or pushed on the outer display).
 typealias OpenAnime = @MainActor (Anime) -> Void
 
-/// Marker value for the full genre list.
-nonisolated struct GenreIndex: Hashable, Sendable {}
+/// What the detail column of Home and Browse can show.
+nonisolated enum BrowseRoute: Hashable, Sendable {
+    case anime(Anime)
+    case category(BrowseCategory)
+    case genres
+}
 
-/// Home and Browse: a feed or category list on the leading side and the chosen show beside it.
-/// On iPhone Duo's inner display the two columns sit either side of the fold; on the outer
-/// display they collapse into one stack and choosing a show pushes it.
+/// Handed to the leading column: shows a route in the detail column.
+struct BrowseNavigator {
+    /// What the detail column shows now (for highlighting the row that opened it).
+    let selection: BrowseRoute?
+    let show: @MainActor (BrowseRoute) -> Void
+
+    func open(_ anime: Anime) { show(.anime(anime)) }
+    func open(_ category: BrowseCategory) { show(.category(category)) }
+}
+
+/// Home and Browse: a feed or category list in the leading column, and everything it opens
+/// (a show, a category grid, the genre list) in the detail column, which owns the only
+/// navigation stack. That's the layout NavigationSplitView is built for: on iPhone Duo's inner
+/// display the two columns sit either side of the fold; on the outer display they collapse into
+/// one stack with the usual back navigation. (A second stack inside the leading column made the
+/// show page rebuild over and over, restarting its episode load.)
 struct BrowseSplitView<Root: View>: View {
     let placeholder: String
-    let root: (_ open: @escaping OpenAnime) -> Root
+    let root: (BrowseNavigator) -> Root
 
-    @State private var selection: Anime?
+    @State private var selection: BrowseRoute?
+    @State private var path: [BrowseRoute] = []
     @State private var column: NavigationSplitViewColumn = .sidebar
 
-    init(placeholder: String, @ViewBuilder root: @escaping (_ open: @escaping OpenAnime) -> Root) {
+    init(placeholder: String, @ViewBuilder root: @escaping (BrowseNavigator) -> Root) {
         self.placeholder = placeholder
         self.root = root
     }
 
     var body: some View {
         NavigationSplitView(preferredCompactColumn: $column) {
-            NavigationStack {
-                root({ anime in open(anime) })
-                    .navigationDestination(for: BrowseCategory.self) { category in
-                        CategoryGridView(category: category, open: { anime in open(anime) })
-                    }
-                    .navigationDestination(for: GenreIndex.self) { _ in
-                        GenreListView()
-                    }
-            }
+            root(BrowseNavigator(selection: selection, show: { route in show(route) }))
         } detail: {
-            if let selection {
-                AnimeDetailView(anime: selection)
-                    .id(selection.id)
-            } else {
-                ContentUnavailableView("Pick a Show", systemImage: "play.rectangle.on.rectangle",
-                                       description: Text(placeholder))
+            NavigationStack(path: $path) {
+                Group {
+                    if let selection {
+                        destination(selection)
+                    } else {
+                        ContentUnavailableView("Pick a Show", systemImage: "play.rectangle.on.rectangle",
+                                               description: Text(placeholder))
+                    }
+                }
+                .navigationDestination(for: BrowseRoute.self) { route in
+                    destination(route)
+                }
             }
         }
     }
 
-    private func open(_ anime: Anime) {
-        selection = anime
+    /// From the leading column: replaces what the detail column shows.
+    private func show(_ route: BrowseRoute) {
+        path = []
+        selection = route
         column = .detail
+    }
+
+    @ViewBuilder
+    private func destination(_ route: BrowseRoute) -> some View {
+        switch route {
+        case .anime(let anime):
+            AnimeDetailView(anime: anime)
+                .id(anime.id)
+        case .category(let category):
+            CategoryGridView(category: category, open: { anime in path.append(.anime(anime)) })
+                .id(category.id)
+        case .genres:
+            GenreListView(openCategory: { category in path.append(.category(category)) })
+        }
     }
 }
