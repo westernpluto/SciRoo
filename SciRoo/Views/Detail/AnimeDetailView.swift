@@ -5,6 +5,7 @@ struct AnimeDetailView: View {
     let anime: Anime
 
     @Environment(HistoryStore.self) private var history
+    @Environment(DownloadStore.self) private var downloads
     @AppStorage(Prefs.defaultMode) private var defaultMode: AudioMode = .sub
     @State private var modeOverride: AudioMode?
     @State private var episodes: [Episode] = []
@@ -99,8 +100,8 @@ struct AnimeDetailView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         } else {
-            FoldAwareEpisodeGrid(anime: anime, episodes: orderedEpisodes, lastWatched: entry?.lastEpisode,
-                                 backdrop: show.poster, onSelect: play) {
+            FoldAwareEpisodeGrid(anime: show, episodes: orderedEpisodes, lastWatched: entry?.lastEpisode,
+                                 mode: mode, backdrop: show.poster, onSelect: play) {
                 header
             }
             .refreshable { await load() }
@@ -195,6 +196,18 @@ struct AnimeDetailView: View {
         ToolbarOverflowMenu {
             Button(newestFirst ? "Oldest First" : "Newest First", systemImage: "arrow.up.arrow.down") {
                 newestFirst.toggle()
+            }
+            if let index = primaryIndex {
+                Button("Download Next 5", systemImage: "arrow.down.circle") {
+                    for episode in episodes[index...].prefix(5) {
+                        downloads.download(episode, of: show, mode: mode)
+                    }
+                }
+            }
+            if !downloads.items(for: anime).isEmpty {
+                Button("Remove Downloads", systemImage: "trash", role: .destructive) {
+                    for item in downloads.items(for: anime) { downloads.remove(item.id) }
+                }
             }
             OpenInNewWindowButton(anime: show)
             Button("Copy Title", systemImage: "doc.on.doc") {

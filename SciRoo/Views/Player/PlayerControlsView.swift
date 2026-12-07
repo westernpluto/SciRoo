@@ -289,6 +289,14 @@ private struct PlayerOptions: View {
                         model.switchServer()
                     }
                 }
+                switch model.download?.state {
+                case .finished?:
+                    Label("Downloaded", systemImage: "arrow.down.circle.fill")
+                case .downloading?, .queued?:
+                    Label("Downloading \(Int((model.download?.progress ?? 0) * 100))%", systemImage: "arrow.down.circle")
+                default:
+                    Button("Download Episode", systemImage: "arrow.down.circle") { model.downloadEpisode() }
+                }
             } label: {
                 Label("Playback Options (\(model.qualityLabel))", systemImage: "gearshape")
             }

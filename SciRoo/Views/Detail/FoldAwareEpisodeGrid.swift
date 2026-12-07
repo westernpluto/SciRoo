@@ -80,11 +80,14 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
     let episodes: [Episode]
     let lastWatched: String?
     let onSelect: (Episode) -> Void
+    /// The audio mode episodes play (and download) in.
+    var mode: AudioMode = .sub
     /// Art shown blurred behind the top of the page.
     var backdrop: URL?
     let header: Header
 
     @Environment(HistoryStore.self) private var history
+    @Environment(DownloadStore.self) private var downloads
     @State private var geometry = FoldGeometry()
 
     private let margin: CGFloat = 20
@@ -92,11 +95,12 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
     private let minCellWidth: CGFloat = 68
     private let foldGap: CGFloat = 12
 
-    init(anime: Anime, episodes: [Episode], lastWatched: String?, backdrop: URL? = nil,
+    init(anime: Anime, episodes: [Episode], lastWatched: String?, mode: AudioMode = .sub, backdrop: URL? = nil,
          onSelect: @escaping (Episode) -> Void, @ViewBuilder header: () -> Header) {
         self.anime = anime
         self.episodes = episodes
         self.lastWatched = lastWatched
+        self.mode = mode
         self.backdrop = backdrop
         self.onSelect = onSelect
         self.header = header()
@@ -113,12 +117,38 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
 
                 LazyVGrid(columns: metrics.columns, spacing: spacing) {
                     ForEach(episodes) { episode in
+                        let download = downloads.item(anime, episode, mode)
                         Button { onSelect(episode) } label: {
                             EpisodeCell(episode: episode,
                                         progress: history.progress(for: anime, episode: episode),
-                                        isLastWatched: episode.number == lastWatched)
+                                        isLastWatched: episode.number == lastWatched,
+                                        download: download)
                         }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            Button("Play", systemImage: "play") { onSelect(episode) }
+                            switch download?.state {
+                            case nil:
+                                Button("Download", systemImage: "arrow.down.circle") {
+                                    downloads.download(episode, of: anime, mode: mode)
+                                }
+                            case .failed?:
+                                Button("Download Again", systemImage: "arrow.clockwise") {
+                                    downloads.download(episode, of: anime, mode: mode)
+                                }
+                                Button("Remove", systemImage: "trash", role: .destructive) {
+                                    if let download { downloads.remove(download.id) }
+                                }
+                            case .finished?:
+                                Button("Remove Download", systemImage: "trash", role: .destructive) {
+                                    if let download { downloads.remove(download.id) }
+                                }
+                            case .queued?, .downloading?:
+                                Button("Cancel Download", systemImage: "xmark.circle", role: .destructive) {
+                                    if let download { downloads.remove(download.id) }
+                                }
+                            }
+                        }
                     }
                 }
                 .padding(.leading, metrics.leadingInset)
@@ -156,6 +186,7 @@ struct EpisodeCell: View {
     let episode: Episode
     let progress: EpisodeProgress?
     let isLastWatched: Bool
+    var download: DownloadItem?
 
     private var isFinished: Bool { progress?.isFinished ?? false }
 
@@ -187,6 +218,30 @@ struct EpisodeCell: View {
                         .padding(5)
                 }
             }
+            .overlay(alignment: .topLeading) {
+                switch download?.state {
+                case .finished?:
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .padding(5)
+                case .downloading?, .queued?:
+                    Circle()
+                        .trim(from: 0, to: max(download?.progress ?? 0, 0.04))
+                        .stroke(.tint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .background(Circle().stroke(.quaternary, lineWidth: 2))
+                        .frame(width: 10, height: 10)
+                        .padding(6)
+                case .failed?:
+                    Image(systemName: "exclamationmark.circle")
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                        .padding(5)
+                case nil:
+                    EmptyView()
+                }
+            }
             .overlay {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(isLastWatched ? Color.accentColor : .clear, lineWidth: 2)
@@ -195,7 +250,8 @@ struct EpisodeCell: View {
             .hoverEffect()
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Episode \(episode.number)")
-            .accessibilityValue(isFinished ? "Watched" : (progress.map { "\(Int($0.fraction * 100)) percent watched" } ?? ""))
+            .accessibilityValue([isFinished ? "Watched" : progress.map { "\(Int($0.fraction * 100)) percent watched" },
+                                 download?.state == .finished ? "Downloaded" : nil].compactMap { $0 }.joined(separator: ", "))
             .accessibilityAddTraits(.isButton)
     }
 }

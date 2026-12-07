@@ -82,6 +82,8 @@ nonisolated enum WebVTT {
 
     @concurrent
     static func load(_ url: URL, referer: String?) async throws -> [Cue] {
+        // a downloaded episode's subtitles are a file next to it
+        if url.isFileURL { return parse(try String(contentsOf: url, encoding: .utf8)) }
         let (body, status, _) = try await SafariHTTPClient.shared.fetch(url, referer: referer, accept: "text/vtt,*/*;q=0.8")
         guard (200..<300).contains(status) else { throw ProviderError.http(status) }
         return parse(body)

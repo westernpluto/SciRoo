@@ -2,8 +2,8 @@ import Foundation
 
 /// Opening/ending timestamps from the AniSkip community database (what `ani-skip` uses with mpv).
 nonisolated enum AniSkip {
-    nonisolated struct Interval: Hashable, Sendable {
-        nonisolated enum Kind: String, Sendable {
+    nonisolated struct Interval: Hashable, Codable, Sendable {
+        nonisolated enum Kind: String, Codable, Sendable {
             case opening = "op", ending = "ed", recap, mixedOpening = "mixed-op", mixedEnding = "mixed-ed"
         }
         let kind: Kind

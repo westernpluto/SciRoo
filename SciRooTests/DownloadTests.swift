@@ -1,0 +1,65 @@
+import Foundation
+import Testing
+@testable import SciRoo
+
+@Suite("Downloads")
+struct DownloadTests {
+    static let variants = [360, 1080, 720].map { height in
+        StreamVariant(height: height, width: 0, bandwidth: height * 4000,
+                      url: URL(string: "https://cdn.example/\(height)/index.m3u8")!)
+    }
+
+    @Test func qualityFollowsThePreference() {
+        #expect(DownloadPlan.variant(Self.variants, preferred: 0)?.height == 1080)    // best
+        #expect(DownloadPlan.variant(Self.variants, preferred: 720)?.height == 720)
+        #expect(DownloadPlan.variant(Self.variants, preferred: 480)?.height == 360)   // best under it
+        #expect(DownloadPlan.variant(Self.variants, preferred: 240)?.height == 360)   // nothing under: the lowest
+        #expect(DownloadPlan.variant([], preferred: 720) == nil)
+    }
+
+    @Test func hlsOrAFile() {
+        func info(_ url: String, variants: [StreamVariant] = []) -> StreamInfo {
+            StreamInfo(master: URL(string: url)!, variants: variants, referer: "", subtitles: [], malID: nil)
+        }
+        #expect(DownloadPlan.isHLS(info("https://hls.dramahot.top/p/a/master.m3u8?v=1")))
+        #expect(!DownloadPlan.isHLS(info("https://cu.animeheaven.me/video.mp4?key&token")))
+        #expect(!DownloadPlan.isHLS(info("https://www.animegg.org/play/445672/video.mp4?for=1")))
+        #expect(DownloadPlan.isHLS(info("https://cdn.example/stream", variants: Self.variants)))
+    }
+
+    @Test func fileNamesAreSafe() {
+        #expect(DownloadPaths.fileName(for: "miruro:154587#3#sub", extension: "mp4") == "miruro_154587_3_sub.mp4")
+        #expect(DownloadPaths.fileName(for: "frieren-481#12.5#dub", extension: "vtt") == "frieren-481_12_5_dub.vtt")
+    }
+
+    @Test func itemsRoundTripAndResolveTheirFiles() throws {
+        let show = Anime(id: "frieren-481", title: "Frieren")
+        var item = DownloadItem(id: DownloadItem.id(show, "3", .sub), anime: show,
+                                episode: Episode(id: "9229", number: "3"), mode: .sub, source: .hianime)
+        item.kind = .file
+        item.location = "frieren-481_3_sub.mp4"
+        item.subtitleFile = "frieren-481_3_sub.vtt"
+        item.skips = [AniSkip.Interval(kind: .opening, start: 3, end: 93)]
+        item.state = .finished
+
+        let decoded = try JSONDecoder().decode(DownloadItem.self, from: JSONEncoder().encode(item))
+        #expect(decoded == item)
+        #expect(decoded.id == "frieren-481#3#sub")
+        #expect(decoded.fileURL == DownloadPaths.folder.appending(path: "frieren-481_3_sub.mp4"))
+        #expect(decoded.subtitleURL?.lastPathComponent == "frieren-481_3_sub.vtt")
+
+        // an HLS download lives where AVFoundation put it, relative to the home directory
+        item.kind = .hls
+        item.location = "Library/com.apple.UserManagedAssets.x/Frieren_3.movpkg"
+        #expect(item.fileURL?.path().hasPrefix(NSHomeDirectory()) == true)
+        #expect(item.fileURL?.lastPathComponent == "Frieren_3.movpkg")
+    }
+
+    @Test func subtitlesLoadFromADownloadedFile() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "subs-\(UUID().uuidString).vtt")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try "WEBVTT\n\n00:01.000 --> 00:03.000\nHello offline\n".write(to: file, atomically: true, encoding: .utf8)
+        let cues = try await WebVTT.load(file, referer: nil)
+        #expect(cues.map(\.text) == ["Hello offline"])
+    }
+}

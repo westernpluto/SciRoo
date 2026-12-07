@@ -3,8 +3,10 @@ import AVFoundation
 
 @main
 struct SciRooApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var history = HistoryStore()
     @State private var browse = BrowseStore()
+    @State private var downloads = DownloadStore.shared
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -18,6 +20,7 @@ struct SciRooApp: App {
             RootView()
                 .environment(history)
                 .environment(browse)
+                .environment(downloads)
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { history.saveNow() }
@@ -34,6 +37,7 @@ struct SciRooApp: App {
                 .measuresWideLayout()
                 .environment(history)
                 .environment(browse)
+                .environment(downloads)
             }
         }
     }

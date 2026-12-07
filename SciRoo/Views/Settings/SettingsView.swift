@@ -9,6 +9,8 @@ struct SettingsView: View {
     @AppStorage(Prefs.showSkipButtons) private var showSkipButtons = true
     @AppStorage(Prefs.autoSkipIntros) private var autoSkipIntros = false
     @AppStorage(Prefs.preferredSource) private var preferredSource: Source = .hianime
+    @Environment(DownloadStore.self) private var downloads
+    @State private var confirmRemoveDownloads = false
 
     private var version: String {
         let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
@@ -69,6 +71,22 @@ struct SettingsView: View {
                     Text("Sources")
                 } footer: {
                     Text("Search lists each show once across every source. Episodes and playback come from the preferred source, and the others take over when it doesn’t answer or doesn’t have the show.")
+                }
+
+                Section {
+                    LabeledContent("Storage Used",
+                                   value: ByteCountFormatter.string(fromByteCount: downloads.totalBytes, countStyle: .file))
+                    Button("Remove All Downloads", systemImage: "trash", role: .destructive) {
+                        confirmRemoveDownloads = true
+                    }
+                    .disabled(downloads.items.isEmpty)
+                } header: {
+                    Text("Downloads")
+                } footer: {
+                    Text("Downloads use the Quality setting above, carry on in the background, and keep their subtitles and skip times for watching offline.")
+                }
+                .confirmationDialog("Remove all downloads?", isPresented: $confirmRemoveDownloads, titleVisibility: .visible) {
+                    Button("Remove All Downloads", role: .destructive) { downloads.removeAll() }
                 }
 
                 Section {

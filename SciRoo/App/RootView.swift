@@ -19,8 +19,8 @@ struct RootView: View {
             Tab("Browse", systemImage: "square.grid.2x2", value: AppTab.browse) {
                 stack { BrowseView() }
             }
-            Tab("History", systemImage: "clock.arrow.circlepath", value: AppTab.history) {
-                stack { HistoryView() }
+            Tab("Library", systemImage: "rectangle.stack", value: AppTab.history) {
+                stack { LibraryView() }
             }
             Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
                 SettingsView()

@@ -30,6 +30,10 @@ The source lists two apps:
   Top Upcoming, the Top 10 (today / week / month) and genres, all with poster art.
 - **Browse**: every listing (Top Airing, Most Popular, Movies, TV, OVAs, ONAs, Specials, Subbed,
   Dubbed …) and all ~90 genres as poster grids that keep loading as you scroll.
+- **Downloads** for watching offline: long-press an episode (or ⋯ → Download Next 5, or the
+  player's ⚙ menu). HLS streams use AVFoundation's HLS downloader and MP4s a background
+  URLSession, so they carry on in the background; each download keeps its subtitles and skip
+  times. Downloaded episodes play from the file. Library → Downloads lists them by show.
 - **History**, like ani-cli's histfile, plus resume positions for each episode and "Resume Episode N".
 - **Quality** picker (adaptive, 1080p, 720p, and so on), **subtitles** with an adjustable size,
   **AniSkip** "Skip Opening/Ending" buttons with optional auto-skip, autoplay of the next episode,

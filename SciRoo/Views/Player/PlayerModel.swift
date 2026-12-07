@@ -49,6 +49,8 @@ final class PlayerModel {
     @ObservationIgnored private var subtitleTask: Task<Void, Never>?
     @ObservationIgnored private var skipTask: Task<Void, Never>?
     @ObservationIgnored private var sourceTask: Task<Void, Never>?
+    /// Skip times saved with a download (played offline, so AniSkip isn't asked).
+    @ObservationIgnored private var offlineSkips: [AniSkip.Interval]?
     @ObservationIgnored private var hideTask: Task<Void, Never>?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var itemObservers: Set<AnyCancellable> = []
@@ -140,6 +142,14 @@ final class PlayerModel {
     func next() { play(at: index + 1) }
     func previous() { play(at: index - 1) }
     func retry() { load(resume: true, fresh: true) }
+
+    /// This episode's download, if any (in this audio mode).
+    var download: DownloadItem? { DownloadStore.shared.item(anime, episode, mode) }
+
+    func downloadEpisode() {
+        DownloadStore.shared.download(episode, of: anime, mode: mode)
+        flash("Downloading Episode \(episode.number)")
+    }
 
     /// The source playing now (it can differ from the episode's own after a fallback).
     var currentSource: Source { stream?.source ?? episode.source }
@@ -245,6 +255,14 @@ final class PlayerModel {
         }
         updateNowPlaying()
 
+        // a downloaded episode plays from the file, with its saved subtitles and skip times
+        if let local = DownloadStore.shared.localStream(for: anime, episode: episode, mode: mode) {
+            offlineSkips = local.skips
+            begin(local.info, episode: episode)
+            return
+        }
+        offlineSkips = nil
+
         loadTask = Task { [weak self] in
             do {
                 let info = try await Catalog.stream(for: episode, of: anime, mode: mode, fresh: fresh)
@@ -278,7 +296,9 @@ final class PlayerModel {
         // hianime streams reveal the show's MAL id: keep it, so a later failure can fall back to
         // the MAL-keyed player and AniSkip works from the start next time
         if anime.malID == nil, let malID = info.malID { request.anime.malID = malID }
-        if !switchingServer, info.source != episode.source {
+        if info.master.isFileURL {
+            flash("Playing download")
+        } else if !switchingServer, info.source != episode.source {
             flash("Playing from \(info.source.name)")
         }
         history.record(anime, episode: episode, mode: mode)
@@ -466,6 +486,12 @@ final class PlayerModel {
     /// AniSkip needs the MAL id: the stream's (hianime, Miruro), the show's (learned earlier),
     /// or AniList's by title (AnimeHeaven and AnimeGG give none). A found id is kept with the show.
     private func loadSkipTimes(for info: StreamInfo, episode: Episode) {
+        if let saved = offlineSkips, !saved.isEmpty {
+            rawSkipIntervals = saved
+            skipIntervalsDuration = -1
+            updateSkip()
+            return
+        }
         guard let number = episode.integerNumber else { return }
         let known = info.malID ?? anime.malID
         let show = anime

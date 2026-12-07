@@ -9,7 +9,6 @@ struct HistoryView: View {
 
     var body: some View {
         content
-            .navigationTitle("History")
             .toolbar {
                 ToolbarOverflowMenu {
                     Button("Clear History", systemImage: "trash", role: .destructive) {
