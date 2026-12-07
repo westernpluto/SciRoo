@@ -48,6 +48,7 @@ final class PlayerModel {
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var subtitleTask: Task<Void, Never>?
     @ObservationIgnored private var skipTask: Task<Void, Never>?
+    @ObservationIgnored private var sourceTask: Task<Void, Never>?
     @ObservationIgnored private var hideTask: Task<Void, Never>?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var itemObservers: Set<AnyCancellable> = []
@@ -109,7 +110,7 @@ final class PlayerModel {
 
     func teardown() {
         saveProgress()
-        for task in [loadTask, subtitleTask, skipTask, hideTask, toastTask] { task?.cancel() }
+        for task in [loadTask, subtitleTask, skipTask, hideTask, toastTask, sourceTask] { task?.cancel() }
         if let timeObserver {
             player.removeTimeObserver(timeObserver)
             self.timeObserver = nil
@@ -139,6 +140,48 @@ final class PlayerModel {
     func next() { play(at: index + 1) }
     func previous() { play(at: index - 1) }
     func retry() { load(resume: true, fresh: true) }
+
+    /// The source playing now (it can differ from the episode's own after a fallback).
+    var currentSource: Source { stream?.source ?? episode.source }
+
+    /// Sources to offer in the player: all of them for sub, those with dubs for dub.
+    var sourceChoices: [Source] { Source.allCases.filter { mode == .sub || $0.hasDub } }
+
+    /// Plays this episode from `target` instead, keeping the position; next and previous carry on
+    /// there, and the show remembers the choice for resuming. If `target` doesn't have it, says so
+    /// and keeps playing what was playing.
+    func switchSource(to target: Source) {
+        guard target != currentSource else { return }
+        let position = currentTime, episode = self.episode, mode = self.mode, show = anime
+        sourceTask?.cancel()
+        flash("Loading from \(target.name)…")
+        sourceTask = Task { [weak self] in
+            do {
+                let result = try await Catalog.stream(on: target, for: episode, of: show, mode: mode)
+                guard let self, !Task.isCancelled,
+                      let newIndex = result.episodes.firstIndex(where: { $0.isSameNumber(as: episode) })
+                else { return }
+                var anime = result.anime
+                anime.merge(self.anime)
+                self.request.anime = anime
+                self.request.episodes = result.episodes
+                self.index = newIndex
+                self.saveProgress()
+                self.itemObservers.removeAll()
+                self.player.replaceCurrentItem(with: nil)
+                self.pendingSeek = position > 5 ? position : nil
+                self.phase = .loading
+                self.begin(result.info, episode: result.episodes[newIndex], switchingServer: true)
+                self.history.setChosenSource(target, for: anime)
+                self.flash("Playing from \(target.name)")
+            } catch is CancellationError {
+                // superseded
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                self.flash(ProviderError(error).localizedDescription)
+            }
+        }
+    }
 
     /// Other servers the source offered for this episode (Miruro lists several).
     var canSwitchServer: Bool { !(stream?.fallbacks.isEmpty ?? true) }

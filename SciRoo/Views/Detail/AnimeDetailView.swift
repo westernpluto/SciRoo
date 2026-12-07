@@ -35,7 +35,9 @@ struct AnimeDetailView: View {
         Binding(get: { mode }, set: { modeOverride = $0 })
     }
     private var orderedEpisodes: [Episode] { newestFirst ? episodes.reversed() : episodes }
-    private var prefetchKey: String { "\(episodes.count)|\(primaryIndex ?? -1)|\(mode.rawValue)" }
+    private var prefetchKey: String {
+        "\(episodes.first?.source.rawValue ?? "")|\(episodes.count)|\(primaryIndex ?? -1)|\(mode.rawValue)"
+    }
 
     /// Resume the last episode, move on if it was finished, or start at the beginning.
     private var primaryIndex: Int? {
@@ -64,6 +66,14 @@ struct AnimeDetailView: View {
             .task(id: reloadToken) {
                 guard loadedToken != reloadToken || episodes.isEmpty else { return }
                 await load()
+            }
+            // a source switched to in the player sticks: reload from it for the next Resume
+            .onChange(of: entry?.chosenSource) { _, chosen in
+                guard let chosen, chosen != chosenSource, chosen != episodeSource else { return }
+                chosenSource = chosen
+                episodes = []
+                phase = .loading
+                reloadToken += 1
             }
             .task(id: prefetchKey) {
                 // fetch the Play/Resume episode's stream now, so tapping it starts at once
@@ -164,6 +174,7 @@ struct AnimeDetailView: View {
     private func pick(_ source: Source) {
         guard source != activeSource else { return }
         chosenSource = source
+        history.setChosenSource(source, for: anime)
         episodes = []
         phase = .loading
         reloadToken += 1
@@ -199,7 +210,8 @@ struct AnimeDetailView: View {
     private func load() async {
         if episodes.isEmpty { phase = .loading }
         do {
-            let result = try await Catalog.episodes(for: show, preferring: chosenSource)
+            // the source you picked (here, or earlier in the player) first
+            let result = try await Catalog.episodes(for: show, preferring: chosenSource ?? entry?.chosenSource)
             loadedToken = reloadToken
             learned = result.anime
             episodeSource = result.episodes.first?.source

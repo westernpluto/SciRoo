@@ -201,6 +201,9 @@ nonisolated struct HistoryEntry: Codable, Identifiable, Hashable, Sendable {
     var lastEpisode: String
     var mode: AudioMode
     var updated: Date
+    /// The source you picked for this show (on its page or in the player); resuming uses it.
+    /// Automatic fallbacks don't set it.
+    var chosenSource: Source? = nil
     var id: String { anime.id }
 }
 
@@ -218,8 +221,12 @@ nonisolated struct EpisodeProgress: Codable, Hashable, Sendable {
 /// A request to open the player, passed to `fullScreenCover(item:)`.
 nonisolated struct PlayerRequest: Identifiable, Hashable, Sendable {
     var anime: Anime
-    let episodes: [Episode]
+    /// Can change in the player: switching source carries on with that source's list.
+    var episodes: [Episode]
     let startIndex: Int
     let mode: AudioMode
-    var id: String { "\(anime.id)#\(episodes[startIndex].id)#\(mode.rawValue)" }
+    var id: String {
+        let episode = episodes.indices.contains(startIndex) ? episodes[startIndex].id : ""
+        return "\(anime.id)#\(episode)#\(mode.rawValue)"
+    }
 }

@@ -2,6 +2,8 @@ import Foundation
 
 nonisolated enum ProviderError: LocalizedError, Equatable, Sendable {
     case cloudflare, http(Int), network(String), noSources(AudioMode), badResponse(String), notReleased
+    /// A source that doesn't have the show or the episode (when switching to it by hand).
+    case unavailable(String)
 
     var errorDescription: String? {
         switch self {
@@ -11,6 +13,7 @@ nonisolated enum ProviderError: LocalizedError, Equatable, Sendable {
         case .noSources(let mode): "No \(mode.rawValue) sources found for this episode."
         case .badResponse(let what): "Unexpected response from \(what). The site may have changed — check ani-cli for an update."
         case .notReleased: "This episode isn't available yet."
+        case .unavailable(let message): message
         }
     }
 }

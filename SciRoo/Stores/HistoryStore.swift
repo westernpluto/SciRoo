@@ -38,12 +38,22 @@ final class HistoryStore {
         var anime = anime
         // keep artwork learned from an earlier listing (a window opened from a link has none)
         if anime.poster == nil { anime.poster = entry(for: anime)?.anime.poster }
-        let entry = HistoryEntry(anime: anime, lastEpisode: episode.number, mode: mode, updated: .now)
+        let entry = HistoryEntry(anime: anime, lastEpisode: episode.number, mode: mode, updated: .now,
+                                 chosenSource: self.entry(for: anime)?.chosenSource)
         if let index = entries.firstIndex(where: { $0.anime.id == anime.id }) {
             entries[index] = entry
         } else {
             entries.append(entry)
         }
+        scheduleSave()
+    }
+
+    /// Remembers the source you picked for a show you've watched.
+    func setChosenSource(_ source: Source?, for anime: Anime) {
+        guard let index = entries.firstIndex(where: { $0.anime.id == anime.id }),
+              entries[index].chosenSource != source
+        else { return }
+        entries[index].chosenSource = source
         scheduleSave()
     }
 

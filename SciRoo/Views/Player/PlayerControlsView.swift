@@ -276,6 +276,11 @@ private struct PlayerOptions: View {
                 Picker("Audio", selection: Binding(get: { model.mode }, set: { model.switchMode(to: $0) })) {
                     ForEach(AudioMode.allCases) { Text($0.label).tag($0) }
                 }
+                // another source's copy of this episode, from where you are (missing subtitles…)
+                Picker("Source", selection: Binding(get: { model.currentSource }, set: { model.switchSource(to: $0) })) {
+                    ForEach(model.sourceChoices) { Text($0.name).tag($0) }
+                }
+                .pickerStyle(.menu)
                 Toggle("Zoom to Fill", systemImage: "arrow.up.left.and.arrow.down.right", isOn: Binding(
                     get: { model.videoFill },
                     set: { model.videoFill = $0 }))
@@ -410,6 +415,11 @@ private struct PlayerErrorCard: View {
                 if case .noSources(let mode) = error {
                     Button("Try \(mode.toggled.label)", systemImage: "arrow.triangle.swap") {
                         model.switchMode(to: mode.toggled)
+                    }
+                }
+                Menu("Source", systemImage: "arrow.triangle.branch") {
+                    ForEach(model.sourceChoices.filter { $0 != model.currentSource }) { source in
+                        Button(source.name) { model.switchSource(to: source) }
                     }
                 }
                 Button("Retry", systemImage: "arrow.clockwise") { model.retry() }

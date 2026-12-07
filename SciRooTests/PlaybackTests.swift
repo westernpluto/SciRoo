@@ -81,3 +81,42 @@ struct StreamStoreTests {
         #expect(!ok.fromCache)
     }
 }
+
+@Suite("Switching source")
+@MainActor
+struct SourceSwitchTests {
+    @Test func streamsAreKeptPerSource() {
+        let show = Anime(id: "frieren-481", title: "Frieren")
+        let onHiAnime = Catalog.streamKey(Episode(id: "9227", number: "1", source: .hianime), show, .sub)
+        let onAnimeGG = Catalog.streamKey(Episode(id: "x-episode-1", number: "1", source: .animegg), show, .sub)
+        // a switch must never get the other source's kept stream back
+        #expect(onHiAnime != onAnimeGG)
+        #expect(Catalog.streamKey(Episode(id: "9227", number: "1"), show, .dub) != onHiAnime)
+    }
+
+    @Test func chosenSourceSticksThroughPlaysAndRelaunch() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "history-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let show = Anime(id: "frieren-481", title: "Frieren")
+
+        let store = HistoryStore(fileURL: file)
+        store.record(show, episode: Episode(id: "9227", number: "1"), mode: .sub)
+        #expect(store.entry(for: show)?.chosenSource == nil)
+        store.setChosenSource(.animegg, for: show)
+        // playing on keeps the choice
+        store.record(show, episode: Episode(id: "x-episode-2", number: "2", source: .animegg), mode: .sub)
+        #expect(store.entry(for: show)?.chosenSource == .animegg)
+        #expect(store.entry(for: show)?.lastEpisode == "2")
+        store.saveNow()
+
+        let reopened = HistoryStore(fileURL: file)
+        #expect(reopened.entry(for: show)?.chosenSource == .animegg)
+    }
+
+    @Test func historyWithoutAChoiceStillLoads() throws {
+        let old = Data(#"{"anime":{"id":"a","title":"A"},"lastEpisode":"3","mode":"sub","updated":0}"#.utf8)
+        let entry = try JSONDecoder().decode(HistoryEntry.self, from: old)
+        #expect(entry.chosenSource == nil)
+        #expect(entry.lastEpisode == "3")
+    }
+}

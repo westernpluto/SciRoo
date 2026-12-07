@@ -125,8 +125,32 @@ nonisolated enum Catalog {
         }
     }
 
+    /// The source is part of the key: after switching source, the other source's stream from a
+    /// few minutes ago must not come back.
     static func streamKey(_ episode: Episode, _ anime: Anime, _ mode: AudioMode) -> String {
-        "\(anime.id)|\(episode.number)|\(mode.rawValue)"
+        "\(anime.id)|\(episode.source.rawValue)|\(episode.number)|\(mode.rawValue)"
+    }
+
+    /// The same episode on `target`, chosen by hand (in the player, when one source's copy has no
+    /// subtitles, say): no falling back to other sources. Returns the stream, `target`'s episode
+    /// list (so next and previous carry on there) and the show with the link learned.
+    @concurrent
+    static func stream(on target: Source, for episode: Episode, of anime: Anime,
+                       mode: AudioMode) async throws -> (info: StreamInfo, episodes: [Episode], anime: Anime) {
+        guard mode == .sub || target.hasDub else {
+            throw ProviderError.unavailable("\(target.name) has no dubs.")
+        }
+        guard let linked = try await link(anime, to: target), let listing = linked.listing(on: target) else {
+            throw ProviderError.unavailable("\(target.name) doesn’t have this show.")
+        }
+        let list = try await episodes(onSourceOf: listing)
+        guard let match = list.first(where: { $0.isSameNumber(as: episode) }) else {
+            throw ProviderError.unavailable("\(target.name) doesn’t have episode \(episode.number).")
+        }
+        let info = try await StreamStore.shared.stream(key: streamKey(match, linked, mode), fresh: false) {
+            try await stream(match, on: listing, mode: mode)
+        }
+        return (info, list, linked)
     }
 
     /// The episode's stream from its own source; failing that, the MAL-keyed player hianime
