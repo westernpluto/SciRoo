@@ -30,7 +30,7 @@ struct MALLookupTests {
 
 @Suite("Stream store")
 struct StreamStoreTests {
-    static func info(_ path: String) -> StreamInfo {
+    nonisolated static func info(_ path: String) -> StreamInfo {
         StreamInfo(master: URL(string: "https://cdn.example/\(path).m3u8")!, variants: [], referer: "",
                    subtitles: [], malID: nil)
     }
