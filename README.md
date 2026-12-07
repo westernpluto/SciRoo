@@ -11,8 +11,11 @@ Add this source in AltStore or SideStore (Sources → +):
 https://github.com/westernpluto/SciRoo/releases/latest/download/altsource.json
 ```
 
-SciRoo then installs and updates from the app like any other source app. The source is
-published with each release (see [Releasing](#releasing)).
+The source lists two apps:
+
+- **SciRoo**: full releases.
+- **SciRoo (Testing)**: a build of every change, published a few minutes after each push. It's
+  its own app ("SciRoo β", amber icon, separate history), so it installs next to the release.
 
 ## What it does
 
@@ -96,16 +99,25 @@ picked up automatically.
 **Locally:** open `SciRoo.xcodeproj` in Xcode 27.1 or later, choose the iPhone Duo simulator,
 and press Run. To run on a device, choose your team under Signing & Capabilities.
 
+CI is quick: the IPA and the unit tests build in parallel, tests run on the simulator directly
+(no clones), and screenshots only run when asked for (a checkbox on Run workflow).
+
+### Testing builds
+
+Every push builds `SciRoo-Testing.ipa` (version `1.0.<run number>`, bundle id
+`dev.sciroo.SciRoo.testing`), replaces the rolling `testing` prerelease and refreshes the source,
+so AltStore offers the update a few minutes later. Run workflow with no version does the same.
+
 ### Releasing
 
-Either push a tag (`git tag v1.0.0 && git push origin v1.0.0`) or open **Actions → SciRoo ·
+Either push a tag (`git tag v1.0.1 && git push origin v1.0.1`) or open **Actions → SciRoo ·
 Xcode 27 · iPhone Duo → Run workflow** and type a version (and optionally what's new). The
-workflow builds that version (the build number is the run number), then publishes a GitHub
-release with:
+workflow builds only the IPA (its commit was tested when it was pushed), stamps that version
+(the build number is the run number), then publishes a GitHub release with:
 
 - `SciRoo.ipa` (unsigned; AltStore and SideStore sign it with your Apple ID),
-- `altsource.json`, the AltStore source, which keeps the version history of the previous one,
-- the icon and screenshots the source shows.
+- `altsource.json`, the AltStore source: the release's version history plus the testing entry,
+- the icon (and fresh screenshots, if that box was ticked).
 
 `releases/latest/download/altsource.json` always points at the newest release, so the source
 URL above never changes. The IPA can also be sideloaded directly (Sideloadly, or re-signed with
