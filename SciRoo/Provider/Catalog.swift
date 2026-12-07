@@ -114,10 +114,25 @@ nonisolated enum Catalog {
 
     // MARK: Streams
 
+    /// The episode's stream, kept for a few minutes and shared with a request already running, so
+    /// the show page can fetch the Resume episode ahead of the tap (and the player the next one
+    /// near the end). `fresh` skips what's kept (a kept link that stopped working).
+    @concurrent
+    static func stream(for episode: Episode, of anime: Anime, mode: AudioMode, fresh: Bool = false) async throws -> StreamInfo {
+        let key = streamKey(episode, anime, mode)
+        return try await StreamStore.shared.stream(key: key, fresh: fresh) {
+            try await resolveStream(for: episode, of: anime, mode: mode)
+        }
+    }
+
+    static func streamKey(_ episode: Episode, _ anime: Anime, _ mode: AudioMode) -> String {
+        "\(anime.id)|\(episode.number)|\(mode.rawValue)"
+    }
+
     /// The episode's stream from its own source; failing that, the MAL-keyed player hianime
     /// embeds (any show with a MAL id); failing that, the same episode number on another source.
     @concurrent
-    static func stream(for episode: Episode, of anime: Anime, mode: AudioMode) async throws -> StreamInfo {
+    private static func resolveStream(for episode: Episode, of anime: Anime, mode: AudioMode) async throws -> StreamInfo {
         var errors: [any Error] = []
 
         if let listing = anime.listing(on: episode.source) {
@@ -188,6 +203,30 @@ nonisolated enum Catalog {
             order.append(source)
         }
         return order
+    }
+}
+
+/// Resolved streams for five minutes (stream links can be signed and expire), and requests in
+/// flight, so a second ask for the same episode waits for the first instead of starting over.
+actor StreamStore {
+    static let shared = StreamStore()
+    private var kept: [String: (info: StreamInfo, date: Date)] = [:]
+    private var running: [String: Task<StreamInfo, any Error>] = [:]
+
+    func stream(key: String, fresh: Bool,
+                resolve: @escaping @Sendable () async throws -> StreamInfo) async throws -> StreamInfo {
+        if !fresh, let hit = kept[key], Date.now.timeIntervalSince(hit.date) < 300 {
+            var info = hit.info
+            info.fromCache = true
+            return info
+        }
+        if !fresh, let task = running[key] { return try await task.value }
+        let task = Task { try await resolve() }
+        running[key] = task
+        defer { if running[key] == task { running[key] = nil } }
+        let info = try await task.value
+        kept[key] = (info, .now)
+        return info
     }
 }
 

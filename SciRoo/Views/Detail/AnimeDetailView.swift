@@ -35,6 +35,7 @@ struct AnimeDetailView: View {
         Binding(get: { mode }, set: { modeOverride = $0 })
     }
     private var orderedEpisodes: [Episode] { newestFirst ? episodes.reversed() : episodes }
+    private var prefetchKey: String { "\(episodes.count)|\(primaryIndex ?? -1)|\(mode.rawValue)" }
 
     /// Resume the last episode, move on if it was finished, or start at the beginning.
     private var primaryIndex: Int? {
@@ -63,6 +64,11 @@ struct AnimeDetailView: View {
             .task(id: reloadToken) {
                 guard loadedToken != reloadToken || episodes.isEmpty else { return }
                 await load()
+            }
+            .task(id: prefetchKey) {
+                // fetch the Play/Resume episode's stream now, so tapping it starts at once
+                guard let index = primaryIndex else { return }
+                _ = try? await Catalog.stream(for: episodes[index], of: show, mode: mode)
             }
             .fullScreenCover(item: $playerRequest) { request in
                 PlayerScreen(request: request, history: history)

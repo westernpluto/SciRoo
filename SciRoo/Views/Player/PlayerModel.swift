@@ -55,6 +55,8 @@ final class PlayerModel {
     @ObservationIgnored private var pendingSeek: Double?
     @ObservationIgnored private var lastSavedTime: Double = 0
     @ObservationIgnored private var started = false
+    /// The next episode's stream was asked for ahead of time (near the end of this one).
+    @ObservationIgnored private var prefetchedNext = false
 
     var anime: Anime { request.anime }
     var episodes: [Episode] { request.episodes }
@@ -136,7 +138,7 @@ final class PlayerModel {
 
     func next() { play(at: index + 1) }
     func previous() { play(at: index - 1) }
-    func retry() { load(resume: true) }
+    func retry() { load(resume: true, fresh: true) }
 
     /// Other servers the source offered for this episode (Miruro lists several).
     var canSwitchServer: Bool { !(stream?.fallbacks.isEmpty ?? true) }
@@ -164,7 +166,7 @@ final class PlayerModel {
         load(resume: false, startAt: position > 5 ? position : nil)
     }
 
-    private func load(resume: Bool, startAt: Double? = nil) {
+    private func load(resume: Bool, startAt: Double? = nil, fresh: Bool = false) {
         loadTask?.cancel()
         subtitleTask?.cancel()
         skipTask?.cancel()
@@ -184,6 +186,7 @@ final class PlayerModel {
         currentTime = 0
         duration = 0
         lastSavedTime = 0
+        prefetchedNext = false
         phase = .loading
         showControls()
 
@@ -201,7 +204,7 @@ final class PlayerModel {
 
         loadTask = Task { [weak self] in
             do {
-                let info = try await Catalog.stream(for: episode, of: anime, mode: mode)
+                let info = try await Catalog.stream(for: episode, of: anime, mode: mode, fresh: fresh)
                 guard let self, !Task.isCancelled else { return }
                 self.begin(info, episode: episode)
             } catch is CancellationError {
@@ -254,7 +257,7 @@ final class PlayerModel {
         NotificationCenter.default.publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification, object: item)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                guard let self, !self.switchServer() else { return }
+                guard let self, !self.refetchIfStale(), !self.switchServer() else { return }
                 self.phase = .failed(.network("The stream stopped unexpectedly"))
             }
             .store(in: &itemObservers)
@@ -270,20 +273,33 @@ final class PlayerModel {
             if let target = pendingSeek {
                 pendingSeek = nil
                 currentTime = target
+                // land on a keyframe up to 3 s early instead of decoding forward to the exact
+                // frame: playback starts much sooner and you see a little of what you'd seen
                 player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
-                            toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                            toleranceBefore: CMTime(seconds: 3, preferredTimescale: 600), toleranceAfter: .zero) { [weak self] _ in
                     Task { @MainActor in self?.player.play() }
                 }
                 flash("Resumed at \(TimeFormat.string(target))")
             }
             updateNowPlaying()
         case .failed:
+            // a link kept from a few minutes ago may have expired: fetch it again, once
+            guard !refetchIfStale() else { return }
             // another server may still work: move on before giving up
             guard !switchServer() else { return }
             phase = .failed(.network(item.error?.localizedDescription ?? "Playback failed"))
         default:
             break
         }
+    }
+
+    /// The stream came from a few minutes ago and didn't play: fetch a fresh one, keeping the
+    /// position. False when it was already fresh.
+    private func refetchIfStale() -> Bool {
+        guard stream?.fromCache == true else { return false }
+        let position = pendingSeek ?? (currentTime > 5 ? currentTime : nil)
+        load(resume: false, startAt: position, fresh: true)
+        return true
     }
 
     private func didPlayToEnd() {
@@ -404,11 +420,22 @@ final class PlayerModel {
 
     // MARK: AniSkip
 
+    /// AniSkip needs the MAL id: the stream's (hianime, Miruro), the show's (learned earlier),
+    /// or AniList's by title (AnimeHeaven and AnimeGG give none). A found id is kept with the show.
     private func loadSkipTimes(for info: StreamInfo, episode: Episode) {
-        guard let malID = info.malID, let number = episode.integerNumber else { return }
+        guard let number = episode.integerNumber else { return }
+        let known = info.malID ?? anime.malID
+        let show = anime
         skipTask = Task { [weak self] in
+            var malID = known
+            if malID == nil { malID = await MALLookup.malID(for: show) }
+            guard let malID, !Task.isCancelled else { return }
             let intervals = await AniSkip.intervals(malID: malID, episode: number)
             guard let self, !Task.isCancelled else { return }
+            if self.anime.malID == nil {
+                self.request.anime.malID = malID
+                self.history.record(self.anime, episode: episode, mode: self.mode)
+            }
             self.rawSkipIntervals = intervals
             self.skipIntervalsDuration = -1
             self.updateSkip()
@@ -443,6 +470,17 @@ final class PlayerModel {
         updateCaption()
         updateSkip()
         if abs(seconds - lastSavedTime) >= 5 { saveProgress() }
+        prefetchNextIfNearEnd()
+    }
+
+    /// In the last three minutes, fetch the next episode's stream so autoplay starts at once.
+    private func prefetchNextIfNearEnd() {
+        guard !prefetchedNext, hasNext, duration > 0, currentTime > duration - 180 else { return }
+        prefetchedNext = true
+        let next = episodes[index + 1], show = anime, mode = self.mode
+        Task.detached(priority: .utility) {
+            _ = try? await Catalog.stream(for: next, of: show, mode: mode)
+        }
     }
 
     private func timeControlStatusChanged(_ status: AVPlayer.TimeControlStatus) {

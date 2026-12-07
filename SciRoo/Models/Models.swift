@@ -182,6 +182,8 @@ nonisolated struct StreamInfo: Sendable {
     var server: String? = nil
     /// Other servers that answered, best first; the player moves on to them if this one fails.
     var fallbacks: [StreamInfo] = []
+    /// Fetched a few minutes ago (see `StreamStore`): if it doesn't play, fetch it again.
+    var fromCache = false
 
     var subtitleURL: URL? { (subtitles.first(where: \.isDefault) ?? subtitles.first)?.url }
 
