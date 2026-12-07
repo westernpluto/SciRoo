@@ -10,7 +10,30 @@ nonisolated extension ProviderError {
     }
 }
 
-/// Error state with a one-tap path through a Cloudflare interstitial.
+/// Counts solved Cloudflare checks. A check blocks every request to its site (episodes, the home
+/// page, listings, search), so every screen that failed behind one retries when one is solved.
+@Observable
+final class ChallengeCenter {
+    static let shared = ChallengeCenter()
+    private(set) var solved = 0
+    func didSolve() { solved += 1 }
+}
+
+/// When a source answers with a Cloudflare check, the verification sheet opens by itself (the
+/// check usually passes on its own in a second or two and the sheet closes), but not again for
+/// a couple of minutes, so a check that doesn't clear can't keep popping up.
+enum ChallengeThrottle {
+    private static var lastShown: [Source: Date] = [:]
+
+    static func claim(_ source: Source) -> Bool {
+        if let last = lastShown[source], Date.now.timeIntervalSince(last) < 120 { return false }
+        lastShown[source] = .now
+        return true
+    }
+}
+
+/// Error state with a path through a Cloudflare interstitial (opened automatically, see
+/// `ChallengeThrottle`).
 struct ErrorStateView: View {
     let error: ProviderError
     let source: Source
@@ -32,8 +55,12 @@ struct ErrorStateView: View {
                 .buttonStyle(.glass)
         }
         .sheet(isPresented: $showChallenge) {
-            CloudflareChallengeView(source: source, onSolved: retry)
+            CloudflareChallengeView(source: source, onSolved: {})
         }
+        .task(id: error) {
+            if error == .cloudflare, ChallengeThrottle.claim(source) { showChallenge = true }
+        }
+        .onChange(of: ChallengeCenter.shared.solved) { _, _ in retry() }
     }
 }
 
@@ -64,8 +91,12 @@ struct SourceErrorRow: View {
         }
         .padding(.vertical, 4)
         .sheet(isPresented: $showChallenge) {
-            CloudflareChallengeView(source: source, onSolved: retry)
+            CloudflareChallengeView(source: source, onSolved: {})
         }
+        .task(id: error) {
+            if error == .cloudflare, ChallengeThrottle.claim(source) { showChallenge = true }
+        }
+        .onChange(of: ChallengeCenter.shared.solved) { _, _ in retry() }
     }
 }
 

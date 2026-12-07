@@ -420,8 +420,12 @@ private struct PlayerErrorCard: View {
         .frame(maxWidth: 420)
         .glassEffect(in: .rect(cornerRadius: 24))
         .sheet(isPresented: $showChallenge) {
-            CloudflareChallengeView(source: model.anime.source) { model.retry() }
+            CloudflareChallengeView(source: model.episode.source, onSolved: {})
         }
+        .task(id: error) {
+            if error == .cloudflare, ChallengeThrottle.claim(model.episode.source) { showChallenge = true }
+        }
+        .onChange(of: ChallengeCenter.shared.solved) { _, _ in model.retry() }
     }
 }
 

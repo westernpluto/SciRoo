@@ -22,6 +22,15 @@ struct CloudflareChallengeView: View {
                     ProgressView().padding().glassEffect()
                 }
             }
+            .safeAreaInset(edge: .bottom) {
+                Text("\(source.name) asked to check this is a real browser. It usually clears by itself in a moment; if a box appears, tap it.")
+                    .font(.footnote)
+                    .multilineTextAlignment(.center)
+                    .padding(14)
+                    .glassEffect(in: .rect(cornerRadius: 18))
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+            }
             .navigationTitle("Verify for \(source.name)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -81,6 +90,8 @@ private struct ChallengeWebView: UIViewRepresentable {
             Task { @MainActor in
                 let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
                 for cookie in cookies { HTTPCookieStorage.shared.setCookie(cookie) }
+                // every screen that failed behind the check retries, not just this one
+                ChallengeCenter.shared.didSolve()
                 self.parent.onSolved()
             }
         }
