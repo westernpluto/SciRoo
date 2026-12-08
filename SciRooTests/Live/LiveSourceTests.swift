@@ -120,6 +120,19 @@ struct LiveSourceTests {
         }
     }
 
+    /// The test host is the app itself, launched without XCUITest's automation: how long its
+    /// own start-up took to show the home feed (fetched, on CI's fresh simulator).
+    @Test("app start-up in the test host")
+    func hostStartUp() async throws {
+        let ready = await waitUntil(timeout: .seconds(60)) { LaunchClock.homeReadyFromApp != nil }
+        let screen = LaunchClock.firstScreenFromApp.map { String(format: "%.2f s", $0) } ?? "–"
+        let feed = LaunchClock.homeReadyFromApp ?? -1
+        LiveReport.shared.record(.init(area: "Start-up", step: "app code → first screen → home feed (test host)", ok: ready,
+                                       seconds: max(feed, 0),
+                                       detail: "first screen at \(screen), feed \(LaunchClock.feedWasSaved ? "saved" : "fetched") at \(String(format: "%.2f s", feed))"))
+        #expect(ready)
+    }
+
     @Test("AniSkip and the MAL id lookup")
     func skipTimes() async throws {
         let area = "Metadata"

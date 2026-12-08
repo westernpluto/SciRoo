@@ -76,10 +76,19 @@ enum LaunchClock {
     private(set) static var homeReady: TimeInterval?
     /// From the app's own code starting (after the system and any test harness) to the feed.
     private(set) static var homeReadyFromApp: TimeInterval?
+    /// From the app's code starting to the first screen appearing (before any feed).
+    private(set) static var firstScreenFromApp: TimeInterval?
+    /// Whether the first feed shown came from an earlier launch (saved) or the site.
+    static var feedWasSaved = false
     private static var appStart: Date?
 
     static func markAppStart() {
         if appStart == nil { appStart = .now }
+    }
+
+    static func markFirstScreen() {
+        guard firstScreenFromApp == nil, let appStart else { return }
+        firstScreenFromApp = Date.now.timeIntervalSince(appStart)
     }
 
     static func markHomeReady() {
@@ -88,12 +97,14 @@ enum LaunchClock {
         homeReadyFromApp = appStart.map { Date.now.timeIntervalSince($0) }
     }
 
-    /// "ready 1.23 app 0.20" once the feed has been shown (marked the first time it is), else
-    /// "loading".
-    static func status(feedShown: Bool) -> String {
+    /// Marks the feed shown the first time it is; when `reporting` (UI tests), returns
+    /// "ready 1.23 app 0.20 screen 0.10 saved" (or "loading"), else nothing.
+    static func status(feedShown: Bool, reporting: Bool) -> String {
         if feedShown { markHomeReady() }
+        guard reporting else { return "" }
         guard let homeReady else { return "loading" }
-        return String(format: "ready %.2f app %.2f", homeReady, homeReadyFromApp ?? -1)
+        return String(format: "ready %.2f app %.2f screen %.2f %@", homeReady, homeReadyFromApp ?? -1,
+                      firstScreenFromApp ?? -1, feedWasSaved ? "saved" : "fetched")
     }
 
     /// When the kernel started this process.

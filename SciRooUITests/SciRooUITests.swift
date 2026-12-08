@@ -106,14 +106,15 @@ final class SciRooUITests: XCTestCase {
                 if value.hasPrefix("ready") { break }
                 usleep(250_000)
             }
-            // "ready 9.72 app 0.31": from process start, and from the app's own code starting
+            // "ready 9.72 app 5.60 screen 5.10 saved": from process start, from the app's own code
+            // starting, the first screen's appearance, and where the feed came from
             let parts = value.split(separator: " ")
-            let line = parts.count >= 4
-                ? "\(parts[1]) s from process start, \(parts[3]) s from the app's code starting"
+            let line = parts.count >= 7
+                ? "\(parts[1]) s from process start, \(parts[3]) s from the app's code (first screen at \(parts[5]) s), \(parts[6]) feed"
                 : "not ready after 45 s"
             times.append("launch \(run): \(line)")
             print("SCIROO-UI ⏱ Launch \(run) to home feed: \(line) (measured by the app)")
-            app.terminate()
+            // the next launch() replaces this instance (terminating explicitly can fail here)
         }
         let attachment = XCTAttachment(string: times.joined(separator: "\n"))
         attachment.name = "Launch to home feed"

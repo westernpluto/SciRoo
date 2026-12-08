@@ -35,7 +35,7 @@ struct HomeView: View {
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { viewport = $0 }
         .accessibilityIdentifier("home.feed")
-        .accessibilityValue(UITesting.isActive ? LaunchClock.status(feedShown: store.home != nil) : "")
+        .accessibilityValue(LaunchClock.status(feedShown: store.home != nil, reporting: UITesting.isActive))
         .navigationTitle("Home")
         .task { await store.loadHome() }
         .refreshable { await store.loadHome(force: true) }

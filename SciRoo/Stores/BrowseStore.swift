@@ -24,6 +24,7 @@ final class BrowseStore {
         if home == nil, let saved = await Self.saved() {
             home = saved
             phase = .loaded
+            LaunchClock.feedWasSaved = true
         }
         if home == nil { phase = .loading }
         do {
