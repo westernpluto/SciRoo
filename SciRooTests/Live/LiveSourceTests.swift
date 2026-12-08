@@ -10,9 +10,14 @@ struct LiveSourceTests {
     @Test("search → episodes → stream → playable", arguments: Source.allCases)
     func source(_ source: Source) async throws {
         let area = source.name
-        let results = try await step(area, "search “\(Live.query)”") {
-            try await Catalog.search(Live.query, in: source)
-        } detail: { "\($0.count) results: \($0.prefix(4).map(\.title).joined(separator: "; "))" }
+        let results: [Anime]
+        do {
+            results = try await step(area, "search “\(Live.query)”", cloudflareExpected: true) {
+                try await Catalog.search(Live.query, in: source)
+            } detail: { "\($0.count) results: \($0.prefix(4).map(\.title).joined(separator: "; "))" }
+        } catch ProviderError.cloudflare {
+            return // recorded as a known limit
+        }
         let show = try await step(area, "find the show") {
             guard let show = Live.pick(from: results) else { throw LiveFailure("not among the results") }
             return show
@@ -179,7 +184,7 @@ struct LiveCombinedTests {
 
         // the player's source menu: the same episode from each other source, no fallback
         for target in Source.allCases where target != info.source {
-            await softStep(area, "switch to \(target.name)") {
+            await softStep(area, "switch to \(target.name)", cloudflareExpected: true) {
                 try await Catalog.stream(on: target, for: episode, of: cold.anime, mode: .sub)
             } detail: { "\($0.info.source.name), \($0.episodes.count) episodes, \($0.info.server ?? "")" }
         }

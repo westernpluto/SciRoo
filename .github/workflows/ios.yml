@@ -376,7 +376,38 @@ jobs:
                   everything.append({"testIdentifier": test, "metrics": json.loads(out)})
               except Exception:
                   everything.append({"testIdentifier": test, "raw": out[:2000]})
+          # Xcode 27 keeps measure() results in the legacy summaries: follow each test's summaryRef
+          def legacy(ref=None):
+              args = ["xcrun", "xcresulttool", "get", "object", "--legacy", "--path", "UI.xcresult", "--format", "json"]
+              if ref: args += ["--id", ref]
+              try:
+                  return json.loads(subprocess.run(args, capture_output=True, text=True, timeout=120).stdout or "null")
+              except Exception:
+                  return None
+          def value(node):
+              return node.get("_value") if isinstance(node, dict) else node
+          found = []
+          def summaries(node, seen):
+              if isinstance(node, dict):
+                  for key in ("testsRef", "summaryRef"):
+                      ref = node.get(key, {}).get("id", {}).get("_value") if isinstance(node.get(key), dict) else None
+                      if ref and ref not in seen:
+                          seen.add(ref); summaries(legacy(ref), seen)
+                  for metric in node.get("performanceMetrics", {}).get("_values", []) if isinstance(node.get("performanceMetrics"), dict) else []:
+                      numbers = [float(value(m)) for m in metric.get("measurements", {}).get("_values", [])]
+                      found.append({"test": value(node.get("identifier", {})) or value(node.get("name", {})),
+                                    "metric": value(metric.get("displayName", {})),
+                                    "unit": value(metric.get("unitOfMeasurement", {})),
+                                    "measurements": numbers})
+                  for child in node.values(): summaries(child, seen)
+              elif isinstance(node, list):
+                  for child in node: summaries(child, seen)
+          summaries(legacy(), set())
+          everything.append({"legacy": found})
           json.dump(everything, open("report/metrics.json", "w"), indent=1)
+          lines = [f"{m['test']}: {m['metric']} {sum(m['measurements'])/len(m['measurements']):.3f} {m['unit']} (best {min(m['measurements']):.3f}, {len(m['measurements'])} runs)"
+                   for m in found if m["measurements"]]
+          open("report/metrics.txt", "w").write("\n".join(lines) + ("\n" if lines else ""))
           PY
             python3 - <<'PY'
           import json
@@ -399,7 +430,8 @@ jobs:
               elif isinstance(node, list):
                   for value in node: walk(value, test)
           walk(data)
-          open("report/metrics.txt", "w").write("\n".join(lines) + ("\n" if lines else ""))
+          if lines:
+              open("report/metrics.txt", "a").write("\n".join(lines) + "\n")
           PY
           fi
           grep -h "SCIROO-UI" report/ui.log | sed 's/^.*SCIROO-UI //' > report/ui-tour.txt

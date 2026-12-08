@@ -143,6 +143,11 @@ Two layers, both on the iPhone Duo simulator:
   logs. The live suites only run when `SCIROO_LIVE=1` (`TEST_RUNNER_SCIROO_LIVE=1` for
   xcodebuild); snapshots need `SCIROO_SNAPSHOT_DIR`.
 
+  Two things CI can't judge: Miruro answers GitHub's data-centre addresses with Cloudflare's
+  check (on a phone it usually doesn't, and the app offers the check when it does), and the
+  Simulator can't download HLS streams, so HLS downloads are only checked as far as starting
+  (MP4 downloads are checked for real).
+
 ### Testing builds
 
 Every push builds `SciRoo-Testing.ipa` (version `1.0.<run number>`, bundle id

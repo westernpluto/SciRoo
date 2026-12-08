@@ -30,7 +30,8 @@ struct RootView: View {
             }
         }
         .onAppear {
-            if UITesting.searchQuery != nil { selectedTab = .search }
+            // UI tests start where they ask to, not on the tab the last run left open
+            if UITesting.isActive { selectedTab = UITesting.searchQuery != nil ? .search : .home }
         }
     }
 

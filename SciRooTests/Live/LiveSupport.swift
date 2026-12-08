@@ -98,8 +98,11 @@ nonisolated final class LiveReport: @unchecked Sendable {
 /// Runs one step of a live test, timing it and recording the outcome; rethrows a failure so
 /// the test stops there. Written `step(area, name) { … } detail: { "\($0)" }`: the body comes
 /// first, so its result type is known when the detail closure is checked.
+/// `cloudflareExpected`: a Cloudflare check is something CI can't judge (its data-centre address
+/// gets checks a phone doesn't), so it's recorded as a known limit (⚠️), not a failure; the
+/// error is still thrown for the caller to stop on.
 @discardableResult
-func step<T>(_ area: String, _ name: String, _ body: () async throws -> T,
+func step<T>(_ area: String, _ name: String, cloudflareExpected: Bool = false, _ body: () async throws -> T,
              detail: (T) -> String = { _ in "" }) async throws -> T {
     let clock = ContinuousClock()
     let start = clock.now
@@ -108,6 +111,10 @@ func step<T>(_ area: String, _ name: String, _ body: () async throws -> T,
         LiveReport.shared.record(.init(area: area, step: name, ok: true, seconds: (clock.now - start).inSeconds,
                                        detail: detail(value)))
         return value
+    } catch ProviderError.cloudflare where cloudflareExpected {
+        LiveReport.shared.record(.init(area: area, step: name, ok: true, seconds: (clock.now - start).inSeconds,
+                                       detail: "⚠️ Cloudflare's check from CI's address: can't be judged here"))
+        throw ProviderError.cloudflare
     } catch {
         LiveReport.shared.record(.init(area: area, step: name, ok: false, seconds: (clock.now - start).inSeconds,
                                        detail: String(describing: error)))
@@ -117,9 +124,9 @@ func step<T>(_ area: String, _ name: String, _ body: () async throws -> T,
 
 /// Like `step`, for a check that shouldn't stop the test when it fails.
 @discardableResult
-func softStep<T>(_ area: String, _ name: String, _ body: () async throws -> T,
+func softStep<T>(_ area: String, _ name: String, cloudflareExpected: Bool = false, _ body: () async throws -> T,
                  detail: (T) -> String = { _ in "" }) async -> T? {
-    try? await step(area, name, body, detail: detail)
+    try? await step(area, name, cloudflareExpected: cloudflareExpected, body, detail: detail)
 }
 
 nonisolated extension Duration {
