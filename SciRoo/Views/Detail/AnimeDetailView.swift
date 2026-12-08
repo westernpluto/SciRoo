@@ -21,6 +21,7 @@ struct AnimeDetailView: View {
     @State private var chosenSource: Source?
     @AppStorage(Prefs.preferredSource) private var preferredSource: Source = .hianime
     @Environment(\.isWideLayout) private var isWide
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// Links learned while loading, plus whatever history knows (artwork, MAL id, links).
     private var show: Anime {
@@ -124,7 +125,7 @@ struct AnimeDetailView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(anime.title)
                         .font(isWide ? Font.title.bold() : Font.title2.bold())
-                        .lineLimit(3)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 6 : 3)
                     details
                     if isWide { actions.padding(.top, 8) }
                 }
@@ -134,10 +135,15 @@ struct AnimeDetailView: View {
     }
 
     /// "28 episodes · HiAnime", where the source opens a menu to switch.
+    /// At the largest text sizes the two parts go on their own lines rather than wrapping
+    /// a word at a time.
     private var details: some View {
-        HStack(spacing: 6) {
+        let stacked = dynamicTypeSize.isAccessibilitySize
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))
+        return layout {
             Text(episodes.count == 1 ? "1 episode" : "\(episodes.count) episodes")
-            Text("·")
+                .lineLimit(1)
+            if !stacked { Text("·") }
             Menu {
                 Picker("Source", selection: Binding(get: { activeSource }, set: { pick($0) })) {
                     ForEach(Source.allCases) { source in
@@ -147,9 +153,11 @@ struct AnimeDetailView: View {
             } label: {
                 HStack(spacing: 3) {
                     Text(activeSource.name)
+                        .lineLimit(1)
                     Image(systemName: "chevron.up.chevron.down").imageScale(.small)
                 }
             }
+            .fixedSize()
             .accessibilityLabel("Source: \(activeSource.name)")
         }
         .font(.subheadline)
