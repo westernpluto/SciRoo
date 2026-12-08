@@ -97,6 +97,13 @@ final class DownloadStore {
     private(set) var items: [String: DownloadItem] = [:]
     @ObservationIgnored private let engine = DownloadEngine()
     @ObservationIgnored private var poller: Task<Void, Never>?
+    /// A file download's other mirrors, still to try (in memory only: after a relaunch an
+    /// interrupted download is started again from the top).
+    @ObservationIgnored private var mirrors: [String: [(url: URL, headers: [String: String])]] = [:]
+    /// When each file download last moved: one that sits still is moved to the next mirror.
+    @ObservationIgnored private var lastMoved: [String: (progress: Double, date: Date)] = [:]
+    /// How long a file download may sit still before the next mirror is tried.
+    static let stallLimit: TimeInterval = 30
     @ObservationIgnored private var saveTask: Task<Void, Never>?
 
     init() {
@@ -187,6 +194,8 @@ final class DownloadStore {
                                 peakBitRate: preferred > 0 ? variant?.bandwidth : nil)
             } else {
                 engine.startFile(id: id, url: variant?.url ?? info.master, headers: info.httpHeaders)
+                mirrors[id] = info.fallbacks.map { (url: $0.variants.first?.url ?? $0.master, headers: $0.httpHeaders) }
+                lastMoved[id] = (0, .now)
             }
             scheduleSave()
             startPolling()
@@ -237,16 +246,34 @@ final class DownloadStore {
         guard items[id] != nil else { return }
         switch event {
         case .finished(let location, let bytes):
+            mirrors[id] = nil
+            lastMoved[id] = nil
             items[id]?.location = location
             items[id]?.bytes = bytes
             items[id]?.progress = 1
             items[id]?.state = .finished
             items[id]?.message = nil
         case .failed(let message):
+            if tryNextMirror(id) { break }
             items[id]?.state = .failed
             items[id]?.message = message
         }
         scheduleSave()
+    }
+
+    /// Moves a file download that failed or stalled to its next mirror. False when there's none.
+    private func tryNextMirror(_ id: String) -> Bool {
+        guard items[id]?.kind == .file, var remaining = mirrors[id], !remaining.isEmpty else { return false }
+        let next = remaining.removeFirst()
+        mirrors[id] = remaining
+        engine.cancel(id)
+        engine.startFile(id: id, url: next.url, headers: next.headers)
+        items[id]?.progress = 0
+        items[id]?.state = .downloading
+        items[id]?.message = nil
+        lastMoved[id] = (0, .now)
+        startPolling()
+        return true
     }
 
     /// After launch: downloads that were running but have no task any more were interrupted.
@@ -268,6 +295,10 @@ final class DownloadStore {
                 for item in active {
                     if let fraction = self.engine.progress(item.id), fraction != item.progress {
                         self.items[item.id]?.progress = fraction
+                        self.lastMoved[item.id] = (fraction, .now)
+                    } else if let moved = self.lastMoved[item.id], Date.now.timeIntervalSince(moved.date) > Self.stallLimit,
+                              self.tryNextMirror(item.id) {
+                        self.scheduleSave()
                     }
                 }
                 try? await Task.sleep(for: .seconds(1))
@@ -421,12 +452,12 @@ nonisolated final class DownloadEngine: NSObject, AVAssetDownloadDelegate, URLSe
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
         guard let id = task.taskDescription else { return }
+        if let error, (error as? URLError)?.code == .cancelled { return } // removed, or moved to another mirror
         let (location, fileResult) = lock.withLock { () -> (URL?, Result<String, DownloadError>?) in
-            tasks[id] = nil
+            if tasks[id] === task { tasks[id] = nil }
             return (hlsLocations.removeValue(forKey: id), fileResults.removeValue(forKey: id))
         }
         if let error {
-            if (error as? URLError)?.code == .cancelled { return } // removed by the user
             onEvent?(id, .failed(error.localizedDescription))
             return
         }

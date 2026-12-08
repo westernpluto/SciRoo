@@ -311,3 +311,29 @@ struct HistoryOrderTests {
         #expect(reloaded.recent.map { $0.anime.id } == ["a", "c", "b"])
     }
 }
+
+@Suite("Saved home feed on disk")
+struct SavedFeedDiskTests {
+    @Test func feedIsSavedAndReadBack() async throws {
+        let file = URL.temporaryDirectory.appending(path: "feed-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let show = Anime(id: "frieren-481", title: "Frieren", source: .hianime)
+        var feed = HomeFeed()
+        feed.trending = [BrowseItem(anime: show, type: "TV", sub: 28, dub: 28, episodes: 28, isAdult: false, rank: 1)]
+        #expect(await BrowseStore.saved(from: file) == nil)
+        BrowseStore.save(feed, to: file)
+        // written in the background
+        var readBack: HomeFeed?
+        for _ in 0..<50 where readBack == nil {
+            try await Task.sleep(for: .milliseconds(100))
+            readBack = await BrowseStore.saved(from: file)
+        }
+        let ids = readBack?.trending.map { $0.anime.id }
+        #expect(ids == ["frieren-481"])
+        // an empty feed is never saved over a good one
+        BrowseStore.save(HomeFeed(), to: file)
+        try await Task.sleep(for: .milliseconds(300))
+        let stillThere = await BrowseStore.saved(from: file)
+        #expect(stillThere?.trending.count == 1)
+    }
+}

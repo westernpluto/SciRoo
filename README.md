@@ -107,7 +107,7 @@ picked up automatically. Targets, build settings and schemes come from
 1. selects the newest installed Xcode 27 (27.2 on the current image),
 2. runs the unit tests on the **iPhone Duo** simulator,
 3. archives a Release build for devices and uploads `SciRoo.ipa` as an artifact,
-4. then runs the end-to-end job (below), which never holds the build up.
+4. on request, runs the end-to-end job (below), which never holds the build up.
 
 **Locally:** open `SciRoo.xcodeproj` in Xcode 27.1 or later, choose the iPhone Duo simulator,
 and press Run. To run on a device, choose your team under Signing & Capabilities.
@@ -122,7 +122,9 @@ Two layers, both on the iPhone Duo simulator:
 - **Unit tests** (`SciRooTests`, scheme `SciRoo`): parsers against saved pages, combining and
   caching, the hedged fallback's timing, history, downloads planning. Offline and quick; every
   push runs them and a failure fails the run.
-- **End to end** (scheme `SciRooE2E`, job "End-to-end on iPhone Duo"), against the live sites:
+- **End to end** (scheme `SciRooE2E`, job "End-to-end on iPhone Duo"), against the live sites,
+  when asked for: put `[e2e]` in a commit message, or tick "end-to-end" on Run workflow (it takes
+  a runner for about 35 minutes, so it doesn't run on every push):
   - every source on its own: search, episode list, sub and dub streams, subtitles, and proof
     the stream downloads (playlist, a variant, the first segment's bytes, with the player's
     headers);
@@ -136,7 +138,8 @@ Two layers, both on the iPhone Duo simulator:
   - layout snapshots of every main screen folded, unfolded and unfolded in landscape (plus
     dark mode and large text), since the simulator can't unfold;
   - a UI tour (Home → Browse → a listing → Search → a show → playback → Library → Settings)
-    with a screenshot per step, launch time, and scroll hitches on Home and a 1,100-episode grid.
+    with a screenshot per step, launch-to-feed time measured by the app, and flinging Home and a
+    1,100-episode grid.
 
   Everything lands in the job summary and the `e2e-report` artifact: `report.md` (every step,
   pass or fail, with timings), `snapshots/`, `ui/` (tour screenshots), `metrics.txt` and the

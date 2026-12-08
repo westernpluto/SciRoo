@@ -51,8 +51,8 @@ final class BrowseStore {
 
     /// The feed from an earlier launch, if it's less than three days old.
     @concurrent
-    static func saved() async -> HomeFeed? {
-        guard let data = try? Data(contentsOf: savedFeedURL),
+    static func saved(from file: URL = savedFeedURL) async -> HomeFeed? {
+        guard let data = try? Data(contentsOf: file),
               let saved = try? JSONDecoder().decode(Saved.self, from: data),
               Date.now.timeIntervalSince(saved.date) < 3 * 86_400,
               !saved.feed.isEmpty
@@ -60,11 +60,11 @@ final class BrowseStore {
         return saved.feed
     }
 
-    nonisolated static func save(_ feed: HomeFeed) {
+    nonisolated static func save(_ feed: HomeFeed, to file: URL = savedFeedURL) {
         guard !feed.isEmpty else { return }
         Task.detached(priority: .utility) {
             guard let data = try? JSONEncoder().encode(Saved(date: .now, feed: feed)) else { return }
-            try? data.write(to: savedFeedURL, options: .atomic)
+            try? data.write(to: file, options: .atomic)
         }
     }
 }

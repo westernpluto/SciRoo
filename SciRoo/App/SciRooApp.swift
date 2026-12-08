@@ -10,6 +10,7 @@ struct SciRooApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        LaunchClock.markAppStart()
         // UI tests launch with `-uiTesting YES`: a fresh history each run, and no animations
         if UITesting.isActive {
             _history = State(initialValue: HistoryStore(fileURL: UITesting.historyFile))
@@ -73,16 +74,26 @@ nonisolated enum UITesting {
 @MainActor
 enum LaunchClock {
     private(set) static var homeReady: TimeInterval?
+    /// From the app's own code starting (after the system and any test harness) to the feed.
+    private(set) static var homeReadyFromApp: TimeInterval?
+    private static var appStart: Date?
+
+    static func markAppStart() {
+        if appStart == nil { appStart = .now }
+    }
 
     static func markHomeReady() {
         guard homeReady == nil, let start = processStart else { return }
         homeReady = Date.now.timeIntervalSince(start)
+        homeReadyFromApp = appStart.map { Date.now.timeIntervalSince($0) }
     }
 
-    /// "ready 1.23" once the feed has been shown (marked the first time it is), else "loading".
+    /// "ready 1.23 app 0.20" once the feed has been shown (marked the first time it is), else
+    /// "loading".
     static func status(feedShown: Bool) -> String {
         if feedShown { markHomeReady() }
-        return homeReady.map { String(format: "ready %.2f", $0) } ?? "loading"
+        guard let homeReady else { return "loading" }
+        return String(format: "ready %.2f app %.2f", homeReady, homeReadyFromApp ?? -1)
     }
 
     /// When the kernel started this process.

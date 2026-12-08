@@ -4,10 +4,11 @@ name: SciRoo · Xcode 27 · iPhone Duo
 # simulator directly (no clones), and screenshots only run when asked for. A release only
 # builds the IPA: its commit was already tested when it was pushed.
 #
-# After them, every push runs the end-to-end job: the live suites (every source through to a
-# downloaded segment, the app's player on real streams, start-up timings), the UI tour with a
-# screenshot per step, scroll and launch metrics, and layout snapshots folded and unfolded. It
-# never holds anything up; its report is the "e2e-report" artifact and the job summary.
+# After them, on request ("[e2e]" in a commit message, or the box on Run workflow), the
+# end-to-end job: the live suites (every source through to a downloaded segment, the app's
+# player on real streams, start-up timings), the UI tour with a screenshot per step, launch
+# timing, and layout snapshots folded and unfolded. It never holds anything up; its report is
+# the "e2e-report" artifact and the job summary.
 #
 # Two channels in one AltStore source:
 #   - every push publishes "SciRoo (Testing)" (dev.sciroo.SciRoo.testing, "SciRoo β"), a
@@ -244,7 +245,9 @@ jobs:
     # after the IPA and the unit tests, never alongside them: xcode-27 runners are scarce, and a
     # job that waits too long for one is cancelled. A newer push still cancels this one.
     needs: [ipa, test]
-    if: ${{ !cancelled() && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.e2e == 'true')) }}
+    # on request (it takes a runner for ~35 min): "[e2e]" in the pushed commit's message, or the
+    # box on Run workflow
+    if: ${{ !cancelled() && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[e2e]')) || (github.event_name == 'workflow_dispatch' && github.event.inputs.e2e == 'true')) }}
     runs-on: xcode-27
     timeout-minutes: 75
     # diagnostics: shows as failed when something is broken, without failing the run

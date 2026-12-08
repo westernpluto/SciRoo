@@ -64,10 +64,20 @@ final class SciRooUITests: XCTestCase {
             tour.shot("08 Player controls")
             let scrubber = tour.element("player.scrubber")
             if scrubber.exists { tour.log("Scrubber: \(scrubber.value as? String ?? "?")") }
-            // the controls hide by themselves after a few seconds: bring them back to close
+            // the controls hide by themselves after a few seconds (and a tap toggles them), so
+            // try a few times
             let close = tour.element("player.close")
-            if !(close.exists && close.isHittable) { video.tap() }
-            if close.waitForExistence(timeout: 5), close.isHittable { close.tap() } else { tour.problem("No close button") }
+            var closed = false
+            for _ in 0..<4 where !closed {
+                if close.exists, close.isHittable {
+                    close.tap()
+                    closed = true
+                } else {
+                    video.tap()
+                    _ = close.waitForExistence(timeout: 2)
+                }
+            }
+            if !closed { tour.problem("No close button") }
         } else {
             tour.problem("The player didn't open")
             tour.shot("07 After play")
@@ -96,9 +106,13 @@ final class SciRooUITests: XCTestCase {
                 if value.hasPrefix("ready") { break }
                 usleep(250_000)
             }
-            let seconds = value.hasPrefix("ready") ? String(value.dropFirst("ready ".count)) : "not ready after 45 s"
-            times.append("launch \(run): \(seconds) s")
-            print("SCIROO-UI ⏱ Launch \(run) to home feed: \(seconds) s (measured by the app)")
+            // "ready 9.72 app 0.31": from process start, and from the app's own code starting
+            let parts = value.split(separator: " ")
+            let line = parts.count >= 4
+                ? "\(parts[1]) s from process start, \(parts[3]) s from the app's code starting"
+                : "not ready after 45 s"
+            times.append("launch \(run): \(line)")
+            print("SCIROO-UI ⏱ Launch \(run) to home feed: \(line) (measured by the app)")
             app.terminate()
         }
         let attachment = XCTAttachment(string: times.joined(separator: "\n"))
