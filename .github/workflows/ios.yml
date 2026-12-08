@@ -442,6 +442,7 @@ jobs:
             sed 's/^/- /' report/ui-tour.txt
             echo
             echo "## Performance"
+            grep -h "⏱" report/ui.log | sed 's/^.*SCIROO-UI ⏱ /- /' | sort -u
             sed 's/^/- /' report/metrics.txt
             echo
             echo "Live suites: ${{ steps.live.outcome }} · UI tests: ${{ steps.ui.outcome }} · snapshots: $(ls report/snapshots 2>/dev/null | wc -l | tr -d ' ') · UI attachments: $(ls report/ui 2>/dev/null | wc -l | tr -d ' ')"

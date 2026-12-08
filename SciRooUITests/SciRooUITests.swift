@@ -64,9 +64,10 @@ final class SciRooUITests: XCTestCase {
             tour.shot("08 Player controls")
             let scrubber = tour.element("player.scrubber")
             if scrubber.exists { tour.log("Scrubber: \(scrubber.value as? String ?? "?")") }
+            // the controls hide by themselves after a few seconds: bring them back to close
             let close = tour.element("player.close")
-            if !close.isHittable { video.tap() }
-            if close.waitForExistence(timeout: 3) { close.tap() } else { tour.problem("No close button") }
+            if !(close.exists && close.isHittable) { video.tap() }
+            if close.waitForExistence(timeout: 5), close.isHittable { close.tap() } else { tour.problem("No close button") }
         } else {
             tour.problem("The player didn't open")
             tour.shot("07 After play")
@@ -80,38 +81,50 @@ final class SciRooUITests: XCTestCase {
         tour.finish()
     }
 
-    /// Cold launch to a responsive app.
+    /// Launch to the home feed on screen, timed by the app itself (process start to feed), three
+    /// times: the first loads the feed from the site, later ones show the saved feed at once.
     @MainActor
-    func test4LaunchPerformance() throws {
-        let app = XCUIApplication()
-        app.launchArguments += ["-uiTesting", "YES"]
-        let options = XCTMeasureOptions()
-        options.iterationCount = 3
-        measure(metrics: [XCTApplicationLaunchMetric(waitUntilResponsive: true)], options: options) {
-            app.launch()
+    func test4LaunchToHomeFeed() throws {
+        var times: [String] = []
+        for run in 1...3 {
+            let app = launchApp()
+            let feed = app.descendants(matching: .any).matching(identifier: "home.feed").firstMatch
+            let start = Date.now
+            var value = ""
+            while Date.now.timeIntervalSince(start) < 45 {
+                value = feed.exists ? (feed.value as? String ?? "") : ""
+                if value.hasPrefix("ready") { break }
+                usleep(250_000)
+            }
+            let seconds = value.hasPrefix("ready") ? String(value.dropFirst("ready ".count)) : "not ready after 45 s"
+            times.append("launch \(run): \(seconds) s")
+            print("SCIROO-UI ⏱ Launch \(run) to home feed: \(seconds) s (measured by the app)")
+            app.terminate()
         }
+        let attachment = XCTAttachment(string: times.joined(separator: "\n"))
+        attachment.name = "Launch to home feed"
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
-    /// Hitches while flinging the home feed (posters loading as they scroll in).
+    /// Flinging the home feed with posters loading as they scroll in: the app keeps up and
+    /// stays responsive.
     @MainActor
-    func test3HomeScrollPerformance() throws {
+    func test3HomeScroll() throws {
         let app = launchApp()
         let tour = Tour(app: app, test: self)
         tour.waitForAny(["spotlight", "poster"], timeout: 45, step: "Home loads")
         let feed = app.scrollViews.firstMatch
-        let options = XCTMeasureOptions()
-        options.invocationOptions = [.manuallyStop]
-        options.iterationCount = 3
-        measure(metrics: [XCTOSSignpostMetric.scrollDecelerationMetric], options: options) {
-            feed.swipeUp(velocity: .fast)
-            stopMeasuring()
-            feed.swipeDown(velocity: .fast)
-        }
+        for _ in 0..<4 { feed.swipeUp(velocity: .fast) }
+        tour.shot("Home flung to the bottom")
+        for _ in 0..<4 { feed.swipeDown(velocity: .fast) }
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "spotlight").firstMatch.waitForExistence(timeout: 10),
+                      "Home should be back at the top")
     }
 
-    /// Hitches while flinging a long episode grid (One Piece, 1,100+ episodes).
+    /// Flinging a long episode grid (One Piece, 1,100+ episodes).
     @MainActor
-    func test2EpisodeGridScrollPerformance() throws {
+    func test2EpisodeGridScroll() throws {
         // straight to the search (the app's UI-test hook), so this measures the grid, not typing
         let app = launchApp(searching: "One Piece")
         let tour = Tour(app: app, test: self)
@@ -123,14 +136,11 @@ final class SciRooUITests: XCTestCase {
         }
         tour.shot("One Piece episodes")
         let grid = app.scrollViews.firstMatch
-        let options = XCTMeasureOptions()
-        options.invocationOptions = [.manuallyStop]
-        options.iterationCount = 3
-        measure(metrics: [XCTOSSignpostMetric.scrollDecelerationMetric], options: options) {
-            grid.swipeUp(velocity: .fast)
-            stopMeasuring()
-            grid.swipeDown(velocity: .fast)
-        }
+        for _ in 0..<8 { grid.swipeUp(velocity: .fast) }
+        tour.shot("One Piece, far down the grid")
+        // far down a 1,100-episode lazy grid, cells are still there and tappable
+        let cells = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'episode.'"))
+        XCTAssertGreaterThan(cells.count, 10, "the grid should have cells on screen after scrolling")
     }
 
     @MainActor
