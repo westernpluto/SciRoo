@@ -96,10 +96,11 @@ nonisolated final class LiveReport: @unchecked Sendable {
 }
 
 /// Runs one step of a live test, timing it and recording the outcome; rethrows a failure so
-/// the test stops there.
+/// the test stops there. Written `step(area, name) { … } detail: { "\($0)" }`: the body comes
+/// first, so its result type is known when the detail closure is checked.
 @discardableResult
-func step<T>(_ area: String, _ name: String, detail: (T) -> String = { _ in "" },
-             _ body: () async throws -> T) async throws -> T {
+func step<T>(_ area: String, _ name: String, _ body: () async throws -> T,
+             detail: (T) -> String = { _ in "" }) async throws -> T {
     let clock = ContinuousClock()
     let start = clock.now
     do {
@@ -116,9 +117,9 @@ func step<T>(_ area: String, _ name: String, detail: (T) -> String = { _ in "" }
 
 /// Like `step`, for a check that shouldn't stop the test when it fails.
 @discardableResult
-func softStep<T>(_ area: String, _ name: String, detail: (T) -> String = { _ in "" },
-                 _ body: () async throws -> T) async -> T? {
-    try? await step(area, name, detail: detail, body)
+func softStep<T>(_ area: String, _ name: String, _ body: () async throws -> T,
+                 detail: (T) -> String = { _ in "" }) async -> T? {
+    try? await step(area, name, body, detail: detail)
 }
 
 nonisolated extension Duration {

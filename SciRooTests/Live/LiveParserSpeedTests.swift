@@ -33,7 +33,7 @@ struct LiveParserSpeedTests {
         await time(area, "AnimeHeaven search", bytes: heaven.utf8.count) { AnimeHeaven.parseSearchResults(heaven).count }
 
         // merging four sources' worth of results
-        let lists = await withTaskGroup(of: [Anime].self) { group in
+        let lists = await withTaskGroup(of: [Anime].self, returning: [[Anime]].self) { group in
             for source in Source.allCases { group.addTask { (try? await Catalog.search("one piece", in: source)) ?? [] } }
             var lists: [[Anime]] = []
             for await list in group { lists.append(list) }
