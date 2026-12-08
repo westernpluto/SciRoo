@@ -32,15 +32,9 @@ final class SciRooUITests: XCTestCase {
         }
 
         // Search, then the show
-        tour.openTab("Search")
-        let field = tour.app.searchFields.firstMatch
-        if field.waitForExistence(timeout: 10) {
-            field.tap()
-            field.typeText("Frieren\n")
+        if tour.search("Frieren") {
             tour.waitForAny(["poster", "error.state"], timeout: 45, step: "Search answers")
             tour.shot("05 Search results")
-        } else {
-            tour.problem("No search field")
         }
         let result = tour.app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier == 'poster' AND label CONTAINS[c] 'Frieren'")).firstMatch
@@ -121,16 +115,13 @@ final class SciRooUITests: XCTestCase {
     func testEpisodeGridScrollPerformance() throws {
         let app = launchApp()
         let tour = Tour(app: app, test: self)
-        tour.openTab("Search")
-        let field = app.searchFields.firstMatch
-        guard field.waitForExistence(timeout: 10) else { return tour.problem("No search field") }
-        field.tap()
-        field.typeText("One Piece\n")
+        guard tour.search("One Piece") else { return }
         let show = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier == 'poster' AND label ==[c] 'One Piece'")).firstMatch
         guard show.waitForExistence(timeout: 45) else { return tour.problem("No One Piece in the results") }
         show.tap()
-        guard tour.element("episode.100").waitForExistence(timeout: 60) else {
+        // the grid is lazy: later cells don't exist until scrolled to
+        guard tour.element("episode.1").waitForExistence(timeout: 60) else {
             tour.shot("One Piece")
             return tour.problem("One Piece episodes didn't load")
         }
@@ -230,6 +221,36 @@ struct Tour {
     func openTab(_ name: String) {
         let button = app.tabBars.buttons[name].exists ? app.tabBars.buttons[name] : app.buttons[name].firstMatch
         if button.waitForExistence(timeout: 5) { button.tap() } else { problem("No \(name) tab") }
+    }
+
+    /// Opens the Search tab and searches. The field can be a search field or a text field
+    /// depending on where the system puts it (in the tab bar, or under the title).
+    @discardableResult
+    func search(_ text: String) -> Bool {
+        openTab("Search")
+        let candidates = [
+            app.searchFields.firstMatch,
+            app.descendants(matching: .any).matching(NSPredicate(format: "placeholderValue == 'Anime title' OR label == 'Anime title'")).firstMatch,
+            app.textFields.firstMatch,
+        ]
+        let start = Date.now
+        var attempt = 0
+        while Date.now.timeIntervalSince(start) < 15 {
+            if let field = candidates.first(where: { $0.exists && $0.isHittable }) {
+                field.tap()
+                field.typeText(text + "\n")
+                log("✅ Searched “\(text)”")
+                return true
+            }
+            attempt += 1
+            // the search tab may need a second tap to bring its field up
+            if attempt == 10 { openTab("Search") }
+            usleep(300_000)
+        }
+        shot("No search field")
+        log("Elements: " + app.debugDescription.split(separator: "\n").prefix(60).joined(separator: " | "))
+        problem("No search field")
+        return false
     }
 
     func goBack() {

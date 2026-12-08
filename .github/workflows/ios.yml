@@ -341,8 +341,10 @@ jobs:
                   exported = item.get("exportedFileName")
                   human = item.get("suggestedHumanReadableName") or exported
                   human = re.sub(r"_[0-9]+_[0-9A-F-]{36}", "", human)
+                  # artifact names can't hold quotes, colons and the like
+                  safe = re.sub(r'[^A-Za-z0-9 ._()+-]', "_", f"{name} - {human}")
                   if exported and os.path.exists(os.path.join(src, exported)):
-                      shutil.copy(os.path.join(src, exported), os.path.join(dst, f"{name} - {human}"))
+                      shutil.copy(os.path.join(src, exported), os.path.join(dst, safe))
           PY
           fi
           grep -h "measured \[" report/ui.log | sed 's/^.*Test Case/Test Case/' > report/metrics.txt
@@ -359,9 +361,13 @@ jobs:
             echo "Live suites: ${{ steps.live.outcome }} · UI tests: ${{ steps.ui.outcome }} · snapshots: $(ls report/snapshots 2>/dev/null | wc -l | tr -d ' ') · UI attachments: $(ls report/ui 2>/dev/null | wc -l | tr -d ' ')"
           } > report/summary.md
           cat report/summary.md >> "$GITHUB_STEP_SUMMARY"
+          # in the log too, in case the artifact upload fails
+          cat report/summary.md
+          grep -h "SCIROO-LIVE" report/live.log | sed 's/^.*SCIROO-LIVE /LIVE /' | head -300
 
       - name: Upload the report
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: e2e-report
@@ -369,7 +375,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Fail when a test failed
-        if: steps.live.outcome == 'failure' || steps.ui.outcome == 'failure'
+        if: always() && (steps.live.outcome == 'failure' || steps.ui.outcome == 'failure')
         run: |
           echo "::error::Live suites: ${{ steps.live.outcome }}, UI tests: ${{ steps.ui.outcome }}. See the e2e-report artifact."
           exit 1
