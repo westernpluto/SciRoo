@@ -73,20 +73,25 @@ nonisolated struct HiAnime: Sendable {
         guard !embeds.isEmpty else { throw ProviderError.noSources(mode) }
         if let first = embeds.first { Self.rememberEmbedOrigin(of: first) }
 
-        var lastError: any Error = ProviderError.noSources(mode)
-        for embedURL in embeds {
-            do {
-                return try await stream(fromEmbed: embedURL)
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch ProviderError.cloudflare {
-                throw ProviderError.cloudflare
-            } catch {
-                lastError = error
-            }
+        // the backup server starts too if the first is slow (an answer from the first still wins)
+        let attempts: [@Sendable () async throws -> StreamInfo?] = embeds.map { url in
+            { try await stream(fromEmbed: url) }
         }
-        throw lastError
+        return try await firstEmbed(attempts, mode: mode)
     }
+
+    /// The first embed (in order) that plays, hedged: see `Catalog.firstSuccess`.
+    @concurrent
+    private func firstEmbed(_ attempts: [@Sendable () async throws -> StreamInfo?], mode: AudioMode) async throws -> StreamInfo {
+        let (found, errors) = await Catalog.firstSuccess(attempts, stagger: Self.embedHedgeDelay)
+        try Task.checkCancellation()
+        if let found { return found }
+        if errors.contains(where: { ($0 as? ProviderError) == .cloudflare }) { throw ProviderError.cloudflare }
+        throw errors.first(where: { !($0 is CancellationError) }) ?? ProviderError.noSources(mode)
+    }
+
+    /// An embed page plus its playlist usually answer within a second or two.
+    static let embedHedgeDelay: Duration = .seconds(2.5)
 
     // MARK: The player by MAL id
 
@@ -96,19 +101,14 @@ nonisolated struct HiAnime: Sendable {
     /// has no `window.__P` and fails cleanly.
     @concurrent
     func stream(malID: Int, episode: Int, mode: AudioMode) async throws -> StreamInfo {
-        var lastError: any Error = ProviderError.noSources(mode)
-        for url in Self.embedURLs(malID: malID, episode: episode, mode: mode) {
-            do {
+        let attempts: [@Sendable () async throws -> StreamInfo?] = Self.embedURLs(malID: malID, episode: episode, mode: mode).map { url in
+            {
                 var info = try await stream(fromEmbed: url)
                 info.server = url.query()?.contains("backup") == true ? "ZokoStream" : "ZokoAnime"
                 return info
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                lastError = error
             }
         }
-        throw lastError
+        return try await firstEmbed(attempts, mode: mode)
     }
 
     static func embedURLs(malID: Int, episode: Int, mode: AudioMode) -> [URL] {

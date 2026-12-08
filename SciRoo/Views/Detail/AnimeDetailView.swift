@@ -77,9 +77,12 @@ struct AnimeDetailView: View {
                 reloadToken += 1
             }
             .task(id: prefetchKey) {
-                // fetch the Play/Resume episode's stream now, so tapping it starts at once
-                guard let index = primaryIndex else { return }
-                _ = try? await Catalog.stream(for: episodes[index], of: show, mode: mode)
+                // fetch the Play/Resume episode's stream and its playlist now, so tapping it
+                // starts at once
+                guard let index = primaryIndex,
+                      let info = try? await Catalog.stream(for: episodes[index], of: show, mode: mode)
+                else { return }
+                await PreparedAssets.prepare(info)
             }
             .fullScreenCover(item: $playerRequest) { request in
                 PlayerScreen(request: request, history: history)

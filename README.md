@@ -107,7 +107,7 @@ picked up automatically. Targets, build settings and schemes come from
 1. selects the newest installed Xcode 27 (27.2 on the current image),
 2. runs the unit tests on the **iPhone Duo** simulator,
 3. archives a Release build for devices and uploads `SciRoo.ipa` as an artifact,
-4. alongside, runs the end-to-end job (below), which never holds the build up.
+4. then runs the end-to-end job (below), which never holds the build up.
 
 **Locally:** open `SciRoo.xcodeproj` in Xcode 27.1 or later, choose the iPhone Duo simulator,
 and press Run. To run on a device, choose your team under Signing & Capabilities.

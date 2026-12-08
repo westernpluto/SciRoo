@@ -39,9 +39,12 @@ nonisolated struct Miruro: Sendable {
         let candidates = Self.parseSources(page.body, mode: mode, pageURL: page.url, malID: anime.malID)
         guard !candidates.isEmpty else { throw ProviderError.noSources(mode) }
 
-        // ani-cli fetches every playlist and keeps the best quality; do the same, in parallel.
+        // ani-cli fetches every playlist and keeps the best quality; do the same, in parallel,
+        // but don't let one slow server hold playback up: shortly after the first one answers,
+        // go with whatever has answered by then.
+        let servers = Array(candidates.prefix(12))
         let checked = await withTaskGroup(of: (Int, Result<StreamInfo, any Error>).self) { group in
-            for (index, candidate) in candidates.prefix(12).enumerated() {
+            for (index, candidate) in servers.enumerated() {
                 group.addTask {
                     do {
                         return (index, .success(try await Self.verify(candidate)))
@@ -51,7 +54,20 @@ nonisolated struct Miruro: Sendable {
                 }
             }
             var results: [(Int, Result<StreamInfo, any Error>)] = []
-            for await result in group { results.append(result) }
+            var graceStarted = false
+            while let (index, result) = await group.next() {
+                if index < 0 { break } // the grace period is over
+                results.append((index, result))
+                if results.count == servers.count { break }
+                if case .success = result, !graceStarted {
+                    graceStarted = true
+                    group.addTask {
+                        try? await Task.sleep(for: Self.serverGrace)
+                        return (-1, .failure(CancellationError()))
+                    }
+                }
+            }
+            group.cancelAll() // servers still answering, and the timer
             return results.sorted { $0.0 < $1.0 }
         }
         try Task.checkCancellation()
@@ -72,6 +88,9 @@ nonisolated struct Miruro: Sendable {
         best.fallbacks = Array(ranked.dropFirst())
         return best
     }
+
+    /// How long the other servers get once one has answered.
+    static let serverGrace: Duration = .milliseconds(1500)
 
     /// Loads the playlist (with the server's Referer/Origin) to make sure the server answers,
     /// and reads its quality variants. Direct files (mp4) are taken as they are.

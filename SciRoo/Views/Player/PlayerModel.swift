@@ -279,14 +279,8 @@ final class PlayerModel {
 
     private func begin(_ info: StreamInfo, episode: Episode, switchingServer: Bool = false) {
         stream = info
-        // The stream host checks the referer, and some Miruro servers the origin too
-        // (ani-cli passes them with `--referrer` / `-H`). AVPlayer sends them for every
-        // playlist and segment request of the asset.
-        let options: [String: Any] = [
-            "AVURLAssetHTTPHeaderFieldsKey": info.httpHeaders,
-            AVURLAssetHTTPUserAgentKey: SafariHTTPClient.userAgent,
-        ]
-        let asset = AVURLAsset(url: info.master, options: options)
+        // loaded ahead by the show page (or near the end of the last episode), when it was
+        let asset = PreparedAssets.asset(for: info)
         let item = AVPlayerItem(asset: asset)
         applyQuality(to: item)
         observe(item)
@@ -547,8 +541,10 @@ final class PlayerModel {
         guard !prefetchedNext, hasNext, duration > 0, currentTime > duration - 180 else { return }
         prefetchedNext = true
         let next = episodes[index + 1], show = anime, mode = self.mode
-        Task.detached(priority: .utility) {
-            _ = try? await Catalog.stream(for: next, of: show, mode: mode)
+        Task(priority: .utility) {
+            // the stream, then its playlist: autoplay starts as if it were already loading
+            guard let info = try? await Catalog.stream(for: next, of: show, mode: mode) else { return }
+            await PreparedAssets.prepare(info)
         }
     }
 
