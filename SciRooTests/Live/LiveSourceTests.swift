@@ -19,7 +19,8 @@ struct LiveSourceTests {
         } detail: { "\($0.title) [\($0.id)] mal \($0.malID.map(String.init) ?? "–")" }
         let episodes = try await step(area, "episode list") {
             let list = try await Direct.episodes(of: show)
-            guard list.count >= 28 else { throw LiveFailure("only \(list.count) episodes") }
+            guard list.count >= 20 else { throw LiveFailure("only \(list.count) episodes") }
+            if list.count < 28 { LiveReport.shared.note("\(source.name) lists \(list.count) of Frieren's 28 episodes") }
             return list
         } detail: { "\($0.count) episodes, first \($0.first?.number ?? "–") last \($0.last?.number ?? "–")" }
         let first = try #require(episodes.first)

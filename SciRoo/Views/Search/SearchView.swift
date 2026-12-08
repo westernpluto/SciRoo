@@ -114,7 +114,9 @@ struct SearchView: View {
             .foregroundStyle(.secondary)
         }
         ForEach(failures) { failure in
-            SourceErrorRow(source: failure.source, error: failure.error) { retry(failure.source) }
+            SourceErrorRow(source: failure.source, error: failure.error, opensCheck: results.isEmpty && pending.isEmpty) {
+                retry(failure.source)
+            }
         }
     }
 

@@ -111,8 +111,16 @@ struct LivePlaybackTests {
             await softStep(area, "switch source → \(target.name)") {
                 let before = model.episode.number
                 model.switchSource(to: target)
-                guard await waitUntil(timeout: .seconds(60), { model.currentSource == target && model.isPlaying && model.currentTime > 1 }) else {
-                    throw LiveFailure("still \(model.currentSource.name), phase \(model.phase)")
+                let settled = await waitUntil(timeout: .seconds(60)) {
+                    (model.currentSource == target && model.isPlaying && model.currentTime > 1)
+                        || model.sourceNeedingCheck == target
+                }
+                if model.sourceNeedingCheck == target {
+                    model.sourceNeedingCheck = nil
+                    throw LiveFailure("\(target.name) wants Cloudflare's check (the player asks for it)")
+                }
+                guard settled else {
+                    throw LiveFailure("still \(model.currentSource.name), phase \(model.phase), “\(model.toast ?? "")”")
                 }
                 guard model.episode.number == before else { throw LiveFailure("moved to episode \(model.episode.number)") }
                 return "episode \(model.episode.number) at \(TimeFormat.string(model.currentTime))"
@@ -165,6 +173,12 @@ struct LivePlaybackTests {
                 }
                 guard let item = store.item(show, episode, .sub) else { throw LiveFailure("item vanished") }
                 guard moving, item.state != .failed else {
+                    #if targetEnvironment(simulator)
+                    if item.kind == .hls {
+                        LiveReport.shared.note("HLS downloads can't be checked here: AVAssetDownloadURLSession doesn't download in the Simulator (\(item.message ?? "no message"))")
+                        return "HLS: not supported in the Simulator"
+                    }
+                    #endif
                     throw LiveFailure("\(item.state.rawValue) at \(Int(item.progress * 100))%: \(item.message ?? "")")
                 }
                 return "\(item.kind) \(item.state.rawValue), \(Int(item.progress * 100))%"

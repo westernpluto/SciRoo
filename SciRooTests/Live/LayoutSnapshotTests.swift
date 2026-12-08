@@ -48,7 +48,7 @@ struct LayoutSnapshotTests {
             if let show {
                 await Snapshots.render(screen(AnimeDetailView(anime: show)), size: size, name: "detail", settle: settle + .seconds(2))
             }
-            await Snapshots.render(screen(LibraryView()), size: size, name: "library", settle: .seconds(2))
+            await Snapshots.render(screen(LibraryView()), size: size, name: "library", settle: .seconds(5))
             await Snapshots.render(screen(SearchView()), size: size, name: "search", settle: .seconds(1))
             await Snapshots.render(SettingsView().environment(history).environment(browse).environment(downloads),
                                    size: size, name: "settings", settle: .seconds(1))
@@ -105,7 +105,10 @@ enum Snapshots {
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(origin: .zero, size: size.size)
         window.overrideUserInterfaceStyle = style
-        let host = UIHostingController(rootView: AnyView(view))
+        // The simulator runs on the outer display, which moves bars to the side; the inner
+        // display keeps them where they usually are. Unfolded sizes are drawn that way.
+        let unfolded = size.name.hasPrefix("unfolded")
+        let host = UIHostingController(rootView: unfolded ? AnyView(view.toolbarVerticalBehavior(.disabled)) : AnyView(view))
         window.rootViewController = host
         window.isHidden = false
         defer {

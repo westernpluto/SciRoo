@@ -69,6 +69,10 @@ struct ErrorStateView: View {
 struct SourceErrorRow: View {
     let source: Source
     let error: ProviderError
+    /// Open Cloudflare's check by itself (once in a while). Off while other sources' results
+    /// are showing: a sheet over results you can already use is an interruption, and the row
+    /// offers Verify.
+    var opensCheck = true
     var retry: () -> Void
     @State private var showChallenge = false
 
@@ -95,7 +99,7 @@ struct SourceErrorRow: View {
             CloudflareChallengeView(source: source, onSolved: {})
         }
         .task(id: error) {
-            if error == .cloudflare, ChallengeThrottle.claim(source) { showChallenge = true }
+            if opensCheck, error == .cloudflare, ChallengeThrottle.claim(source) { showChallenge = true }
         }
         .onChange(of: ChallengeCenter.shared.solved) { _, _ in retry() }
     }

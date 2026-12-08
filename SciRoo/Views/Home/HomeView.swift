@@ -8,8 +8,17 @@ struct HomeView: View {
     @Environment(HistoryStore.self) private var history
     @Environment(\.isWideLayout) private var isWide
     @State private var period: HomeFeed.Period = .day
+    @State private var viewport = CGSize.zero
 
     private var posterWidth: CGFloat { isWide ? 150 : 118 }
+
+    /// 4:3 folded, 2:1 unfolded, but never more than 55% of the screen's height, so unfolded
+    /// in landscape the rows still show below it.
+    private var spotlightHeight: CGFloat {
+        let width = max(viewport.width - 40, 200)
+        let natural = width * (isWide ? 0.5 : 0.75)
+        return viewport.height > 0 ? min(natural, viewport.height * 0.55) : natural
+    }
 
     var body: some View {
         ScrollView {
@@ -24,6 +33,7 @@ struct HomeView: View {
             }
             .padding(.vertical, 8)
         }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { viewport = $0 }
         .navigationTitle("Home")
         .task { await store.loadHome() }
         .refreshable { await store.loadHome(force: true) }
@@ -66,8 +76,8 @@ struct HomeView: View {
                 ForEach(items) { spotlight in
                     NavigationLink(value: BrowseRoute.anime(spotlight.item.anime)) {
                         SpotlightCard(spotlight: spotlight, showsSynopsis: isWide)
-                            .aspectRatio(isWide ? 16 / 8 : 4 / 3, contentMode: .fit)
                             .containerRelativeFrame(.horizontal)
+                            .frame(height: spotlightHeight)
                     }
                     .buttonStyle(.plain)
                     .contextMenu { OpenInNewWindowButton(anime: spotlight.item.anime) }

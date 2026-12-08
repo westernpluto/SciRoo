@@ -36,6 +36,9 @@ final class PlayerModel {
     var scrubTime: Double = 0
     var videoFill = false
     var isPictureInPictureActive = false
+    /// A source the player tried to switch to that wants Cloudflare's check first; the screen
+    /// shows the check and switches once it's done.
+    var sourceNeedingCheck: Source?
 
     @ObservationIgnored weak var pictureInPicture: AVPictureInPictureController?
     private let history: HistoryStore
@@ -186,6 +189,10 @@ final class PlayerModel {
                 self.flash("Playing from \(target.name)")
             } catch is CancellationError {
                 // superseded
+            } catch ProviderError.cloudflare {
+                guard let self, !Task.isCancelled else { return }
+                self.flash("\(target.name) wants a quick check")
+                self.sourceNeedingCheck = target
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 self.flash(ProviderError(error).localizedDescription)

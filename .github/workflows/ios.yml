@@ -316,6 +316,8 @@ jobs:
             -destination "id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath build/DerivedData \
             -only-testing:SciRooUITests -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 480 \
+            -maximum-test-execution-time-allowance 900 \
             -resultBundlePath build/UI.xcresult \
             2>&1 | tee build/report/ui.log | xcbeautify --renderer github-actions
 
@@ -347,7 +349,33 @@ jobs:
                       shutil.copy(os.path.join(src, exported), os.path.join(dst, safe))
           PY
           fi
-          grep -h "measured \[" report/ui.log | sed 's/^.*Test Case/Test Case/' > report/metrics.txt
+          # performance metrics live in the result bundle
+          if [ -d UI.xcresult ]; then
+            xcrun xcresulttool get test-results metrics --path UI.xcresult > report/metrics.json 2> /dev/null
+            python3 - <<'PY'
+          import json
+          try:
+              data = json.load(open("report/metrics.json"))
+          except Exception as error:
+              data = None; print("no metrics:", error)
+          lines = []
+          def walk(node, test=""):
+              if isinstance(node, dict):
+                  test = node.get("testIdentifier", test)
+                  values = node.get("measurements")
+                  name = node.get("displayName") or node.get("identifier")
+                  if name and isinstance(values, list) and values:
+                      numbers = [v for v in values if isinstance(v, (int, float))]
+                      if numbers:
+                          unit = node.get("unitOfMeasurement", "")
+                          lines.append(f"{test.split('/')[-1]}: {name} {sum(numbers)/len(numbers):.3f} {unit} (best {min(numbers):.3f}, {len(numbers)} runs)")
+                  for value in node.values(): walk(value, test)
+              elif isinstance(node, list):
+                  for value in node: walk(value, test)
+          walk(data)
+          open("report/metrics.txt", "w").write("\n".join(lines) + ("\n" if lines else ""))
+          PY
+          fi
           grep -h "SCIROO-UI" report/ui.log | sed 's/^.*SCIROO-UI //' > report/ui-tour.txt
           {
             cat report/report.md 2>/dev/null || echo "No live report: see live.log in the artifact."

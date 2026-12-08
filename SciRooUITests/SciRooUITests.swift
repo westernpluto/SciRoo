@@ -4,10 +4,13 @@ import XCTest
 /// would, and keeps a screenshot of every step (exported from the result bundle by CI). It
 /// doesn't stop at the first problem: each step that fails is recorded and the tour goes on,
 /// so one run shows everything that's wrong.
+///
+/// XCTest runs the tests in name order, hence the numbers: the tour first, and launch timing
+/// (which relaunches the app again and again) last.
 final class SciRooUITests: XCTestCase {
     /// The whole app: Home, Browse, a listing, Search, a show, playback, Library, Settings.
     @MainActor
-    func testLiveTour() throws {
+    func test1LiveTour() throws {
         continueAfterFailure = true
         let tour = Tour(app: launchApp(), test: self)
 
@@ -36,14 +39,10 @@ final class SciRooUITests: XCTestCase {
             tour.waitForAny(["poster", "error.state"], timeout: 45, step: "Search answers")
             tour.shot("05 Search results")
         }
-        let result = tour.app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier == 'poster' AND label CONTAINS[c] 'Frieren'")).firstMatch
-        guard result.waitForExistence(timeout: 5) else {
-            tour.problem("No Frieren in the results")
+        guard tour.openPoster(NSPredicate(format: "identifier == 'poster' AND label CONTAINS[c] 'Frieren'"), name: "Frieren") else {
             tour.finish()
             return
         }
-        result.tap()
         tour.waitForAny(["episode.1", "error.state"], timeout: 60, step: "Episodes load")
         tour.shot("06 Show")
 
@@ -83,7 +82,7 @@ final class SciRooUITests: XCTestCase {
 
     /// Cold launch to a responsive app.
     @MainActor
-    func testLaunchPerformance() throws {
+    func test4LaunchPerformance() throws {
         let app = XCUIApplication()
         app.launchArguments += ["-uiTesting", "YES"]
         let options = XCTMeasureOptions()
@@ -95,7 +94,7 @@ final class SciRooUITests: XCTestCase {
 
     /// Hitches while flinging the home feed (posters loading as they scroll in).
     @MainActor
-    func testHomeScrollPerformance() throws {
+    func test3HomeScrollPerformance() throws {
         let app = launchApp()
         let tour = Tour(app: app, test: self)
         tour.waitForAny(["spotlight", "poster"], timeout: 45, step: "Home loads")
@@ -112,14 +111,11 @@ final class SciRooUITests: XCTestCase {
 
     /// Hitches while flinging a long episode grid (One Piece, 1,100+ episodes).
     @MainActor
-    func testEpisodeGridScrollPerformance() throws {
+    func test2EpisodeGridScrollPerformance() throws {
         let app = launchApp()
         let tour = Tour(app: app, test: self)
         guard tour.search("One Piece") else { return }
-        let show = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier == 'poster' AND label ==[c] 'One Piece'")).firstMatch
-        guard show.waitForExistence(timeout: 45) else { return tour.problem("No One Piece in the results") }
-        show.tap()
+        guard tour.openPoster(NSPredicate(format: "identifier == 'poster' AND label ==[c] 'One Piece'"), name: "One Piece") else { return }
         // the grid is lazy: later cells don't exist until scrolled to
         guard tour.element("episode.1").waitForExistence(timeout: 60) else {
             tour.shot("One Piece")
@@ -250,6 +246,34 @@ struct Tour {
         shot("No search field")
         log("Elements: " + app.debugDescription.split(separator: "\n").prefix(60).joined(separator: " | "))
         problem("No search field")
+        return false
+    }
+
+    /// Taps a result and waits for its page; taps again if a sheet (Cloudflare's check for a
+    /// source that didn't answer) took the first tap.
+    @discardableResult
+    func openPoster(_ predicate: NSPredicate, name: String) -> Bool {
+        let poster = app.descendants(matching: .any).matching(predicate).firstMatch
+        guard poster.waitForExistence(timeout: 45) else {
+            problem("No \(name) in the results")
+            return false
+        }
+        for _ in 0..<3 {
+            dismissChallengeIfShown()
+            if poster.isHittable { poster.tap() }
+            let opened = ["detail.loading", "detail.play", "episode.1", "error.state"]
+            let start = Date.now
+            while Date.now.timeIntervalSince(start) < 6 {
+                if opened.contains(where: { element($0).exists }) {
+                    log("✅ Opened \(name)")
+                    return true
+                }
+                if dismissChallengeIfShown() { break }
+                usleep(300_000)
+            }
+        }
+        shot("\(name) didn't open")
+        problem("\(name) didn't open")
         return false
     }
 

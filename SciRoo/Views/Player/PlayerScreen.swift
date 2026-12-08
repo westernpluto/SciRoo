@@ -35,6 +35,12 @@ struct PlayerScreen: View {
         .onDisappear {
             model?.teardown()
         }
+        .sheet(item: Binding(get: { model?.sourceNeedingCheck }, set: { model?.sourceNeedingCheck = $0 })) { source in
+            // a source switched to in the player that Cloudflare wants checked: check, then switch
+            CloudflareChallengeView(source: source) {
+                model?.switchSource(to: source)
+            }
+        }
     }
 
     private func close() {
