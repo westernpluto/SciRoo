@@ -98,6 +98,7 @@ struct AnimeDetailView: View {
             case .idle, .loading:
                 ProgressView("Loading episodes…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityIdentifier("detail.loading")
             }
         } else {
             FoldAwareEpisodeGrid(anime: show, episodes: orderedEpisodes, lastWatched: entry?.lastEpisode,
@@ -163,6 +164,7 @@ struct AnimeDetailView: View {
             .buttonStyle(.glassProminent)
             .controlSize(.large)
             .disabled(primaryIndex == nil)
+            .accessibilityIdentifier("detail.play")
 
             Picker("Audio", selection: modeBinding) {
                 ForEach(AudioMode.allCases) { Text($0.label).tag($0) }

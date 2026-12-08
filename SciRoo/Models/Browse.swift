@@ -1,7 +1,7 @@
 import Foundation
 
 /// A show as a listing presents it: poster, episode counts and format.
-nonisolated struct BrowseItem: Identifiable, Hashable, Sendable {
+nonisolated struct BrowseItem: Identifiable, Hashable, Codable, Sendable {
     var anime: Anime
     var type: String?           // "TV", "Movie", "OVA" …
     var sub: Int?               // subtitled episodes out
@@ -14,7 +14,7 @@ nonisolated struct BrowseItem: Identifiable, Hashable, Sendable {
 }
 
 /// The big banner carousel at the top of the home page.
-nonisolated struct SpotlightItem: Identifiable, Hashable, Sendable {
+nonisolated struct SpotlightItem: Identifiable, Hashable, Codable, Sendable {
     var item: BrowseItem
     var banner: URL?
     var synopsis: String?
@@ -78,8 +78,8 @@ nonisolated struct CategoryPage: Sendable {
 }
 
 /// Everything on the site's home page.
-nonisolated struct HomeFeed: Sendable {
-    nonisolated struct Section: Identifiable, Sendable {
+nonisolated struct HomeFeed: Codable, Sendable {
+    nonisolated struct Section: Identifiable, Codable, Sendable {
         let title: String
         let items: [BrowseItem]
         /// "View more" listing, when the site links one.
@@ -87,7 +87,7 @@ nonisolated struct HomeFeed: Sendable {
         var id: String { title }
     }
 
-    nonisolated enum Period: String, CaseIterable, Identifiable, Sendable {
+    nonisolated enum Period: String, CaseIterable, Identifiable, Codable, Sendable {
         case day = "Today", week = "Week", month = "Month"
         var id: String { rawValue }
     }

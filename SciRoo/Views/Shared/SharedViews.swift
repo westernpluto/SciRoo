@@ -54,6 +54,7 @@ struct ErrorStateView: View {
             Button("Try Again", systemImage: "arrow.clockwise", action: retry)
                 .buttonStyle(.glass)
         }
+        .accessibilityIdentifier("error.state")
         .sheet(isPresented: $showChallenge) {
             CloudflareChallengeView(source: source, onSolved: {})
         }

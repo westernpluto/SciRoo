@@ -1,0 +1,266 @@
+import XCTest
+
+/// Drives the real app on the iPhone Duo simulator against the live sites, the way a person
+/// would, and keeps a screenshot of every step (exported from the result bundle by CI). It
+/// doesn't stop at the first problem: each step that fails is recorded and the tour goes on,
+/// so one run shows everything that's wrong.
+final class SciRooUITests: XCTestCase {
+    /// The whole app: Home, Browse, a listing, Search, a show, playback, Library, Settings.
+    @MainActor
+    func testLiveTour() throws {
+        continueAfterFailure = true
+        let tour = Tour(app: launchApp(), test: self)
+
+        // Home
+        tour.waitForAny(["spotlight", "poster", "error.state"], timeout: 45, step: "Home loads")
+        tour.shot("01 Home")
+        tour.app.swipeUp()
+        tour.shot("02 Home scrolled")
+        tour.app.swipeDown()
+
+        // Browse and one listing
+        tour.openTab("Browse")
+        tour.shot("03 Browse")
+        let popular = tour.app.buttons.matching(NSPredicate(format: "label CONTAINS 'Most Popular'")).firstMatch
+        if popular.waitForExistence(timeout: 5) {
+            popular.tap()
+            tour.waitForAny(["poster", "error.state"], timeout: 30, step: "Most Popular loads")
+            tour.shot("04 Most Popular")
+            tour.goBack()
+        } else {
+            tour.problem("Browse has no Most Popular")
+        }
+
+        // Search, then the show
+        tour.openTab("Search")
+        let field = tour.app.searchFields.firstMatch
+        if field.waitForExistence(timeout: 10) {
+            field.tap()
+            field.typeText("Frieren\n")
+            tour.waitForAny(["poster", "error.state"], timeout: 45, step: "Search answers")
+            tour.shot("05 Search results")
+        } else {
+            tour.problem("No search field")
+        }
+        let result = tour.app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == 'poster' AND label CONTAINS[c] 'Frieren'")).firstMatch
+        guard result.waitForExistence(timeout: 5) else {
+            tour.problem("No Frieren in the results")
+            tour.finish()
+            return
+        }
+        result.tap()
+        tour.waitForAny(["episode.1", "error.state"], timeout: 60, step: "Episodes load")
+        tour.shot("06 Show")
+
+        // Playback
+        let play = tour.app.buttons["detail.play"].firstMatch
+        let episode1 = tour.element("episode.1")
+        if play.waitForExistence(timeout: 5), play.isEnabled {
+            play.tap()
+        } else if episode1.exists {
+            episode1.tap()
+        } else {
+            tour.problem("Nothing to play")
+        }
+        let video = tour.element("player.video")
+        if video.waitForExistence(timeout: 15) {
+            tour.waitForValue(of: video, toStartWith: "Playing", timeout: 75, step: "Playback starts")
+            tour.shot("07 Player")
+            video.tap()
+            tour.shot("08 Player controls")
+            let scrubber = tour.element("player.scrubber")
+            if scrubber.exists { tour.log("Scrubber: \(scrubber.value as? String ?? "?")") }
+            let close = tour.element("player.close")
+            if !close.isHittable { video.tap() }
+            if close.waitForExistence(timeout: 3) { close.tap() } else { tour.problem("No close button") }
+        } else {
+            tour.problem("The player didn't open")
+            tour.shot("07 After play")
+        }
+
+        // Library (the show is in history now) and Settings
+        tour.openTab("Library")
+        tour.shot("09 Library")
+        tour.openTab("Settings")
+        tour.shot("10 Settings")
+        tour.finish()
+    }
+
+    /// Cold launch to a responsive app.
+    @MainActor
+    func testLaunchPerformance() throws {
+        let app = XCUIApplication()
+        app.launchArguments += ["-uiTesting", "YES"]
+        let options = XCTMeasureOptions()
+        options.iterationCount = 3
+        measure(metrics: [XCTApplicationLaunchMetric(waitUntilResponsive: true)], options: options) {
+            app.launch()
+        }
+    }
+
+    /// Hitches while flinging the home feed (posters loading as they scroll in).
+    @MainActor
+    func testHomeScrollPerformance() throws {
+        let app = launchApp()
+        let tour = Tour(app: app, test: self)
+        tour.waitForAny(["spotlight", "poster"], timeout: 45, step: "Home loads")
+        let feed = app.scrollViews.firstMatch
+        let options = XCTMeasureOptions()
+        options.invocationOptions = [.manuallyStop]
+        options.iterationCount = 3
+        measure(metrics: [XCTOSSignpostMetric.scrollDecelerationMetric], options: options) {
+            feed.swipeUp(velocity: .fast)
+            stopMeasuring()
+            feed.swipeDown(velocity: .fast)
+        }
+    }
+
+    /// Hitches while flinging a long episode grid (One Piece, 1,100+ episodes).
+    @MainActor
+    func testEpisodeGridScrollPerformance() throws {
+        let app = launchApp()
+        let tour = Tour(app: app, test: self)
+        tour.openTab("Search")
+        let field = app.searchFields.firstMatch
+        guard field.waitForExistence(timeout: 10) else { return tour.problem("No search field") }
+        field.tap()
+        field.typeText("One Piece\n")
+        let show = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == 'poster' AND label ==[c] 'One Piece'")).firstMatch
+        guard show.waitForExistence(timeout: 45) else { return tour.problem("No One Piece in the results") }
+        show.tap()
+        guard tour.element("episode.100").waitForExistence(timeout: 60) else {
+            tour.shot("One Piece")
+            return tour.problem("One Piece episodes didn't load")
+        }
+        tour.shot("One Piece episodes")
+        let grid = app.scrollViews.firstMatch
+        let options = XCTMeasureOptions()
+        options.invocationOptions = [.manuallyStop]
+        options.iterationCount = 3
+        measure(metrics: [XCTOSSignpostMetric.scrollDecelerationMetric], options: options) {
+            grid.swipeUp(velocity: .fast)
+            stopMeasuring()
+            grid.swipeDown(velocity: .fast)
+        }
+    }
+
+    @MainActor
+    private func launchApp() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments += ["-uiTesting", "YES"]
+        app.launch()
+        return app
+    }
+}
+
+/// Steps of a UI test: waits that record a problem instead of stopping, screenshots kept in the
+/// result bundle, and a log attached at the end.
+@MainActor
+struct Tour {
+    let app: XCUIApplication
+    let test: XCTestCase
+    let notes = Notes()
+
+    final class Notes {
+        var lines: [String] = []
+    }
+
+    func element(_ identifier: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+    }
+
+    func shot(_ name: String) {
+        dismissChallengeIfShown()
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        test.add(attachment)
+        log("📸 \(name)")
+    }
+
+    func log(_ line: String) {
+        notes.lines.append(line)
+        print("SCIROO-UI \(line)")
+    }
+
+    func problem(_ message: String) {
+        log("❌ \(message)")
+        XCTFail(message)
+    }
+
+    /// Waits for any of the identifiers; Cloudflare's sheet counts as an answer (and is noted).
+    @discardableResult
+    func waitForAny(_ identifiers: [String], timeout: TimeInterval, step: String) -> String? {
+        let start = Date.now
+        while Date.now.timeIntervalSince(start) < timeout {
+            if dismissChallengeIfShown() { continue }
+            for identifier in identifiers where element(identifier).exists {
+                let seconds = Date.now.timeIntervalSince(start)
+                if identifier == "error.state" {
+                    problem("\(step): error after \(String(format: "%.1f", seconds)) s — \(errorText())")
+                } else {
+                    log("✅ \(step) in \(String(format: "%.1f", seconds)) s")
+                }
+                return identifier
+            }
+            usleep(200_000)
+        }
+        problem("\(step): nothing after \(Int(timeout)) s")
+        return nil
+    }
+
+    func waitForValue(of element: XCUIElement, toStartWith prefix: String, timeout: TimeInterval, step: String) {
+        let start = Date.now
+        var last = ""
+        while Date.now.timeIntervalSince(start) < timeout {
+            if dismissChallengeIfShown() { continue }
+            last = element.value as? String ?? ""
+            if last.hasPrefix(prefix) {
+                log("✅ \(step) in \(String(format: "%.1f", Date.now.timeIntervalSince(start))) s")
+                return
+            }
+            if last.hasPrefix("Failed") { break }
+            usleep(250_000)
+        }
+        problem("\(step): \(last.isEmpty ? "no state" : last)")
+    }
+
+    func openTab(_ name: String) {
+        let button = app.tabBars.buttons[name].exists ? app.tabBars.buttons[name] : app.buttons[name].firstMatch
+        if button.waitForExistence(timeout: 5) { button.tap() } else { problem("No \(name) tab") }
+    }
+
+    func goBack() {
+        let back = app.navigationBars.buttons.firstMatch
+        if back.exists { back.tap() }
+    }
+
+    /// Cloudflare's verification sheet: screenshot it, note it, and cancel it.
+    @discardableResult
+    func dismissChallengeIfShown() -> Bool {
+        guard element("cloudflare.challenge").exists else { return false }
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "Cloudflare challenge"
+        attachment.lifetime = .keepAlways
+        test.add(attachment)
+        log("⚠️ Cloudflare challenge shown")
+        let cancel = app.buttons["Cancel"].firstMatch
+        if cancel.exists { cancel.tap() }
+        sleep(1)
+        return true
+    }
+
+    private func errorText() -> String {
+        let error = element("error.state")
+        return error.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " · ")
+    }
+
+    func finish() {
+        let attachment = XCTAttachment(string: notes.lines.joined(separator: "\n"))
+        attachment.name = "Tour log"
+        attachment.lifetime = .keepAlways
+        test.add(attachment)
+    }
+}

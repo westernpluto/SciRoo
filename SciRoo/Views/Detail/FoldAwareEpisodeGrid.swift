@@ -250,5 +250,6 @@ struct EpisodeCell: View {
             .accessibilityValue([isFinished ? "Watched" : progress.map { "\(Int($0.fraction * 100)) percent watched" },
                                  download?.state == .finished ? "Downloaded" : nil].compactMap { $0 }.joined(separator: ", "))
             .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("episode.\(episode.number)")
     }
 }

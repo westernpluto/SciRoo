@@ -103,9 +103,9 @@ nonisolated enum Catalog {
 
     /// Episodes from the first source that has them: `preferring` (or the preferred source),
     /// then the show's own, then the rest. Also returns the show with any links learned.
-    /// The preferred source is asked alone first (it usually answers); if it fails, the others
-    /// are asked at once and the first in order of preference that has them wins, so a slow or
-    /// unreachable source doesn't hold up the rest. Kept for five minutes unless `fresh`.
+    /// The preferred source is asked first (it usually answers); the next is asked as soon as it
+    /// fails, or alongside it if it's slow, and the first in order of preference that has them
+    /// wins (see `firstSuccess`). Kept for five minutes unless `fresh`.
     @concurrent
     static func episodes(for anime: Anime, preferring: Source? = nil,
                          fresh: Bool = false) async throws -> (anime: Anime, episodes: [Episode]) {
@@ -123,62 +123,92 @@ nonisolated enum Catalog {
             return list.isEmpty ? nil : (linked, list)
         }
 
-        var errors: [any Error] = []
-        do {
-            if let found = try await attempt(sources[0]) {
-                episodeLists.store(found, for: key)
-                return found
-            }
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            errors.append(error)
-        }
-
-        let rest: [@Sendable () async throws -> (anime: Anime, episodes: [Episode])?] = sources.dropFirst().map { source in
+        let attempts: [@Sendable () async throws -> (anime: Anime, episodes: [Episode])?] = sources.map { source in
             { try await attempt(source) }
         }
-        let (found, more) = await firstSuccess(rest)
+        let (found, errors) = await firstSuccess(attempts, stagger: hedgeDelay)
         try Task.checkCancellation()
         if let found {
             episodeLists.store(found, for: key)
             return found
         }
-        errors += more
-        if let first = errors.first { throw first }
+        if let first = errors.first(where: { !($0 is CancellationError) }) { throw first }
         return (anime, [])
     }
 
-    /// Runs the attempts at once and returns the first success in their order (nil means "not
-    /// here"): an earlier attempt wins even if a later one answers first, but nothing waits for
-    /// a later one once an earlier one has succeeded. Also returns the errors, in order.
-    static func firstSuccess<T: Sendable>(_ attempts: [@Sendable () async throws -> T?]) async -> (value: T?, errors: [any Error]) {
-        await withTaskGroup(of: (Int, Result<T?, any Error>).self) { group in
-            for (index, attempt) in attempts.enumerated() {
+    /// How long a source gets before the next one is asked as well (see `firstSuccess`).
+    static let hedgeDelay: Duration = .seconds(2.5)
+
+    /// Returns the first success in the attempts' order (nil means "not here"): an earlier
+    /// attempt wins even if a later one answers first, and nothing waits for a later one once an
+    /// earlier one has succeeded. Also returns the errors, in order.
+    ///
+    /// Without `stagger` every attempt starts at once. With it, attempts start one at a time:
+    /// the next one starts as soon as everything started so far has failed, or when the last
+    /// one has had `stagger` without an answer (a hedge against a slow source), whichever
+    /// comes first. A source that answers quickly is never doubled up; a slow one doesn't hold
+    /// up the rest.
+    static func firstSuccess<T: Sendable>(_ attempts: [@Sendable () async throws -> T?],
+                                          stagger: Duration? = nil) async -> (value: T?, errors: [any Error]) {
+        guard !attempts.isEmpty else { return (nil, []) }
+        return await withTaskGroup(of: AttemptEvent<T>.self) { group in
+            var results = [Result<T?, any Error>?](repeating: nil, count: attempts.count)
+            var started = 0
+            var next = 0 // the first attempt that hasn't settled without a value
+
+            func launch(_ group: inout TaskGroup<AttemptEvent<T>>) {
+                let index = started
+                let attempt = attempts[index]
+                started += 1
                 group.addTask {
                     do {
-                        return (index, .success(try await attempt()))
+                        return .settled(index, .success(try await attempt()))
                     } catch {
-                        return (index, .failure(error))
+                        return .settled(index, .failure(error))
+                    }
+                }
+                if let stagger, started < attempts.count {
+                    let upcoming = started
+                    group.addTask {
+                        try? await Task.sleep(for: stagger)
+                        return .hedge(upcoming)
                     }
                 }
             }
-            var results = [Result<T?, any Error>?](repeating: nil, count: attempts.count)
-            var next = 0
+
             func errors() -> [any Error] {
                 results.compactMap { result -> (any Error)? in
                     if case .failure(let error)? = result { return error }
                     return nil
                 }
             }
-            for await (index, result) in group {
-                results[index] = result
-                while next < results.count, let settled = results[next] {
-                    if case .success(let value?) = settled {
-                        group.cancelAll()
-                        return (value, errors())
+
+            if stagger == nil {
+                while started < attempts.count { launch(&group) }
+            } else {
+                launch(&group)
+            }
+
+            while let event = await group.next() {
+                switch event {
+                case .hedge(let index):
+                    // the last one is taking a while: start the next alongside it
+                    if index == started, started < attempts.count, !Task.isCancelled { launch(&group) }
+                case .settled(let index, let result):
+                    results[index] = result
+                    while next < results.count, let settled = results[next] {
+                        if case .success(let value?) = settled {
+                            group.cancelAll()
+                            return (value, errors())
+                        }
+                        next += 1
                     }
-                    next += 1
+                    if next == attempts.count {
+                        group.cancelAll() // pending hedge timers
+                        return (nil, errors())
+                    }
+                    // everything started so far came up empty: don't wait for the timer
+                    if next == started, started < attempts.count, !Task.isCancelled { launch(&group) }
                 }
             }
             return (nil, errors())
@@ -238,35 +268,42 @@ nonisolated enum Catalog {
 
     /// The episode's stream from its own source; failing that, the MAL-keyed player hianime
     /// embeds (any show with a MAL id); failing that, the same episode number on another source.
+    ///
+    /// The steps are hedged (see `firstSuccess`): if the episode's own source hasn't answered in
+    /// a few seconds the next is asked too, but an answer from an earlier step still wins.
     @concurrent
     private static func resolveStream(for episode: Episode, of anime: Anime, mode: AudioMode) async throws -> StreamInfo {
-        var errors: [any Error] = []
+        let (found, failures) = await firstSuccess(streamAttempts(for: episode, of: anime, mode: mode),
+                                                   stagger: streamHedgeDelay)
+        try Task.checkCancellation()
+        if let found { return found }
+        let errors = failures.filter { !($0 is CancellationError) }
+        // a sub/dub that doesn't exist anywhere says so; otherwise the first failure explains best
+        if !errors.isEmpty, errors.allSatisfy({ ($0 as? ProviderError) == .noSources(mode) }) {
+            throw ProviderError.noSources(mode)
+        }
+        throw errors.first ?? ProviderError.noSources(mode)
+    }
 
+    /// A stream resolve is several requests (server list, embed page, playlist), so a source gets
+    /// a little longer than for an episode list before the next is asked.
+    static let streamHedgeDelay: Duration = .seconds(3.5)
+
+    /// Where to look for an episode's stream, in order: its own source, the MAL-keyed player, then
+    /// the same episode number on every other source (that has dubs, for a dub).
+    static func streamAttempts(for episode: Episode, of anime: Anime,
+                               mode: AudioMode) -> [@Sendable () async throws -> StreamInfo?] {
+        var attempts: [@Sendable () async throws -> StreamInfo?] = []
         if let listing = anime.listing(on: episode.source) {
-            do {
-                return try await stream(episode, on: listing, mode: mode)
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                errors.append(error)
-            }
+            attempts.append { try await stream(episode, on: listing, mode: mode) }
         }
-
         if let malID = anime.malID, let number = episode.integerNumber {
-            do {
-                return try await HiAnime.shared.stream(malID: malID, episode: number, mode: mode)
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                errors.append(error)
-            }
+            attempts.append { try await HiAnime.shared.stream(malID: malID, episode: number, mode: mode) }
         }
-
-        for source in order(for: anime, preferring: preferredSource) where source != episode.source {
-            do {
-                guard let linked = try await link(anime, to: source), let listing = linked.listing(on: source) else { continue }
-                // a source without dubs can't help a dub
-                guard mode == .sub || source.hasDub else { continue }
+        for source in order(for: anime, preferring: preferredSource)
+        where source != episode.source && (mode == .sub || source.hasDub) {
+            attempts.append {
+                guard let linked = try await link(anime, to: source), let listing = linked.listing(on: source) else { return nil }
                 let match: Episode?
                 switch source {
                 case .miruro:
@@ -274,20 +311,11 @@ nonisolated enum Catalog {
                 default:
                     match = try await episodes(onSourceOf: listing).first { $0.isSameNumber(as: episode) }
                 }
-                guard let match else { continue }
+                guard let match else { return nil }
                 return try await stream(match, on: listing, mode: mode)
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                errors.append(error)
             }
         }
-
-        // a sub/dub that doesn't exist anywhere says so; otherwise the first failure explains best
-        if !errors.isEmpty, errors.allSatisfy({ ($0 as? ProviderError) == .noSources(mode) }) {
-            throw ProviderError.noSources(mode)
-        }
-        throw errors.first ?? ProviderError.noSources(mode)
+        return attempts
     }
 
     @concurrent
@@ -355,4 +383,11 @@ nonisolated private final class LinkCache: @unchecked Sendable {
     func store(_ anime: Anime?, for id: String, _ source: Source) {
         lock.withLock { entries["\(id)|\(source.rawValue)"] = (anime, .now) }
     }
+}
+
+/// What `Catalog.firstSuccess` hears from its child tasks.
+nonisolated enum AttemptEvent<T: Sendable>: Sendable {
+    case settled(Int, Result<T?, any Error>)
+    /// The hedge timer for the attempt at this index.
+    case hedge(Int)
 }

@@ -68,6 +68,15 @@ struct VideoStageView: View {
     let model: PlayerModel
     @AppStorage(Prefs.subtitleScale) private var subtitleScale = 1.0
 
+    /// What the player is doing, for VoiceOver (and the UI tests).
+    private var status: String {
+        switch model.phase {
+        case .idle, .loading: "Loading"
+        case .failed(let error): "Failed: \(error.localizedDescription)"
+        case .playing: model.isBuffering ? "Buffering" : model.isPlaying ? "Playing" : "Paused"
+        }
+    }
+
     /// Subtitles move up while overlay controls cover the bottom of the picture.
     private var captionLift: CGFloat {
         model.controlsOverlaid && model.controlsVisible ? 96 : 14
@@ -79,6 +88,8 @@ struct VideoStageView: View {
             VideoSurface(model: model, fill: model.videoFill)
                 .ignoresSafeArea()
                 .accessibilityLabel("Video, \(model.anime.title), episode \(model.episode.number)")
+                .accessibilityValue(status)
+                .accessibilityIdentifier("player.video")
             if model.isBuffering || model.phase == .loading {
                 ProgressView()
                     .controlSize(.large)

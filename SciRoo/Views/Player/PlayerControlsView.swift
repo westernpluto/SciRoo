@@ -226,6 +226,7 @@ private struct PlayerTopBar: View {
             .buttonStyle(.glass)
             .buttonBorderShape(.circle)
             .controlSize(.large)
+            .accessibilityIdentifier("player.close")
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(model.anime.title)
@@ -364,6 +365,7 @@ private struct ScrubberView: View {
             }
             .disabled(model.duration <= 0)
             .accessibilityLabel("Playback position")
+            .accessibilityIdentifier("player.scrubber")
             .accessibilityValue("\(TimeFormat.string(model.displayTime)) of \(TimeFormat.string(model.duration))")
 
             HStack {
@@ -388,6 +390,7 @@ private struct SkipButton: View {
         }
         .buttonStyle(.glassProminent)
         .controlSize(.large)
+        .accessibilityIdentifier("player.skip")
     }
 }
 
@@ -437,6 +440,8 @@ private struct PlayerErrorCard: View {
         .padding(20)
         .frame(maxWidth: 420)
         .glassEffect(in: .rect(cornerRadius: 24))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("player.error")
         .sheet(isPresented: $showChallenge) {
             CloudflareChallengeView(source: model.episode.source, onSolved: {})
         }

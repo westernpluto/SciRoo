@@ -94,6 +94,7 @@ struct PosterCard: View {
         .accessibilityLabel(anime.title)
         .accessibilityValue(caption ?? "")
         .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("poster")
     }
 }
 
@@ -150,6 +151,7 @@ struct SpotlightCard: View {
             .hoverEffect()
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("spotlight")
     }
 }
 

@@ -24,13 +24,14 @@ final class HistoryStore {
         self.fileURL = fileURL
         if let data = try? Data(contentsOf: fileURL),
            let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data) {
-            entries = snapshot.entries
+            entries = snapshot.entries.sorted { $0.updated > $1.updated }
             progress = snapshot.progress
         }
     }
 
-    /// Most recently watched first.
-    var recent: [HistoryEntry] { entries.sorted { $0.updated > $1.updated } }
+    /// Most recently watched first (entries are kept in that order, so reading it costs nothing:
+    /// Home and the Library read it on every redraw).
+    var recent: [HistoryEntry] { entries }
 
     func entry(for anime: Anime) -> HistoryEntry? { entries.first { $0.anime.id == anime.id } }
 
@@ -41,9 +42,14 @@ final class HistoryStore {
         let entry = HistoryEntry(anime: anime, lastEpisode: episode.number, mode: mode, updated: .now,
                                  chosenSource: self.entry(for: anime)?.chosenSource)
         if let index = entries.firstIndex(where: { $0.anime.id == anime.id }) {
-            entries[index] = entry
+            if index == 0 {
+                entries[0] = entry
+            } else {
+                entries.remove(at: index)
+                entries.insert(entry, at: 0)
+            }
         } else {
-            entries.append(entry)
+            entries.insert(entry, at: 0)
         }
         scheduleSave()
     }

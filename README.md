@@ -90,12 +90,15 @@ SciRoo/
   Views/        Home, Browse, Search, History, Detail (fold-aware grid), Player
                 (ArrangementView), Settings
 SciRooTests/    Swift Testing suites for the scrapers, listings, combining sources, HLS, WebVTT,
-                AniSkip and history
-scripts/        altsource.py (writes the AltStore source for a release)
+                AniSkip and history; Live/ holds the end-to-end suites (see Testing)
+SciRooUITests/  the UI tour, launch and scroll performance
+scripts/        altsource.py (writes the AltStore source for a release),
+                gen_xcodeproj.py (writes SciRoo.xcodeproj: targets, settings, schemes)
 ```
 
 The Xcode project uses folder-synchronized groups, so new files dropped into `SciRoo/` are
-picked up automatically.
+picked up automatically. Targets, build settings and schemes come from
+`scripts/gen_xcodeproj.py`.
 
 ## Building
 
@@ -103,15 +106,42 @@ picked up automatically.
 
 1. selects the newest installed Xcode 27 (27.2 on the current image),
 2. runs the unit tests on the **iPhone Duo** simulator,
-3. launches the app on iPhone Duo and saves light and dark screenshots of the outer display
-   (the simulator boots folded),
-4. archives a Release build for devices and uploads `SciRoo.ipa` as an artifact.
+3. archives a Release build for devices and uploads `SciRoo.ipa` as an artifact,
+4. alongside, runs the end-to-end job (below), which never holds the build up.
 
 **Locally:** open `SciRoo.xcodeproj` in Xcode 27.1 or later, choose the iPhone Duo simulator,
 and press Run. To run on a device, choose your team under Signing & Capabilities.
 
 CI is quick: the IPA and the unit tests build in parallel, tests run on the simulator directly
 (no clones), and screenshots only run when asked for (a checkbox on Run workflow).
+
+### Testing
+
+Two layers, both on the iPhone Duo simulator:
+
+- **Unit tests** (`SciRooTests`, scheme `SciRoo`): parsers against saved pages, combining and
+  caching, the hedged fallback's timing, history, downloads planning. Offline and quick; every
+  push runs them and a failure fails the run.
+- **End to end** (scheme `SciRooE2E`, job "End-to-end on iPhone Duo"), against the live sites:
+  - every source on its own: search, episode list, sub and dub streams, subtitles, and proof
+    the stream downloads (playlist, a variant, the first segment's bytes, with the player's
+    headers);
+  - the app's own `PlayerModel` on a real stream: time to resolve, to ready and to the first
+    second played; a subtitle line on screen; the AniSkip button and skipping; a resume-style
+    seek; the next episode cold and prefetched; switching source from the player; the history
+    it writes;
+  - AVPlayer start-up compared a few ways, real downloads starting, the MAL-keyed player,
+    AniSkip and AniList, hianime's home and listings, the image pipeline, parser speed on
+    full-size pages;
+  - layout snapshots of every main screen folded, unfolded and unfolded in landscape (plus
+    dark mode and large text), since the simulator can't unfold;
+  - a UI tour (Home → Browse → a listing → Search → a show → playback → Library → Settings)
+    with a screenshot per step, launch time, and scroll hitches on Home and a 1,100-episode grid.
+
+  Everything lands in the job summary and the `e2e-report` artifact: `report.md` (every step,
+  pass or fail, with timings), `snapshots/`, `ui/` (tour screenshots), `metrics.txt` and the
+  logs. The live suites only run when `SCIROO_LIVE=1` (`TEST_RUNNER_SCIROO_LIVE=1` for
+  xcodebuild); snapshots need `SCIROO_SNAPSHOT_DIR`.
 
 ### Testing builds
 

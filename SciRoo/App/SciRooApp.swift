@@ -4,12 +4,19 @@ import AVFoundation
 @main
 struct SciRooApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var history = HistoryStore()
+    @State private var history: HistoryStore
     @State private var browse = BrowseStore()
     @State private var downloads = DownloadStore.shared
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        // UI tests launch with `-uiTesting YES`: a fresh history each run, and no animations
+        if UITesting.isActive {
+            _history = State(initialValue: HistoryStore(fileURL: UITesting.historyFile))
+            UIView.setAnimationsEnabled(false)
+        } else {
+            _history = State(initialValue: HistoryStore())
+        }
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         // posters: keep plenty cached so scrolling back through rows doesn't refetch
         URLCache.shared = URLCache(memoryCapacity: 64 << 20, diskCapacity: 512 << 20, directory: nil)
@@ -41,4 +48,15 @@ struct SciRooApp: App {
             }
         }
     }
+}
+
+/// Launched by the UI tests (`-uiTesting YES`): start from a clean history.
+nonisolated enum UITesting {
+    static var isActive: Bool { UserDefaults.standard.bool(forKey: "uiTesting") }
+
+    static let historyFile: URL = {
+        let url = URL.temporaryDirectory.appending(path: "uitest-history-\(ProcessInfo.processInfo.processIdentifier).json")
+        try? FileManager.default.removeItem(at: url)
+        return url
+    }()
 }

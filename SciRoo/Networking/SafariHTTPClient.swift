@@ -82,11 +82,15 @@ nonisolated enum ProviderHTTP {
                       cookies: [String: String]? = nil) async throws -> (body: String, url: URL) {
         let (body, code, finalURL) = try await SafariHTTPClient.shared.fetch(url, referer: referer, headers: headers,
                                                                             cookies: cookies)
-        if body.range(of: "<title>Just a moment", options: .caseInsensitive) != nil {
-            throw ProviderError.cloudflare
-        }
+        if isCloudflareInterstitial(body) { throw ProviderError.cloudflare }
         guard (200..<300).contains(code) else { throw ProviderError.http(code) }
         SiteAddress.follow(from: url, to: finalURL)
         return (body, finalURL)
+    }
+
+    /// Cloudflare's "Just a moment…" page. Its title is in the first few KB, so a big page isn't
+    /// searched end to end on every request.
+    static func isCloudflareInterstitial(_ body: String) -> Bool {
+        body.prefix(16_384).range(of: "<title>Just a moment", options: .caseInsensitive) != nil
     }
 }

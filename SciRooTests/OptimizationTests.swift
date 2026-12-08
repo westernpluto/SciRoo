@@ -145,3 +145,169 @@ struct ImageBucketTests {
         #expect(ImagePipeline.downsample(Data("not an image".utf8), maxPixels: 160) == nil)
     }
 }
+
+/// Records which attempts started, and when.
+private actor StartLog {
+    private(set) var started: [Int] = []
+    private(set) var times: [Int: Double] = [:]
+    private let clock = ContinuousClock()
+    private let origin = ContinuousClock().now
+
+    func mark(_ index: Int) {
+        started.append(index)
+        times[index] = (clock.now - origin).inSeconds
+    }
+}
+
+@Suite("Hedged fallback")
+struct HedgedFallbackTests {
+    struct Failure: Error {}
+
+    @Test func aQuickAnswerIsNeverDoubledUp() async {
+        let log = StartLog()
+        let attempts: [@Sendable () async throws -> Int?] = [
+            {
+                await log.mark(0)
+                try await Task.sleep(for: .milliseconds(50))
+                return 0
+            },
+            {
+                await log.mark(1)
+                return 1
+            },
+        ]
+        let result = await Catalog.firstSuccess(attempts, stagger: .seconds(5))
+        let started = await log.started
+        #expect(result.value == 0)
+        #expect(started == [0])
+    }
+
+    @Test func aFailureStartsTheNextAtOnce() async {
+        let clock = ContinuousClock()
+        let start = clock.now
+        let attempts: [@Sendable () async throws -> Int?] = [
+            { throw Failure() },
+            { nil },
+            { 3 },
+        ]
+        let result = await Catalog.firstSuccess(attempts, stagger: .seconds(30))
+        #expect(result.value == 3)
+        #expect(result.errors.count == 1)
+        #expect(clock.now - start < .seconds(5))
+    }
+
+    @Test func aSlowAttemptIsHedged() async {
+        let log = StartLog()
+        let clock = ContinuousClock()
+        let start = clock.now
+        let attempts: [@Sendable () async throws -> Int?] = [
+            {
+                await log.mark(0)
+                try await Task.sleep(for: .milliseconds(800))
+                throw Failure()
+            },
+            {
+                await log.mark(1)
+                try await Task.sleep(for: .milliseconds(100))
+                return 1
+            },
+        ]
+        let result = await Catalog.firstSuccess(attempts, stagger: .milliseconds(150))
+        let elapsed = clock.now - start
+        let secondStarted = await log.times[1] ?? .infinity
+        #expect(result.value == 1)
+        // the backup started on the hedge timer, not after the failure…
+        #expect(secondStarted < 0.6)
+        // …so the answer came when the slow one failed, not 100 ms after
+        #expect(elapsed < .milliseconds(1500))
+    }
+
+    @Test func anEarlierAnswerStillWinsOverTheHedge() async {
+        let attempts: [@Sendable () async throws -> String?] = [
+            {
+                try await Task.sleep(for: .milliseconds(300))
+                return "preferred"
+            },
+            { "backup" },
+        ]
+        let result = await Catalog.firstSuccess(attempts, stagger: .milliseconds(20))
+        #expect(result.value == "preferred")
+    }
+
+    @Test func allFailingDoesNotWaitForTimers() async {
+        let clock = ContinuousClock()
+        let start = clock.now
+        let attempts: [@Sendable () async throws -> Int?] = [{ throw Failure() }, { nil }, { throw Failure() }]
+        let result = await Catalog.firstSuccess(attempts, stagger: .seconds(20))
+        #expect(result.value == nil)
+        #expect(result.errors.count == 2)
+        #expect(clock.now - start < .seconds(5))
+    }
+
+    @Test func streamFallbackOrder() {
+        let show = Anime(id: "frieren-18542", title: "Frieren", source: .hianime, path: "/frieren-18542", malID: 52991)
+        let episode = Episode(id: "1001", number: "1", source: .hianime)
+        // own source, the MAL player, then every other source
+        #expect(Catalog.streamAttempts(for: episode, of: show, mode: .sub).count == 2 + (Source.allCases.count - 1))
+        // a dub skips sources without dubs
+        let withoutDubs = Source.allCases.filter { !$0.hasDub && $0 != .hianime }.count
+        #expect(Catalog.streamAttempts(for: episode, of: show, mode: .dub).count == 2 + (Source.allCases.count - 1) - withoutDubs)
+        // no MAL player for a half episode, or a show without a MAL id
+        let half = Episode(id: "1002", number: "12.5", source: .hianime)
+        #expect(Catalog.streamAttempts(for: half, of: show, mode: .sub).count == 1 + (Source.allCases.count - 1))
+        var unknown = show
+        unknown.malID = nil
+        #expect(Catalog.streamAttempts(for: episode, of: unknown, mode: .sub).count == 1 + (Source.allCases.count - 1))
+    }
+}
+
+@Suite("Saved home feed and page checks")
+struct SavedFeedTests {
+    @Test func homeFeedRoundTrips() throws {
+        let show = Anime(id: "one-piece-100", title: "One Piece", source: .hianime, path: "/one-piece-100", malID: 21,
+                         poster: URL(string: "https://example.com/p.jpg"))
+        let item = BrowseItem(anime: show, type: "TV", sub: 1100, dub: 1080, episodes: nil, isAdult: false, rank: 1)
+        var feed = HomeFeed()
+        feed.spotlight = [SpotlightItem(item: item, banner: URL(string: "https://example.com/b.jpg"), synopsis: "Pirates.", aired: "Oct 20, 1999")]
+        feed.trending = [item]
+        feed.sections = [HomeFeed.Section(title: "Top Airing", items: [item], category: .topAiring)]
+        feed.top10 = [.day: [item], .week: [item, item]]
+        feed.genres = [.genre("Action", slug: "action")]
+
+        let decoded = try JSONDecoder().decode(HomeFeed.self, from: JSONEncoder().encode(feed))
+        #expect(decoded.spotlight == feed.spotlight)
+        #expect(decoded.trending == feed.trending)
+        #expect(decoded.sections.count == 1)
+        #expect(decoded.sections.first?.category == .topAiring)
+        #expect(decoded.top10[.week]?.count == 2)
+        #expect(decoded.genres == feed.genres)
+        #expect(decoded.trending.first?.anime.malID == 21)
+    }
+
+    @Test func cloudflarePageIsSpottedCheaply() {
+        let interstitial = "<!DOCTYPE html><html lang=\"en-US\"><head><title>Just a moment...</title></head><body></body></html>"
+        #expect(ProviderHTTP.isCloudflareInterstitial(interstitial))
+        #expect(ProviderHTTP.isCloudflareInterstitial(interstitial.uppercased()))
+        let page = "<html><head><title>Frieren - Watch</title></head><body>" + String(repeating: "<div>x</div>", count: 50_000) + "</body></html>"
+        #expect(!ProviderHTTP.isCloudflareInterstitial(page))
+    }
+}
+
+@Suite("History order")
+struct HistoryOrderTests {
+    @Test func mostRecentFirstWithoutSorting() {
+        let url = URL.temporaryDirectory.appending(path: "order-\(UUID().uuidString).json")
+        let history = HistoryStore(fileURL: url)
+        let a = Anime(id: "a", title: "A"), b = Anime(id: "b", title: "B"), c = Anime(id: "c", title: "C")
+        for show in [a, b, c] { history.record(show, episode: Episode(id: "1", number: "1"), mode: .sub) }
+        #expect(history.recent.map { $0.anime.id } == ["c", "b", "a"])
+        // watching an older show moves it to the front
+        history.record(a, episode: Episode(id: "2", number: "2"), mode: .sub)
+        #expect(history.recent.map { $0.anime.id } == ["a", "c", "b"])
+        #expect(history.entry(for: a)?.lastEpisode == "2")
+        // and the order survives a reload
+        history.saveNow()
+        let reloaded = HistoryStore(fileURL: url)
+        #expect(reloaded.recent.map { $0.anime.id } == ["a", "c", "b"])
+    }
+}

@@ -4,6 +4,11 @@ name: SciRoo · Xcode 27 · iPhone Duo
 # simulator directly (no clones), and screenshots only run when asked for. A release only
 # builds the IPA: its commit was already tested when it was pushed.
 #
+# Alongside them, every push runs the end-to-end job: the live suites (every source through to
+# a downloaded segment, the app's player on real streams, start-up timings), the UI tour with a
+# screenshot per step, scroll and launch metrics, and layout snapshots folded and unfolded. It
+# never holds anything up; its report is the "e2e-report" artifact and the job summary.
+#
 # Two channels in one AltStore source:
 #   - every push publishes "SciRoo (Testing)" (dev.sciroo.SciRoo.testing, "SciRoo β"), a
 #     separate app that installs next to the release, to the rolling "testing" prerelease;
@@ -31,6 +36,10 @@ on:
         default: false
       screenshots:
         description: "Also launch the app on iPhone Duo and take screenshots (slow)"
+        type: boolean
+        default: false
+      e2e:
+        description: "Also run the end-to-end tests (live sites, UI tour, layout snapshots)"
         type: boolean
         default: false
 
@@ -229,6 +238,138 @@ jobs:
           path: |
             build/*.log
             build/TestResults.xcresult
+
+  e2e:
+    name: End-to-end on iPhone Duo (live sites, UI tour, layouts)
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.e2e == 'true')
+    runs-on: xcode-27
+    timeout-minutes: 75
+    # diagnostics: shows as failed when something is broken, without failing the run
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Select the newest Xcode 27
+        run: |
+          XCODE="$(ls -d /Applications/Xcode_27*.app | sort -V | tail -n 1)"
+          sudo xcode-select --switch "$XCODE/Contents/Developer"
+          mkdir -p build/report/snapshots
+
+      - name: Boot the iPhone Duo simulator (while the tests compile)
+        id: sim
+        run: |
+          set -euo pipefail
+          udid="$(xcrun simctl list devices available --json | jq -r '
+            [ .devices | to_entries[]
+              | select(.key | test("SimRuntime\\.iOS-"))
+              | .key as $runtime | .value[]
+              | select(.name == "iPhone Duo")
+              | { udid, version: ($runtime | capture("iOS-(?<a>[0-9]+)-(?<b>[0-9]+)") | [(.a|tonumber), (.b|tonumber)]) } ]
+            | sort_by(.version) | last | .udid // empty')"
+          if [ -z "$udid" ]; then
+            type_id="$(xcrun simctl list devicetypes --json | jq -r '.devicetypes[] | select(.name == "iPhone Duo") | .identifier' | head -n 1)"
+            runtime_id="$(xcrun simctl list runtimes available --json | jq -r '[.runtimes[] | select(.platform == "iOS")] | sort_by(.version | split(".") | map(tonumber)) | last | .identifier')"
+            udid="$(xcrun simctl create "iPhone Duo (CI)" "$type_id" "$runtime_id")"
+          fi
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$udid" 2>/dev/null || true
+
+      - name: Build for testing (app, unit and UI tests)
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project "$PROJECT" -scheme SciRooE2E \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build/DerivedData \
+            $FAST_FLAGS CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee build/e2e-build.log | xcbeautify --renderer github-actions
+
+      - name: Live suites and layout snapshots
+        id: live
+        continue-on-error: true
+        env:
+          TEST_RUNNER_SCIROO_LIVE: "1"
+          TEST_RUNNER_SCIROO_REPORT_DIR: ${{ github.workspace }}/build/report
+          TEST_RUNNER_SCIROO_SNAPSHOT_DIR: ${{ github.workspace }}/build/report/snapshots
+        run: |
+          set -o pipefail
+          xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}" -b > /dev/null
+          xcrun simctl status_bar "${{ steps.sim.outputs.udid }}" override --time "9:41" --batteryState charged --batteryLevel 100 || true
+          xcodebuild test-without-building \
+            -project "$PROJECT" -scheme SciRooE2E \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build/DerivedData \
+            -only-testing:SciRooTests -parallel-testing-enabled NO \
+            -resultBundlePath build/Live.xcresult \
+            2>&1 | tee build/report/live.log | xcbeautify --renderer github-actions
+
+      - name: UI tour and performance
+        id: ui
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building \
+            -project "$PROJECT" -scheme SciRooE2E \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build/DerivedData \
+            -only-testing:SciRooUITests -parallel-testing-enabled NO \
+            -resultBundlePath build/UI.xcresult \
+            2>&1 | tee build/report/ui.log | xcbeautify --renderer github-actions
+
+      - name: Collect the report
+        if: always()
+        run: |
+          set +e
+          cd build
+          # UI screenshots, named after their steps
+          if [ -d UI.xcresult ]; then
+            xcrun xcresulttool export attachments --path UI.xcresult --output-path ui-export > /dev/null 2>&1
+            python3 - <<'PY'
+          import json, os, re, shutil
+          src, dst = "ui-export", "report/ui"
+          os.makedirs(dst, exist_ok=True)
+          try:
+              manifest = json.load(open(os.path.join(src, "manifest.json")))
+          except Exception as error:
+              print("no manifest:", error); manifest = []
+          for test in manifest:
+              name = test.get("testIdentifier", "test").split("/")[-1].replace("()", "")
+              for item in test.get("attachments", []):
+                  exported = item.get("exportedFileName")
+                  human = item.get("suggestedHumanReadableName") or exported
+                  human = re.sub(r"_[0-9]+_[0-9A-F-]{36}", "", human)
+                  if exported and os.path.exists(os.path.join(src, exported)):
+                      shutil.copy(os.path.join(src, exported), os.path.join(dst, f"{name} - {human}"))
+          PY
+          fi
+          grep -h "measured \[" report/ui.log | sed 's/^.*Test Case/Test Case/' > report/metrics.txt
+          grep -h "SCIROO-UI" report/ui.log | sed 's/^.*SCIROO-UI //' > report/ui-tour.txt
+          {
+            cat report/report.md 2>/dev/null || echo "No live report: see live.log in the artifact."
+            echo
+            echo "## UI tour"
+            sed 's/^/- /' report/ui-tour.txt
+            echo
+            echo "## Performance"
+            sed 's/^/- /' report/metrics.txt
+            echo
+            echo "Live suites: ${{ steps.live.outcome }} · UI tests: ${{ steps.ui.outcome }} · snapshots: $(ls report/snapshots 2>/dev/null | wc -l | tr -d ' ') · UI attachments: $(ls report/ui 2>/dev/null | wc -l | tr -d ' ')"
+          } > report/summary.md
+          cat report/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report
+          path: build/report
+          if-no-files-found: warn
+
+      - name: Fail when a test failed
+        if: steps.live.outcome == 'failure' || steps.ui.outcome == 'failure'
+        run: |
+          echo "::error::Live suites: ${{ steps.live.outcome }}, UI tests: ${{ steps.ui.outcome }}. See the e2e-report artifact."
+          exit 1
 
   screenshots:
     name: Screenshots on iPhone Duo

@@ -1,0 +1,233 @@
+import AVFoundation
+import Foundation
+import Testing
+@testable import SciRoo
+
+/// The app's own player, end to end, on real streams: what you'd check by hand on the phone.
+@Suite("Live: playback", .serialized, .enabled(if: Live.isEnabled), .timeLimit(.minutes(10)))
+struct LivePlaybackTests {
+    /// Opens Frieren from hianime the way the show page does and drives `PlayerModel`: start,
+    /// subtitles, the AniSkip button, a resume-style seek, the next episode (cold and
+    /// prefetched), switching source from the player, and the history it writes.
+    @Test func playerModelEndToEnd() async throws {
+        let area = "Player"
+        let show = try await step(area, "open the show (search + episodes)", detail: { "\($0.anime.title): \($0.episodes.count) episodes from \($0.episodes.first?.source.name ?? "–")" }) {
+            let results = try await Catalog.search(Live.query, in: .hianime)
+            guard let show = Live.pick(from: results) else { throw LiveFailure("no Frieren on hianime") }
+            return try await Catalog.episodes(for: show, preferring: .hianime)
+        }
+        let history = HistoryStore(fileURL: URL.temporaryDirectory.appending(path: "live-history-\(UUID().uuidString).json"))
+        let model = PlayerModel(request: PlayerRequest(anime: show.anime, episodes: show.episodes, startIndex: 0, mode: .sub),
+                                history: history)
+        model.player.isMuted = true
+        defer { model.teardown() }
+
+        // start: three stages, each timed from the end of the one before
+        model.start()
+        try await step(area, "stream resolved", detail: { $0 }) {
+            guard await waitUntil(timeout: .seconds(45), { model.stream != nil || isFailed(model) }), let info = model.stream else {
+                throw LiveFailure("phase \(model.phase)")
+            }
+            return describe(info)
+        }
+        try await step(area, "ready to play", detail: { $0 }) {
+            guard await waitUntil(timeout: .seconds(45), { model.phase == .playing || isFailed(model) }), model.phase == .playing else {
+                throw LiveFailure("phase \(model.phase)")
+            }
+            return "duration \(TimeFormat.string(model.duration))"
+        }
+        try await step(area, "first second played", detail: { $0 }) {
+            guard await waitUntil(timeout: .seconds(45), { model.isPlaying && model.currentTime > 1 }) else {
+                throw LiveFailure("playing \(model.isPlaying), at \(model.currentTime)")
+            }
+            return "at \(String(format: "%.1f", model.currentTime)) s"
+        }
+
+        // subtitles: jump to a line and see it on screen
+        if let track = model.selectedSubtitle, let referer = model.stream?.referer {
+            await softStep(area, "subtitle line shown", detail: { $0 }) {
+                let cues = try await WebVTT.load(track.url, referer: referer)
+                guard let cue = cues.first(where: { $0.start > 120 }) ?? cues.last else { throw LiveFailure("no cues") }
+                model.seek(to: cue.start + 0.3)
+                guard await waitUntil(timeout: .seconds(10), { model.caption != nil }) else { throw LiveFailure("no caption at \(cue.start)") }
+                return "“\(model.caption ?? "")” at \(TimeFormat.string(cue.start))"
+            }
+        } else {
+            LiveReport.shared.note("Player: hianime episode 1 came without subtitle tracks")
+        }
+
+        // AniSkip: the button appears inside an interval, and skipping lands after it
+        let malID = model.anime.malID ?? Live.malID
+        let raw = await AniSkip.intervals(malID: malID, episode: 1)
+        if let interval = AniSkip.select(raw, duration: model.duration).first {
+            await softStep(area, "skip button (\(interval.label))", detail: { $0 }) {
+                model.seek(to: interval.start + 2)
+                guard await waitUntil(timeout: .seconds(15), { model.activeSkip != nil }) else {
+                    throw LiveFailure("no button at \(TimeFormat.string(interval.start + 2))")
+                }
+                model.performSkip()
+                guard await waitUntil(timeout: .seconds(10), { model.currentTime >= interval.end - 1 }) else {
+                    throw LiveFailure("still at \(model.currentTime)")
+                }
+                return "\(TimeFormat.string(interval.start))–\(TimeFormat.string(interval.end)), skipped to \(TimeFormat.string(model.currentTime))"
+            }
+        } else {
+            LiveReport.shared.note("AniSkip has no intervals for MAL \(malID) episode 1")
+        }
+
+        // resume-style seek well into the episode
+        await softStep(area, "seek to 10:00 → playing", detail: { $0 }) {
+            model.seek(to: 600)
+            guard await waitUntil(timeout: .seconds(30), { model.isPlaying && model.currentTime > 601.5 }) else {
+                throw LiveFailure("at \(model.currentTime)")
+            }
+            return "at \(TimeFormat.string(model.currentTime))"
+        }
+
+        // the next episode, cold
+        try await step(area, "next episode (cold) → playing", detail: { $0 }) {
+            model.next()
+            guard await waitUntil(timeout: .seconds(60), { model.episode.number == show.episodes[1].number && model.isPlaying && model.currentTime > 1 }) else {
+                throw LiveFailure("episode \(model.episode.number), phase \(model.phase)")
+            }
+            return "episode \(model.episode.number) from \(model.currentSource.name)"
+        }
+
+        // near the end the next one is fetched ahead: autoplay should start almost at once
+        if model.duration > 300, model.hasNext {
+            model.seek(to: model.duration - 170)
+            try? await Task.sleep(for: .seconds(6))
+            await softStep(area, "next episode (prefetched) → playing", detail: { $0 }) {
+                model.next()
+                guard await waitUntil(timeout: .seconds(60), { model.episode.number == show.episodes[2].number && model.isPlaying && model.currentTime > 1 }) else {
+                    throw LiveFailure("episode \(model.episode.number), phase \(model.phase)")
+                }
+                return "episode \(model.episode.number)"
+            }
+        }
+
+        // the player's source menu
+        for target in [Source.animeheaven, .miruro, .hianime] where target != model.currentSource {
+            await softStep(area, "switch source → \(target.name)", detail: { $0 }) {
+                let before = model.episode.number
+                model.switchSource(to: target)
+                guard await waitUntil(timeout: .seconds(60), { model.currentSource == target && model.isPlaying && model.currentTime > 1 }) else {
+                    throw LiveFailure("still \(model.currentSource.name), phase \(model.phase)")
+                }
+                guard model.episode.number == before else { throw LiveFailure("moved to episode \(model.episode.number)") }
+                return "episode \(model.episode.number) at \(TimeFormat.string(model.currentTime))"
+            }
+        }
+
+        // what it wrote to history, as the Library and Resume read it
+        model.teardown()
+        try await step(area, "history written", detail: { $0 }) {
+            guard let entry = history.entry(for: model.anime) else { throw LiveFailure("no entry") }
+            return "Resume episode \(entry.lastEpisode), chosen source \(entry.chosenSource?.name ?? "none")"
+        }
+    }
+
+    /// AVPlayer start-up on the same stream, a few ways: how long until the picture moves.
+    @Test func startStrategies() async throws {
+        let area = "Start-up"
+        let info = try await step(area, "stream for the comparison", detail: describe) {
+            try await HiAnime.shared.stream(malID: Live.malID, episode: 3, mode: .sub)
+        }
+        var best: [StartStrategy: Double] = [:]
+        for round in 1...2 {
+            for strategy in StartStrategy.allCases {
+                let seconds = try? await step(area, "\(strategy.rawValue) (round \(round))", detail: { String(format: "%.2f s to playing", $0) }) {
+                    try await strategy.measure(info)
+                }
+                if let seconds { best[strategy] = min(best[strategy] ?? .infinity, seconds) }
+            }
+        }
+        LiveReport.shared.note("Start-up, best of 2: " + StartStrategy.allCases.map { "\($0.rawValue) \(best[$0].map { String(format: "%.2f s", $0) } ?? "failed")" }.joined(separator: "; "))
+    }
+
+    /// A real download of each kind, until it's clearly moving (then removed).
+    @Test func downloads() async throws {
+        let area = "Downloads"
+        for source in [Source.animeheaven, .hianime] {
+            await softStep(area, "\(source.name) download starts", detail: { $0 }) {
+                let results = try await Catalog.search(Live.query, in: source)
+                guard let show = Live.pick(from: results) else { throw LiveFailure("no show") }
+                let episodes = try await Direct.episodes(of: show)
+                guard let episode = episodes.first else { throw LiveFailure("no episodes") }
+                let store = DownloadStore.shared
+                store.download(episode, of: show, mode: .sub)
+                defer {
+                    if let item = store.item(show, episode, .sub) { store.remove(item.id) }
+                }
+                let moving = await waitUntil(timeout: .seconds(90), poll: .milliseconds(250)) {
+                    guard let item = store.item(show, episode, .sub) else { return true }
+                    return item.state == .failed || item.state == .finished || item.progress >= 0.02
+                }
+                guard let item = store.item(show, episode, .sub) else { throw LiveFailure("item vanished") }
+                guard moving, item.state != .failed else {
+                    throw LiveFailure("\(item.state.rawValue) at \(Int(item.progress * 100))%: \(item.message ?? "")")
+                }
+                return "\(item.kind) \(item.state.rawValue), \(Int(item.progress * 100))%"
+            }
+        }
+    }
+}
+
+@MainActor
+private func isFailed(_ model: PlayerModel) -> Bool {
+    if case .failed = model.phase { return true }
+    return false
+}
+
+/// Ways to start a stream, compared by `startStrategies`.
+nonisolated enum StartStrategy: String, CaseIterable, Sendable {
+    case standard = "default"
+    case noStallWait = "no stall wait"
+    case shortBuffer = "2 s forward buffer"
+    case resumeTolerant = "resume at 10:00, 3 s tolerance (the app)"
+    case resumeExact = "resume at 10:00, exact"
+
+    /// Seconds from creating the item to the picture moving.
+    @MainActor
+    func measure(_ info: StreamInfo) async throws -> Double {
+        let asset = AVURLAsset(url: info.master, options: [
+            "AVURLAssetHTTPHeaderFieldsKey": info.httpHeaders,
+            AVURLAssetHTTPUserAgentKey: SafariHTTPClient.userAgent,
+        ])
+        let item = AVPlayerItem(asset: asset)
+        let player = AVPlayer()
+        player.isMuted = true
+        defer {
+            player.pause()
+            player.replaceCurrentItem(with: nil)
+        }
+        if self == .shortBuffer { item.preferredForwardBufferDuration = 2 }
+        if self == .noStallWait { player.automaticallyWaitsToMinimizeStalling = false }
+
+        let clock = ContinuousClock()
+        let start = clock.now
+        player.replaceCurrentItem(with: item)
+        let resumeAt: Double? = (self == .resumeTolerant || self == .resumeExact) ? 600 : nil
+        if resumeAt == nil { player.play() }
+
+        guard await waitUntil(timeout: .seconds(40), poll: .milliseconds(25), { item.status != .unknown }), item.status == .readyToPlay else {
+            throw LiveFailure("item \(item.status.rawValue): \(item.error?.localizedDescription ?? "")")
+        }
+        let target: Double
+        if let resumeAt {
+            let before = CMTime(seconds: self == .resumeTolerant ? 3 : 0, preferredTimescale: 600)
+            // playing right away resumes from the target once the seek lands
+            player.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600), toleranceBefore: before, toleranceAfter: .zero)
+            player.play()
+            target = resumeAt - 3 + 0.3
+        } else {
+            target = 0.3
+        }
+        guard await waitUntil(timeout: .seconds(40), poll: .milliseconds(25), {
+            player.timeControlStatus == .playing && player.currentTime().seconds > target
+        }) else {
+            throw LiveFailure("status \(player.timeControlStatus.rawValue) at \(player.currentTime().seconds)")
+        }
+        return (clock.now - start).inSeconds
+    }
+}

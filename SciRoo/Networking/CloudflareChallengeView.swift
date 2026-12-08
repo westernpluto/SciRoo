@@ -31,6 +31,7 @@ struct CloudflareChallengeView: View {
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
             }
+            .accessibilityIdentifier("cloudflare.challenge")
             .navigationTitle("Verify for \(source.name)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
