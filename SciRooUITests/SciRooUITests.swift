@@ -112,9 +112,9 @@ final class SciRooUITests: XCTestCase {
     /// Hitches while flinging a long episode grid (One Piece, 1,100+ episodes).
     @MainActor
     func test2EpisodeGridScrollPerformance() throws {
-        let app = launchApp()
+        // straight to the search (the app's UI-test hook), so this measures the grid, not typing
+        let app = launchApp(searching: "One Piece")
         let tour = Tour(app: app, test: self)
-        guard tour.search("One Piece") else { return }
         guard tour.openPoster(NSPredicate(format: "identifier == 'poster' AND label ==[c] 'One Piece'"), name: "One Piece") else { return }
         // the grid is lazy: later cells don't exist until scrolled to
         guard tour.element("episode.1").waitForExistence(timeout: 60) else {
@@ -134,9 +134,10 @@ final class SciRooUITests: XCTestCase {
     }
 
     @MainActor
-    private func launchApp() -> XCUIApplication {
+    private func launchApp(searching query: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += ["-uiTesting", "YES"]
+        if let query { app.launchArguments += ["-uiTestSearch", query] }
         app.launch()
         return app
     }
@@ -177,18 +178,26 @@ struct Tour {
         XCTFail(message)
     }
 
-    /// Waits for any of the identifiers; Cloudflare's sheet counts as an answer (and is noted).
+    /// Waits for any of the identifiers; Cloudflare's sheet is noted and dismissed on the way.
+    /// One query per poll (each XCUITest query waits for the app to settle, which is slow while
+    /// images load), so the time logged includes that overhead: the live suites time the app.
     @discardableResult
     func waitForAny(_ identifiers: [String], timeout: TimeInterval, step: String) -> String? {
         let start = Date.now
+        let query = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier IN %@", identifiers + ["cloudflare.challenge"])).firstMatch
         while Date.now.timeIntervalSince(start) < timeout {
-            if dismissChallengeIfShown() { continue }
-            for identifier in identifiers where element(identifier).exists {
+            if query.exists {
+                let identifier = query.identifier
+                if identifier == "cloudflare.challenge" {
+                    dismissChallengeIfShown()
+                    continue
+                }
                 let seconds = Date.now.timeIntervalSince(start)
                 if identifier == "error.state" {
                     problem("\(step): error after \(String(format: "%.1f", seconds)) s — \(errorText())")
                 } else {
-                    log("✅ \(step) in \(String(format: "%.1f", seconds)) s")
+                    log("✅ \(step) in \(String(format: "%.1f", seconds)) s (with test overhead)")
                 }
                 return identifier
             }

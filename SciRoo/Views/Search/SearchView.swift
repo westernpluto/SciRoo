@@ -21,7 +21,8 @@ struct SearchView: View {
     @State private var query = ""
     @State private var submittedQuery = ""
     @State private var outcomes: [Source: SourceOutcome] = [:]
-    /// The combined list, merged once each time a source answers rather than on every redraw.
+    /// The combined list, merged once each time a source answers rather than on every redraw,
+    /// and in the same update as the answer (see `record`), so it's never a frame behind.
     @State private var results: [Anime] = []
     @State private var searchTask: Task<Void, Never>?
     @State private var geometry = FoldGeometry()
@@ -66,7 +67,12 @@ struct SearchView: View {
                 }
             }
             .onSubmit(of: .search) { submit(query) }
-            .onChange(of: outcomes) { results = merged() }
+            .onAppear {
+                if let test = UITesting.searchQuery, submittedQuery.isEmpty {
+                    query = test
+                    submit(test)
+                }
+            }
             .onChange(of: preferredSource) { results = merged() }
     }
 
@@ -162,6 +168,7 @@ struct SearchView: View {
         remember(trimmed)
         searchTask?.cancel()
         outcomes = Dictionary(uniqueKeysWithValues: Source.allCases.map { ($0, SourceOutcome.loading) })
+        results = []
         searchTask = Task {
             await withTaskGroup(of: (Source, SourceOutcome).self) { group in
                 for source in Source.allCases {
@@ -169,7 +176,7 @@ struct SearchView: View {
                 }
                 for await (source, outcome) in group {
                     guard !Task.isCancelled else { return }
-                    outcomes[source] = outcome
+                    record(outcome, for: source)
                 }
             }
         }
@@ -178,12 +185,17 @@ struct SearchView: View {
     private func retry(_ source: Source) {
         let text = submittedQuery
         guard !text.isEmpty else { return }
-        outcomes[source] = .loading
+        record(.loading, for: source)
         Task {
             let outcome = await Self.outcome(of: text, in: source)
             guard text == submittedQuery else { return }
-            outcomes[source] = outcome
+            record(outcome, for: source)
         }
+    }
+
+    private func record(_ outcome: SourceOutcome, for source: Source) {
+        outcomes[source] = outcome
+        results = merged()
     }
 
     @concurrent

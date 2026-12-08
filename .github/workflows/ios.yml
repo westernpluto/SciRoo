@@ -351,7 +351,33 @@ jobs:
           fi
           # performance metrics live in the result bundle
           if [ -d UI.xcresult ]; then
-            xcrun xcresulttool get test-results metrics --path UI.xcresult > report/metrics.json 2> /dev/null
+            xcrun xcresulttool get test-results tests --path UI.xcresult > report/ui-tests.json 2> /dev/null
+            # metrics are asked for test by test
+            python3 - <<'PY'
+          import json, subprocess
+          def ids(node, found):
+              if isinstance(node, dict):
+                  ident = node.get("nodeIdentifier") or node.get("identifier") or ""
+                  if "Performance" in ident and node.get("nodeType", "Test Case") == "Test Case":
+                      found.add(ident)
+                  for value in node.values(): ids(value, found)
+              elif isinstance(node, list):
+                  for value in node: ids(value, found)
+              return found
+          try:
+              tests = ids(json.load(open("report/ui-tests.json")), set())
+          except Exception as error:
+              tests = set(); print("no test list:", error)
+          everything = []
+          for test in sorted(tests):
+              out = subprocess.run(["xcrun", "xcresulttool", "get", "test-results", "metrics", "--path", "UI.xcresult",
+                                    "--test-id", test], capture_output=True, text=True).stdout
+              try:
+                  everything.append({"testIdentifier": test, "metrics": json.loads(out)})
+              except Exception:
+                  everything.append({"testIdentifier": test, "raw": out[:2000]})
+          json.dump(everything, open("report/metrics.json", "w"), indent=1)
+          PY
             python3 - <<'PY'
           import json
           try:

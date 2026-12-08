@@ -29,6 +29,9 @@ struct RootView: View {
                 stack { SearchView() }
             }
         }
+        .onAppear {
+            if UITesting.searchQuery != nil { selectedTab = .search }
+        }
     }
 
     private func stack<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {

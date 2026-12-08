@@ -54,6 +54,13 @@ struct SciRooApp: App {
 nonisolated enum UITesting {
     static var isActive: Bool { UserDefaults.standard.bool(forKey: "uiTesting") }
 
+    /// `-uiTestSearch "One Piece"`: open on Search with that query (for tests that need a show
+    /// quickly without typing).
+    static var searchQuery: String? {
+        guard isActive, let query = UserDefaults.standard.string(forKey: "uiTestSearch"), !query.isEmpty else { return nil }
+        return query
+    }
+
     static let historyFile: URL = {
         let url = URL.temporaryDirectory.appending(path: "uitest-history-\(ProcessInfo.processInfo.processIdentifier).json")
         try? FileManager.default.removeItem(at: url)

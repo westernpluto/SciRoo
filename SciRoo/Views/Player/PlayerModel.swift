@@ -63,6 +63,11 @@ final class PlayerModel {
     @ObservationIgnored private var started = false
     /// The next episode's stream was asked for ahead of time (near the end of this one).
     @ObservationIgnored private var prefetchedNext = false
+    /// This episode's stream was already fetched afresh after a failure (once per episode).
+    @ObservationIgnored private var retriedFresh = false
+    /// Counts streams handed to the player, so a late check knows whether it's still current.
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var startWatchdog: Task<Void, Never>?
 
     var anime: Anime { request.anime }
     var episodes: [Episode] { request.episodes }
@@ -115,7 +120,7 @@ final class PlayerModel {
 
     func teardown() {
         saveProgress()
-        for task in [loadTask, subtitleTask, skipTask, hideTask, toastTask, sourceTask] { task?.cancel() }
+        for task in [loadTask, subtitleTask, skipTask, hideTask, toastTask, sourceTask, startWatchdog] { task?.cancel() }
         if let timeObserver {
             player.removeTimeObserver(timeObserver)
             self.timeObserver = nil
@@ -226,7 +231,8 @@ final class PlayerModel {
         load(resume: false, startAt: position > 5 ? position : nil)
     }
 
-    private func load(resume: Bool, startAt: Double? = nil, fresh: Bool = false) {
+    private func load(resume: Bool, startAt: Double? = nil, fresh: Bool = false, isRecovery: Bool = false) {
+        if !isRecovery { retriedFresh = false }
         loadTask?.cancel()
         subtitleTask?.cancel()
         skipTask?.cancel()
@@ -293,6 +299,7 @@ final class PlayerModel {
         observe(item)
         player.replaceCurrentItem(with: item)
         if pendingSeek == nil { player.play() }
+        watchStartUp()
 
         // hianime streams reveal the show's MAL id: keep it, so a later failure can fall back to
         // the MAL-keyed player and AniSkip works from the start next time
@@ -321,7 +328,7 @@ final class PlayerModel {
         NotificationCenter.default.publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification, object: item)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                guard let self, !self.refetchIfStale(), !self.switchServer() else { return }
+                guard let self, !self.recover() else { return }
                 self.phase = .failed(.network("The stream stopped unexpectedly"))
             }
             .store(in: &itemObservers)
@@ -347,10 +354,7 @@ final class PlayerModel {
             }
             updateNowPlaying()
         case .failed:
-            // a link kept from a few minutes ago may have expired: fetch it again, once
-            guard !refetchIfStale() else { return }
-            // another server may still work: move on before giving up
-            guard !switchServer() else { return }
+            guard !recover() else { return }
             phase = .failed(.network(item.error?.localizedDescription ?? "Playback failed"))
         default:
             break
@@ -360,10 +364,37 @@ final class PlayerModel {
     /// The stream came from a few minutes ago and didn't play: fetch a fresh one, keeping the
     /// position. False when it was already fresh.
     private func refetchIfStale() -> Bool {
-        guard stream?.fromCache == true else { return false }
+        guard stream?.fromCache == true, !retriedFresh else { return false }
+        retriedFresh = true
         let position = pendingSeek ?? (currentTime > 5 ? currentTime : nil)
-        load(resume: false, startAt: position, fresh: true)
+        load(resume: false, startAt: position, fresh: true, isRecovery: true)
         return true
+    }
+
+    /// The stream failed or stalled: a kept link is fetched again, then the source's other
+    /// servers are tried, then (once per episode) the stream is resolved afresh, since video
+    /// hosts sometimes fail a first request and answer the next. False when nothing's left.
+    private func recover() -> Bool {
+        if refetchIfStale() || switchServer() { return true }
+        guard !retriedFresh, !(stream?.master.isFileURL ?? false) else { return false }
+        retriedFresh = true
+        let position = pendingSeek ?? (currentTime > 5 ? currentTime : nil)
+        flash("Reconnecting…")
+        load(resume: false, startAt: position, fresh: true, isRecovery: true)
+        return true
+    }
+
+    /// A stream that hasn't become ready in 20 seconds counts as failed (AVPlayer can wait on
+    /// an unresponsive host far longer), so the player moves on instead of spinning.
+    private func watchStartUp() {
+        generation += 1
+        let current = generation
+        startWatchdog?.cancel()
+        startWatchdog = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(20))
+            guard let self, !Task.isCancelled, self.generation == current, self.phase == .loading else { return }
+            if !self.recover() { self.phase = .failed(.network("The stream didn't start. Try another source.")) }
+        }
     }
 
     private func didPlayToEnd() {
