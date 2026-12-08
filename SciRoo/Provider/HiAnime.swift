@@ -83,7 +83,8 @@ nonisolated struct HiAnime: Sendable {
     /// The first embed (in order) that plays, hedged: see `Catalog.firstSuccess`.
     @concurrent
     private func firstEmbed(_ attempts: [@Sendable () async throws -> StreamInfo?], mode: AudioMode) async throws -> StreamInfo {
-        let (found, errors) = await Catalog.firstSuccess(attempts, stagger: Self.embedHedgeDelay)
+        let (found, errors) = await Catalog.firstSuccess(attempts, stagger: Self.embedHedgeDelay,
+                                                         preferenceGrace: Catalog.preferenceGrace)
         try Task.checkCancellation()
         if let found { return found }
         if errors.contains(where: { ($0 as? ProviderError) == .cloudflare }) { throw ProviderError.cloudflare }

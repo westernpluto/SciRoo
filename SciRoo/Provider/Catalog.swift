@@ -126,7 +126,8 @@ nonisolated enum Catalog {
         let attempts: [@Sendable () async throws -> (anime: Anime, episodes: [Episode])?] = sources.map { source in
             { try await attempt(source) }
         }
-        let (found, errors) = await firstSuccess(attempts, stagger: hedgeDelay)
+        let (found, errors) = await firstSuccess(attempts, stagger: hedgeDelay,
+                                                 preferenceGrace: preferring == nil ? preferenceGrace : nil)
         try Task.checkCancellation()
         if let found {
             episodeLists.store(found, for: key)
@@ -138,6 +139,8 @@ nonisolated enum Catalog {
 
     /// How long a source gets before the next one is asked as well (see `firstSuccess`).
     static let hedgeDelay: Duration = .seconds(2.5)
+    /// How long a preferred source that hasn't answered is still waited for once another has.
+    static let preferenceGrace: Duration = .seconds(4)
 
     /// Returns the first success in the attempts' order (nil means "not here"): an earlier
     /// attempt wins even if a later one answers first, and nothing waits for a later one once an
@@ -148,13 +151,26 @@ nonisolated enum Catalog {
     /// one has had `stagger` without an answer (a hedge against a slow source), whichever
     /// comes first. A source that answers quickly is never doubled up; a slow one doesn't hold
     /// up the rest.
+    ///
+    /// With `preferenceGrace`, an earlier attempt that's still running gets only that long once
+    /// a later one has answered; then the later answer is used. Without it an earlier attempt is
+    /// always waited for (up to its own timeouts: a host that hangs held a stream up for 39 s).
     static func firstSuccess<T: Sendable>(_ attempts: [@Sendable () async throws -> T?],
-                                          stagger: Duration? = nil) async -> (value: T?, errors: [any Error]) {
+                                          stagger: Duration? = nil,
+                                          preferenceGrace: Duration? = nil) async -> (value: T?, errors: [any Error]) {
         guard !attempts.isEmpty else { return (nil, []) }
         return await withTaskGroup(of: AttemptEvent<T>.self) { group in
             var results = [Result<T?, any Error>?](repeating: nil, count: attempts.count)
             var started = 0
             var next = 0 // the first attempt that hasn't settled without a value
+            var graceStarted = false
+
+            func bestAnswer() -> T? {
+                for result in results {
+                    if case .success(let value?)? = result { return value }
+                }
+                return nil
+            }
 
             func launch(_ group: inout TaskGroup<AttemptEvent<T>>) {
                 let index = started
@@ -194,6 +210,12 @@ nonisolated enum Catalog {
                 case .hedge(let index):
                     // the last one is taking a while: start the next alongside it
                     if index == started, started < attempts.count, !Task.isCancelled { launch(&group) }
+                case .grace:
+                    // the earlier attempts had their chance: go with the best answer so far
+                    if let value = bestAnswer() {
+                        group.cancelAll()
+                        return (value, errors())
+                    }
                 case .settled(let index, let result):
                     results[index] = result
                     while next < results.count, let settled = results[next] {
@@ -206,6 +228,14 @@ nonisolated enum Catalog {
                     if next == attempts.count {
                         group.cancelAll() // pending hedge timers
                         return (nil, errors())
+                    }
+                    // a later attempt answered while an earlier one is still out: give it a moment
+                    if let preferenceGrace, !graceStarted, bestAnswer() != nil {
+                        graceStarted = true
+                        group.addTask {
+                            try? await Task.sleep(for: preferenceGrace)
+                            return .grace
+                        }
                     }
                     // everything started so far came up empty: don't wait for the timer
                     if next == started, started < attempts.count, !Task.isCancelled { launch(&group) }
@@ -274,7 +304,7 @@ nonisolated enum Catalog {
     @concurrent
     private static func resolveStream(for episode: Episode, of anime: Anime, mode: AudioMode) async throws -> StreamInfo {
         let (found, failures) = await firstSuccess(streamAttempts(for: episode, of: anime, mode: mode),
-                                                   stagger: streamHedgeDelay)
+                                                   stagger: streamHedgeDelay, preferenceGrace: preferenceGrace)
         try Task.checkCancellation()
         if let found { return found }
         let errors = failures.filter { !($0 is CancellationError) }
@@ -390,4 +420,6 @@ nonisolated enum AttemptEvent<T: Sendable>: Sendable {
     case settled(Int, Result<T?, any Error>)
     /// The hedge timer for the attempt at this index.
     case hedge(Int)
+    /// The time an earlier attempt gets once a later one has answered is up.
+    case grace
 }

@@ -234,6 +234,34 @@ struct HedgedFallbackTests {
         #expect(result.value == "preferred")
     }
 
+    @Test func aHangingPreferredSourceIsGivenOnlyTheGrace() async {
+        let clock = ContinuousClock()
+        let start = clock.now
+        let attempts: [@Sendable () async throws -> String?] = [
+            {
+                // a host that hangs until its timeout
+                try await Task.sleep(for: .seconds(30))
+                return "preferred"
+            },
+            { "backup" },
+        ]
+        let result = await Catalog.firstSuccess(attempts, stagger: .milliseconds(50), preferenceGrace: .milliseconds(300))
+        #expect(result.value == "backup")
+        #expect(clock.now - start < .seconds(5))
+    }
+
+    @Test func thePreferredSourceStillWinsWithinTheGrace() async {
+        let attempts: [@Sendable () async throws -> String?] = [
+            {
+                try await Task.sleep(for: .milliseconds(200))
+                return "preferred"
+            },
+            { "backup" },
+        ]
+        let result = await Catalog.firstSuccess(attempts, stagger: .milliseconds(20), preferenceGrace: .seconds(3))
+        #expect(result.value == "preferred")
+    }
+
     @Test func allFailingDoesNotWaitForTimers() async {
         let clock = ContinuousClock()
         let start = clock.now
