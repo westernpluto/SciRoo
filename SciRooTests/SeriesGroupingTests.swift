@@ -126,6 +126,34 @@ struct SeriesGroupingTests {
                                              "Mobile Suit Gundam Wing", "Mobile Suit Gundam 00"])
     }
 
+    /// AniList links "Cyberpunk: Edgerunners 2" to the first only as OTHER (a new story), but it's
+    /// the same show by name (TheTVDB has them as seasons 1 and 2): one series, two seasons. The
+    /// music video linked the same way isn't.
+    @Test func anotherSeasonByName() throws {
+        let answer = Data(#"""
+        {"data":{"Page":{"media":[
+         {"id":120377,"idMal":42310,"format":"ONA","episodes":10,"title":{"english":"Cyberpunk: Edgerunners","romaji":"Cyberpunk: Edgerunners"},"synonyms":[],"startDate":{"year":2022},
+          "relations":{"edges":[{"relationType":"CHARACTER","node":{"id":154591,"type":"ANIME","format":"MUSIC","title":{"romaji":"Let You Down"}}},
+                                {"relationType":"OTHER","node":{"id":195539,"type":"ANIME","format":"ONA","title":{"english":"Cyberpunk: Edgerunners 2","romaji":"Cyberpunk: Edgerunners 2"}}}]}},
+         {"id":195539,"idMal":61990,"format":"ONA","episodes":10,"title":{"english":"Cyberpunk: Edgerunners 2","romaji":"Cyberpunk: Edgerunners 2"},"synonyms":[],"startDate":{"year":2026},
+          "relations":{"edges":[{"relationType":"OTHER","node":{"id":120377,"type":"ANIME","format":"ONA","title":{"english":"Cyberpunk: Edgerunners","romaji":"Cyberpunk: Edgerunners"}}}]}},
+         {"id":154591,"idMal":53013,"format":"MUSIC","episodes":1,"title":{"english":null,"romaji":"Let You Down"},"synonyms":[],"startDate":{"year":2022},
+          "relations":{"edges":[{"relationType":"OTHER","node":{"id":120377,"type":"ANIME","format":"ONA","title":{"romaji":"Cyberpunk: Edgerunners"}}}]}}
+        ]}}}
+        """#.utf8)
+        let index = try #require(SeriesGrouping.parseIndex(answer))
+        let series = Dictionary(uniqueKeysWithValues: index.shows.map { ($0.anilistID, $0.series) })
+        #expect(series[120377] == series[195539])
+        #expect(series[154591] != series[120377]) // its music video, by another name
+        let seasons = index.shows.filter { $0.series == series[120377] }.allSatisfy { $0.isSeason }
+        #expect(seasons) // an ONA series' seasons
+        let results = [Anime(id: "cyberpunk-edgerunners", title: "Cyberpunk: Edgerunners"),
+                       Anime(id: "cyberpunk-edgerunners-2", title: "Cyberpunk: Edgerunners 2")]
+        let hits = SeriesGrouping.group(results, index: index, query: "cyberpunk edgerunners")
+        #expect(hits.map(\.face.id) == ["cyberpunk-edgerunners"])
+        #expect(hits.first?.summary == "2 seasons")
+    }
+
     @Test func seasonLabels() {
         #expect(SeriesGrouping.seasonLabel(Anime(id: "a", title: "The Eminence in Shadow 2nd Season"), show: nil) == "Season 2")
         #expect(SeriesGrouping.seasonLabel(Anime(id: "a", title: "Attack on Titan Season 3 Part 2"), show: nil) == "Season 3")

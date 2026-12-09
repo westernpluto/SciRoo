@@ -349,6 +349,20 @@ struct LiveCombinedTests {
             guard requests.count <= 1 else { throw LiveFailure("\(requests.count) requests") }
             return second
         } detail: { "\($0.title): \($0.seasons.count) seasons, as its series' page" }
+        try await step(area, "Cyberpunk: Edgerunners: its second season (AniList: OTHER)") {
+            guard let first = await ShowInfoProvider.info(malID: 42310), first.seasons.contains(where: { $0.malID == 61990 }) else {
+                throw LiveFailure("no Edgerunners 2 among its seasons")
+            }
+            return first
+        } detail: { "Seasons: \($0.seasons.map(\.title).joined(separator: ", "))" }
+        try await step(area, "“cyberpunk edgerunners” in search: one series") {
+            async let index = SeriesGrouping.index(for: "cyberpunk edgerunners")
+            let results = (try? await Catalog.search("cyberpunk edgerunners", in: .hianime)) ?? []
+            let hits = SeriesGrouping.group(results, index: await index, query: "cyberpunk edgerunners")
+            let series = hits.filter { $0.face.title.localizedCaseInsensitiveContains("edgerunners") }
+            guard series.count == 1 else { throw LiveFailure(series.map(\.face.title).joined(separator: ", ")) }
+            return series[0]
+        } detail: { "\($0.face.title): \($0.summary ?? "\($0.members.count) shows")" }
         try await step(area, "One Piece Film: Red's page: the way back to One Piece") {
             guard let red = await ShowInfoProvider.info(malID: 50410), red.seasons.contains(where: { $0.malID == 21 }) else {
                 throw LiveFailure("no One Piece among its series")

@@ -140,7 +140,7 @@ nonisolated enum ShowInfoProvider {
     @concurrent
     static func info(malID: Int, franchise known: ShowInfo? = nil) async -> ShowInfo? {
         if let kept = memory.value(for: String(malID)) { return kept }
-        let file = AppFolders.caches.appending(path: "shows/v6/\(malID).json")
+        let file = AppFolders.caches.appending(path: "shows/v7/\(malID).json")
         if let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(ShowInfo.self, from: data),
            Date.now.timeIntervalSince(saved.fetched) < lifetime {
             memory.store(saved, for: String(malID))
@@ -181,7 +181,8 @@ nonisolated enum ShowInfoProvider {
         guard let media = mediaObjects(in: data).first, let current = entry(media) else { return ([], []) }
         var chain: [Int: ShowInfo.Entry] = [current.anilistID: current]
         var objects: [[String: Any]] = [media]
-        var frontier = chainNeighbours(of: media)
+        let names = seriesNames(of: media)
+        var frontier = chainNeighbours(of: media).union(sameNamed(of: media, names: names))
         if !current.isSeason { frontier.formUnion(neighbours(of: media, types: ["PARENT"])) }
         var level = 0
         while !frontier.isEmpty, level < 10, chain.count < 40 {
@@ -193,7 +194,7 @@ nonisolated enum ShowInfoProvider {
                 guard let found = entry(object) else { continue }
                 chain[found.anilistID] = found
                 objects.append(object)
-                frontier.formUnion(chainNeighbours(of: object))
+                frontier.formUnion(chainNeighbours(of: object).union(sameNamed(of: object, names: names)))
             }
             frontier.subtract(chain.keys)
         }
@@ -248,6 +249,28 @@ nonisolated enum ShowInfoProvider {
     /// AniList ids of the entries directly before and after this one (sequels and prequels).
     static func chainNeighbours(of media: [String: Any]) -> Set<Int> {
         neighbours(of: media, types: ["SEQUEL", "PREQUEL"])
+    }
+
+    /// A show's names without their seasons ("Cyberpunk: Edgerunners 2" → "cyberpunk
+    /// edgerunners"), to tell its other seasons by.
+    static func seriesNames(of media: [String: Any]) -> Set<String> {
+        let titles = media["title"] as? [String: Any]
+        return Set([titles?["english"], titles?["romaji"]].compactMap { $0 as? String }
+            .map { SeriesGrouping.seriesKey(Anime.matchKey($0)) }.filter { !$0.isEmpty })
+    }
+
+    /// Shows AniList links only as OTHER that are the same show by name: another season with a
+    /// new story ("Cyberpunk: Edgerunners 2" to "Cyberpunk: Edgerunners"; TheTVDB has them as
+    /// seasons 1 and 2 of one series). Music videos and crossovers have other names.
+    static func sameNamed(of media: [String: Any], names: Set<String>) -> Set<Int> {
+        let edges = (media["relations"] as? [String: Any])?["edges"] as? [[String: Any]] ?? []
+        return Set(edges.compactMap { edge -> Int? in
+            guard edge["relationType"] as? String == "OTHER", let node = edge["node"] as? [String: Any],
+                  (node["type"] as? String ?? "ANIME") == "ANIME", node["format"] as? String != "MUSIC",
+                  let id = node["id"] as? Int, !seriesNames(of: node).isDisjoint(with: names)
+            else { return nil }
+            return id
+        })
     }
 
     // MARK: Parsing (pure, covered by unit tests)
@@ -319,8 +342,8 @@ nonisolated enum ShowInfoProvider {
 
     /// An attached entry's fields: no relations (the chain's are what's followed).
     static let attachedFields = "id idMal type format status episodes title { english romaji } synonyms startDate { year month } coverImage { extraLarge large }"
-    static let nodeFields = "id idMal type format status episodes title { english romaji } synonyms startDate { year month } coverImage { extraLarge large } relations { edges { relationType node { id type } } }"
-    static let detailFields = "id idMal type format status episodes season seasonYear duration averageScore meanScore genres description(asHtml: false) bannerImage title { english romaji } synonyms startDate { year month day } studios(isMain: true) { nodes { name } } coverImage { extraLarge large color } relations { edges { relationType node { id type } } }"
+    static let nodeFields = "id idMal type format status episodes title { english romaji } synonyms startDate { year month } coverImage { extraLarge large } relations { edges { relationType node { id type format title { english romaji } } } }"
+    static let detailFields = "id idMal type format status episodes season seasonYear duration averageScore meanScore genres description(asHtml: false) bannerImage title { english romaji } synonyms startDate { year month day } studios(isMain: true) { nodes { name } } coverImage { extraLarge large color } relations { edges { relationType node { id type format title { english romaji } } } }"
 
     /// One AniList GraphQL request; text from the user (a search) goes in `variables`, never
     /// into the query itself. AniList allows so many requests a minute (30 while it's under

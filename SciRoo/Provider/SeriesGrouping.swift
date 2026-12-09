@@ -77,20 +77,21 @@ nonisolated enum SeriesGrouping {
     // MARK: AniList
 
     /// AniList's answer for a search, kept ten minutes; nil when it can't be reached (then
-    /// only a source's separate dub listings are folded, see `group`).
+    /// only a source's separate dub listings are folded, see `group`). Results show meanwhile.
     @concurrent
     static func index(for query: String) async -> SeriesIndex? {
         let key = Anime.matchKey(query)
         guard !key.isEmpty else { return nil }
         if let kept = cache.value(for: key) { return kept }
-        guard let data = try? await ShowInfoProvider.query(searchQuery, variables: ["search": query], timeout: 6, waits: false),
+        // the person is searching: as pressing as a show page (the minute's reserve is theirs too)
+        guard let data = try? await ShowInfoProvider.query(searchQuery, variables: ["search": query], timeout: 6),
               let index = parseIndex(data)
         else { return nil }
         cache.store(index, for: key)
         return index
     }
 
-    static let searchQuery = "query ($search: String) { Page(perPage: 25) { media(search: $search, type: ANIME, sort: SEARCH_MATCH) { id idMal format title { english romaji } synonyms startDate { year month day } coverImage { extraLarge large } relations { edges { relationType node { id type format } } } } } }"
+    static let searchQuery = "query ($search: String) { Page(perPage: 25) { media(search: $search, type: ANIME, sort: SEARCH_MATCH) { id idMal format episodes title { english romaji } synonyms startDate { year month day } coverImage { extraLarge large } relations { edges { relationType node { id type format title { english romaji } } } } } } }"
 
     private static let cache = TimedCache<SeriesIndex>(lifetime: 600, limit: 40)
 
@@ -117,9 +118,9 @@ nonisolated enum SeriesGrouping {
         for object in media {
             guard let id = object["id"] as? Int else { continue }
             join(id, id)
-            for neighbour in ShowInfoProvider.neighbours(of: object, types: ShowInfoProvider.franchiseRelations) {
-                join(id, neighbour)
-            }
+            let related = ShowInfoProvider.neighbours(of: object, types: ShowInfoProvider.franchiseRelations)
+                .union(ShowInfoProvider.sameNamed(of: object, names: ShowInfoProvider.seriesNames(of: object)))
+            for neighbour in related { join(id, neighbour) }
             let titles = object["title"] as? [String: Any]
             let names = [titles?["english"], titles?["romaji"]].compactMap { $0 as? String }
                 + (object["synonyms"] as? [String] ?? [])
@@ -138,17 +139,14 @@ nonisolated enum SeriesGrouping {
         return SeriesIndex(shows: shows)
     }
 
-    /// TV and TV shorts are seasons; an ONA is when it's a sequel or prequel of a TV season.
+    /// TV and TV shorts are seasons; an ONA (a web series) is too, unless it's a side story of
+    /// another show (Frieren's mini-anime) or a single episode (One Piece's "MONSTERS").
     static func isSeason(format: String?, media: [String: Any]) -> Bool {
         switch format {
         case "TV", "TV_SHORT": return true
         case "ONA":
-            let edges = (media["relations"] as? [String: Any])?["edges"] as? [[String: Any]] ?? []
-            return edges.contains { edge in
-                guard let type = edge["relationType"] as? String, type == "SEQUEL" || type == "PREQUEL",
-                      let node = edge["node"] as? [String: Any] else { return false }
-                return ["TV", "TV_SHORT"].contains(node["format"] as? String ?? "")
-            }
+            guard media["episodes"] as? Int != 1 else { return false }
+            return ShowInfoProvider.neighbours(of: media, types: ["PARENT"]).isEmpty
         default: return false
         }
     }
