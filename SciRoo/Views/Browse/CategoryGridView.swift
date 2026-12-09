@@ -4,6 +4,7 @@ import SwiftUI
 struct CategoryGridView: View {
     let category: BrowseCategory
 
+    @Environment(HistoryStore.self) private var history
     @State private var items: [BrowseItem] = []
     @State private var page = 0
     @State private var lastPage = 1
@@ -34,16 +35,20 @@ struct CategoryGridView: View {
             }
         } else {
             let layout = FoldGridLayout.make(for: geometry, minCellWidth: 112, spacing: 14, margin: 20, maxColumns: 8)
+            // each series once (see SeriesFolding), opening the season you've been watching
+            let art = SeriesPosterStore.shared
+            let watched = Dictionary(history.entries.map { (art.seriesKey(for: $0.anime), $0.anime) }, uniquingKeysWith: { first, _ in first })
+            let shown = SeriesFolding.fold(items, series: art.seriesKey(for:)) { key, anime in watched[key] ?? anime }
             ScrollView {
                 LazyVGrid(columns: layout.columns, alignment: .leading, spacing: 20) {
-                    ForEach(items) { item in
+                    ForEach(shown) { item in
                         NavigationLink(value: BrowseRoute.anime(item.anime)) {
                             PosterCard(item: item)
                         }
                         .buttonStyle(.plain)
                         .contextMenu { OpenInNewWindowButton(anime: item.anime) }
                         .onAppear {
-                            if item.id == items.last?.id { Task { await loadNextPage() } }
+                            if item.id == shown.last?.id { Task { await loadNextPage() } }
                         }
                     }
                 }

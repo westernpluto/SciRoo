@@ -1,9 +1,9 @@
 import Foundation
 
-// Search lists a series once. The sources list every season, movie and dub as a show of its
-// own; AniList knows which belong together (sequels and prequels, the chain a show page's
-// seasons row follows), so a search asks it once, alongside the sources, and folds each series
-// into one result. That result shows the series as the search names it (its first season, or
+// Search lists a series once. The sources list every season, movie, special and dub as a show
+// of its own; AniList knows which belong together (sequels and prequels, and the movies,
+// specials, side stories, recaps and spin-offs hung off them: what a show page lists), so a
+// search asks it once, alongside the sources, and folds each series into one result. That result shows the series as the search names it (its first season, or
 // the season or movie searched for), with that listing's own poster, and opens where you left
 // off; the others are a tap away in its page's seasons row.
 
@@ -18,7 +18,7 @@ nonisolated struct SeriesIndex: Sendable, Equatable {
         let format: String?
         /// yyyymmdd, unknown parts high so they sort last.
         let start: Int
-        /// The series: the same for every show sequels and prequels connect.
+        /// The series: the same for every show those relations connect.
         var series: Int
         /// Its AniList cover: for a listing that has no poster of its own.
         var cover: URL? = nil
@@ -114,7 +114,9 @@ nonisolated enum SeriesGrouping {
         for object in media {
             guard let id = object["id"] as? Int else { continue }
             join(id, id)
-            for neighbour in ShowInfoProvider.chainNeighbours(of: object) { join(id, neighbour) }
+            for neighbour in ShowInfoProvider.neighbours(of: object, types: ShowInfoProvider.franchiseRelations) {
+                join(id, neighbour)
+            }
             let titles = object["title"] as? [String: Any]
             let names = [titles?["english"], titles?["romaji"]].compactMap { $0 as? String }
                 + (object["synonyms"] as? [String] ?? [])
@@ -177,6 +179,10 @@ nonisolated enum SeriesGrouping {
                 if let a = shows[i], let b = shows[j] {
                     if a.series == b.series { join(i, j) }
                 } else if !bases[i].isDisjoint(with: bases[j]) {
+                    join(i, j)
+                } else if shows[i] != nil, isExtra(keys[j], of: keys[i]) {
+                    join(i, j)
+                } else if shows[j] != nil, isExtra(keys[i], of: keys[j]) {
                     join(i, j)
                 }
             }
@@ -263,6 +269,22 @@ nonisolated enum SeriesGrouping {
         let movie = Set(keys.compactMap(withoutMovieWord))
         if !movie.isEmpty, let show = index.show(for: anime, keys: movie), show.format == "MOVIE" { return show }
         return nil
+    }
+
+    /// A movie or special AniList doesn't know, of a series it does: its title is the series'
+    /// name and then a movie's or special's ("One Piece Movie 1", "One Piece: Episode of
+    /// Skypiea", "One Piece 3D: Strawhat Chase"). A title that only starts with the name ("Mobile
+    /// Suit Gundam Wing") isn't enough: that can be a series of its own.
+    static func isExtra(_ keys: Set<String>, of series: Set<String>) -> Bool {
+        keys.contains { key in
+            series.contains { name in
+                guard name.count >= 4, key.hasPrefix(name + " ") else { return false }
+                let rest = key.dropFirst(name.count + 1).split(separator: " ").map(String.init)
+                return rest.contains { ["movie", "movies", "film", "films", "special", "specials", "ova", "ovas", "oad", "recap"].contains($0)
+                    || $0.hasPrefix("3d") }
+                    || zip(rest, rest.dropFirst()).contains { $0 == "episode" && $1 == "of" }
+            }
+        }
     }
 
     /// "Season 2", "Final Season" or "Movie", from AniList's format or the show's own title; nil

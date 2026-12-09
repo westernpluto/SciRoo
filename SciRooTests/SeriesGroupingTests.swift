@@ -42,7 +42,7 @@ struct SeriesGroupingTests {
         #expect(series[130298] == series[161964])
         #expect(series[161964] == series[171952])
         #expect(series[156001] == series[169929])
-        #expect(series[156001] != series[130298]) // a side story is its own series, as on the show page
+        #expect(series[156001] == series[130298]) // the shorts are a side story of the series: part of it
         #expect(SeriesGrouping.parseIndex(Data("{}".utf8)) == nil)
     }
 
@@ -105,6 +105,23 @@ struct SeriesGroupingTests {
         // the movie's listing has no poster in this fixture: AniList's cover stands in
         let movie = SeriesGrouping.group(results, index: Self.index, query: "lost echoes")
         #expect(movie.first?.face.poster == URL(string: "https://img.anili.st/movie.jpg"))
+    }
+
+    /// One Piece's movies and specials the sites name their own way (AniList doesn't know "One
+    /// Piece Movie 1" by that name) still fold into it; Gundam's other series don't.
+    @Test func moviesAndSpecialsByName() {
+        let index = SeriesIndex(shows: [
+            .init(anilistID: 21, malID: 21, keys: ["one piece"], format: "TV", start: 1999_10_20, series: 21),
+            .init(anilistID: 80, malID: 80, keys: ["mobile suit gundam"], format: "TV", start: 1979_04_07, series: 80),
+        ])
+        let results = ["One Piece", "One Piece Movie 1", "One Piece: Episode of Skypiea", "One Piece 3D: Strawhat Chase",
+                       "One Piece Film: Strong World Episode 0", "One Piece Fan Letter",
+                       "Mobile Suit Gundam", "Mobile Suit Gundam Wing", "Mobile Suit Gundam 00"]
+            .map { Anime(id: $0, title: $0) }
+        let hits = SeriesGrouping.group(results, index: index, query: "")
+        #expect(hits.first?.members.count == 5) // the series and its four
+        #expect(hits.map(\.face.title) == ["One Piece", "One Piece Fan Letter", "Mobile Suit Gundam",
+                                             "Mobile Suit Gundam Wing", "Mobile Suit Gundam 00"])
     }
 
     @Test func seasonLabels() {

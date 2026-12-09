@@ -32,11 +32,20 @@ nonisolated enum SeriesPosters {
         }
     }
 
-    /// One of AniList's matches, as much as naming it takes.
+    /// One of AniList's matches, as much as naming it takes, and its cover (for a show TheTVDB
+    /// has no poster for).
     nonisolated struct Candidate: Sendable, Equatable {
         let malID: Int?
         let format: String?
         let keys: Set<String>
+        var cover: URL? = nil
+    }
+
+    /// A listing's series artwork: its poster (TheTVDB's, else AniList's cover) and TheTVDB
+    /// series (what tells one series from another in a list).
+    nonisolated struct Artwork: Sendable, Equatable {
+        var poster: URL?
+        var series: Int?
     }
 
     /// The keys and the same without "the" ("Attack on Titan: The Final Season" is AniList's
@@ -47,11 +56,11 @@ nonisolated enum SeriesPosters {
 
     static let batch = 24
 
-    /// MAL ids by lookup key: the show's, or nil when AniList has none by that name. A key
-    /// missing from the answer couldn't be looked up (AniList down or limiting): ask again later.
+    /// AniList's match by lookup key, or nil when it has none by that name. A key missing from
+    /// the answer couldn't be looked up (AniList down or limiting): ask again later.
     @concurrent
-    static func malIDs(for lookups: [Lookup]) async -> [String: Int?] {
-        var found: [String: Int?] = [:]
+    static func matches(for lookups: [Lookup]) async -> [String: Candidate?] {
+        var found: [String: Candidate?] = [:]
         for start in stride(from: 0, to: lookups.count, by: batch) {
             let chunk = Array(lookups[start..<min(start + batch, lookups.count)])
             let request = searchQuery(chunk.map(\.query))
@@ -59,16 +68,17 @@ nonisolated enum SeriesPosters {
                   let pages = parseSearch(data, count: chunk.count)
             else { continue }
             for (lookup, page) in zip(chunk, pages) {
-                found[lookup.key] = .some(match(lookup, in: page)?.malID)
+                found[lookup.key] = .some(match(lookup, in: page))
             }
         }
         return found
     }
 
-    /// The series' poster for a MAL id (from its episode guide, kept with it).
+    /// The series' poster and TheTVDB series for a MAL id (from its episode guide, kept with it).
     @concurrent
-    static func poster(malID: Int) async -> URL? {
-        await EpisodeGuide.guide(malID: malID)?.art?.poster
+    static func artwork(malID: Int) async -> Artwork {
+        let guide = await EpisodeGuide.guide(malID: malID)
+        return Artwork(poster: guide?.art?.poster, series: guide?.tvdbID)
     }
 
     /// TheTVDB's 340 × 500 version of a poster ("….jpg" → "…_t.jpg"), for a small card.
@@ -94,7 +104,7 @@ nonisolated enum SeriesPosters {
     static func searchQuery(_ titles: [String]) -> (query: String, variables: [String: String]) {
         let declarations = titles.indices.map { "$s\($0): String" }.joined(separator: ", ")
         let pages = titles.indices.map {
-            "m\($0): Page(perPage: 3) { media(search: $s\($0), type: ANIME, sort: SEARCH_MATCH) { idMal format title { english romaji } synonyms } }"
+            "m\($0): Page(perPage: 3) { media(search: $s\($0), type: ANIME, sort: SEARCH_MATCH) { idMal format title { english romaji } synonyms coverImage { extraLarge large } } }"
         }
         let variables = Dictionary(uniqueKeysWithValues: titles.enumerated().map { ("s\($0.offset)", $0.element) })
         return ("query (\(declarations)) { \(pages.joined(separator: " ")) }", variables)
@@ -109,8 +119,10 @@ nonisolated enum SeriesPosters {
             ((payload["m\(index)"] as? [String: Any])?["media"] as? [[String: Any]] ?? []).map { media in
                 let titles = media["title"] as? [String: Any]
                 let names = [titles?["english"], titles?["romaji"]].compactMap { $0 as? String } + (media["synonyms"] as? [String] ?? [])
+                let cover = media["coverImage"] as? [String: Any]
                 return Candidate(malID: media["idMal"] as? Int, format: media["format"] as? String,
-                                 keys: loose(Set(names.map(Anime.matchKey).filter { !$0.isEmpty })))
+                                 keys: loose(Set(names.map(Anime.matchKey).filter { !$0.isEmpty })),
+                                 cover: ((cover?["extraLarge"] ?? cover?["large"]) as? String).flatMap { URL(string: $0) })
             }
         }
     }

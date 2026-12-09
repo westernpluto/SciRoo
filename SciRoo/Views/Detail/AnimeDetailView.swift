@@ -1,20 +1,19 @@
 import SwiftUI
 
-/// A show's page. Another season (or movie) picked from its seasons row takes this page's place
-/// rather than opening on top of it, so Back always leads to where the show was opened from.
+/// A show's page. Another season (or movie) picked from its seasons row takes its place in the
+/// same page: the series' art and rows and the scroll position stay, the season's title, poster,
+/// stats and episodes change. Back always leads to where the show was opened from.
 struct AnimeDetailView: View {
     let anime: Anime
     @State private var current: Anime?
-    /// The franchise, shown on the next season's page while its own info loads.
+    /// The franchise, shown while the next season's own info loads.
     @State private var carried: ShowInfo?
 
     var body: some View {
-        let shown = current ?? anime
-        ShowPage(anime: shown, carried: carried) { next, franchise in
+        ShowPage(anime: current ?? anime, carried: carried) { next, franchise in
             carried = franchise
             current = next
         }
-        .id(shown.id)
     }
 }
 
@@ -46,9 +45,12 @@ struct ShowPage: View {
     @State private var info: ShowInfo?
     /// The show's TVDB art (its wide background), from the episode guide.
     @State private var art: EpisodeGuide.Art?
-    /// The episode whose sheet is open, and one to play once it has closed.
-    @State private var selected: Episode?
-    @State private var pendingPlay: Episode?
+    /// The show `info` is for (another season's, for a moment, after switching).
+    @State private var infoFor: String?
+    /// The show the page's season state (episodes, source, mode) belongs to.
+    @State private var pageFor: String?
+    /// Switching seasons: the last season's episodes stay, dimmed, until the new ones are in.
+    @State private var switching = false
     /// The season being looked up on the sources, and one none of them has.
     @State private var opening: Int?
     @State private var missing: ShowInfo.Entry?
@@ -58,7 +60,7 @@ struct ShowPage: View {
 
     /// Links learned while loading, plus whatever history knows (artwork, MAL id, links).
     private var show: Anime {
-        var show = learned ?? anime
+        var show = (learned?.id == anime.id ? learned : nil) ?? anime
         if let saved = entry?.anime { show.merge(saved) }
         return show
     }
@@ -69,8 +71,14 @@ struct ShowPage: View {
     private var modeBinding: Binding<AudioMode> {
         Binding(get: { mode }, set: { modeOverride = $0 })
     }
-    /// The season's (or movie's) own poster: the site's title-card art, else AniList's cover.
-    private var seasonCover: URL? { show.poster ?? info?.cover }
+    /// This show's own info (not, for a moment after switching, the last season's).
+    private var seasonInfo: ShowInfo? { infoFor == anime.id ? info : nil }
+    /// The season's (or movie's) own poster, database art first (it's there whether or not a
+    /// site is): AniList's cover, else what it was listed with, else the series' TVDB poster.
+    private var seasonCover: URL? { seasonInfo?.cover ?? show.poster ?? art?.poster }
+    /// Wide art for an episode without a still: the series' background, else AniList's banner.
+    /// Never a poster (it would be cropped to a strip).
+    private var wideArt: URL? { art?.fanart ?? info?.banner }
     /// Nothing for a show that isn't out yet: a source may list a placeholder episode for it.
     private var episodes: [Episode] { unreleased ? [] : loaded }
     private var unreleased: Bool { info?.isUnreleased(today: EpisodeGuide.today) == true }
@@ -110,8 +118,22 @@ struct ShowPage: View {
             .navigationTitle(anime.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbarContent }
-            .task(id: reloadToken) {
-                guard loadedToken != reloadToken || loaded.isEmpty else { return }
+            .task(id: "\(anime.id)#\(reloadToken)") {
+                if pageFor != anime.id {
+                    if pageFor != nil {
+                        // another season in this page's place: the last one's state goes; its
+                        // episodes stay, dimmed, until the new ones are in
+                        learned = nil
+                        episodeSource = nil
+                        chosenSource = nil
+                        modeOverride = nil
+                        loadedToken = nil
+                        newestFirst = false
+                        switching = !loaded.isEmpty
+                    }
+                    pageFor = anime.id
+                }
+                guard loadedToken != reloadToken || loaded.isEmpty || switching else { return }
                 await load()
             }
             // a source switched to in the player sticks: reload from it for the next Resume
@@ -125,7 +147,7 @@ struct ShowPage: View {
             .task(id: prefetchKey) {
                 // fetch the Play/Resume episode's stream and its playlist now, so tapping it
                 // starts at once
-                guard let index = primaryIndex,
+                guard !switching, let index = primaryIndex,
                       let info = try? await Catalog.stream(for: episodes[index], of: show, mode: mode)
                 else { return }
                 await PreparedAssets.prepare(info)
@@ -136,33 +158,26 @@ struct ShowPage: View {
                    let own = anime.poster, own.host()?.contains("anilist") == false {
                     history.setPoster(own, for: anime)
                 }
+                let shown = anime.id
                 if let malID = show.malID ?? MALIDMemo.shared.malID(for: anime.id) {
-                    if let kept = ShowInfoProvider.cached(malID: malID) { info = kept }
-                    if let kept = EpisodeGuide.cached(malID: malID)?.art { art = kept }
+                    if let kept = ShowInfoProvider.cached(malID: malID) {
+                        info = kept
+                        infoFor = shown
+                    }
+                    // the series' art stays across its seasons (no new hero sliding in)
+                    if art == nil, let kept = EpisodeGuide.cached(malID: malID)?.art { art = kept }
                 }
-                if let fetched = await Catalog.showInfo(for: show) { info = fetched }
+                if let fetched = await Catalog.showInfo(for: show), shown == anime.id {
+                    info = fetched
+                    infoFor = shown
+                }
                 if art == nil, let malID = info?.malID { art = await EpisodeGuide.guide(malID: malID)?.art }
             }
             // alongside the info: the art doesn't wait for it
             .task(id: anime.id) { await loadArt() }
             // the series' poster, for listing it (Continue Watching, the Library) without a lookup
             .onChange(of: art) { _, art in
-                if let poster = art?.poster { SeriesPosterStore.shared.remember(poster, for: anime) }
-            }
-            .sheet(item: $selected, onDismiss: {
-                if let episode = pendingPlay {
-                    pendingPlay = nil
-                    play(episode)
-                }
-            }) { episode in
-                EpisodeSheet(episode: episode, show: show, fallbackArt: art?.fanart ?? info?.banner, mode: mode,
-                             progress: history.progress(for: anime, episode: episode),
-                             download: downloads.item(show, episode, mode),
-                             onPlay: {
-                                 pendingPlay = episode
-                                 selected = nil
-                             },
-                             onDownload: { downloads.download(episode, of: show, mode: mode) })
+                SeriesPosterStore.shared.remember(poster: art?.poster, series: nil, for: anime)
             }
             .fullScreenCover(item: $playerRequest) { request in
                 PlayerScreen(request: request, history: history)
@@ -187,8 +202,8 @@ struct ShowPage: View {
                                    description: Text("No source lists any episodes for this title yet."))
         default:
             FoldAwareEpisodeGrid(anime: show, episodes: isFeature ? [] : orderedEpisodes, lastWatched: entry?.lastEpisode,
-                                 mode: mode, backdrop: info?.banner ?? show.poster ?? carried?.banner,
-                                 hero: art?.fanart, onSelect: { selected = $0 }, onPlay: play) {
+                                 mode: mode, backdrop: info?.banner ?? seasonCover ?? carried?.banner,
+                                 hero: art?.fanart, wideArt: wideArt, dimmed: switching, onPlay: play) {
                 header
             }
             .refreshable { await load(fresh: true) }
@@ -225,13 +240,17 @@ struct ShowPage: View {
                 .frame(maxWidth: 720, alignment: .leading)
             }
             if let franchise = info ?? carried {
-                let current = info?.malID ?? show.malID
+                let current = show.malID ?? seasonInfo?.malID
                 if franchise.seasons.count > 1 {
                     FranchiseRow(title: "Seasons", entries: franchise.seasons, currentMALID: current, numbered: true,
                                  opening: opening, onSelect: openSeason)
                 }
-                if !franchise.related.isEmpty {
-                    FranchiseRow(title: "Movies & Specials", entries: franchise.related, currentMALID: current,
+                if !franchise.movies.isEmpty {
+                    FranchiseRow(title: "Movies", entries: franchise.movies, currentMALID: current,
+                                 opening: opening, onSelect: openSeason)
+                }
+                if !franchise.specials.isEmpty {
+                    FranchiseRow(title: "Specials", entries: franchise.specials, currentMALID: current,
                                  opening: opening, onSelect: openSeason)
                 }
             }
@@ -407,13 +426,19 @@ struct ShowPage: View {
         guard opening == nil else { return }
         opening = entry.anilistID
         Task {
+            // its info, art and episodes are fetched while its card shows it's opening, so the
+            // page changes in one step rather than piece by piece
+            async let warmed: Void = Catalog.warmSeason(malID: entry.malID)
             let found = await SeasonFinder.find(entry, in: history)
-            opening = nil
             if var found {
-                // the site's own poster; AniList's cover when the site has none
-                if found.poster == nil { found.poster = entry.cover }
+                found.poster = entry.cover ?? found.poster // AniList's (database art), as its card
+                await Catalog.warmEpisodes(of: found)
+                await warmed
+                opening = nil
                 onSwitch(found, info ?? carried)
             } else {
+                await warmed
+                opening = nil
                 missing = entry
             }
         }
@@ -471,19 +496,27 @@ struct ShowPage: View {
 
     private func load(fresh: Bool = false) async {
         if loaded.isEmpty { phase = .loading }
+        let shown = anime.id
         do {
             // the source you picked (here, or earlier in the player) first; kept five minutes,
             // pull to refresh to look again
             let result = try await Catalog.episodes(for: show, preferring: chosenSource ?? entry?.chosenSource,
                                                     fresh: fresh)
+            guard shown == anime.id else { return } // switched again meanwhile
             loadedToken = reloadToken
             learned = result.anime
             episodeSource = result.episodes.first?.source
             loaded = result.episodes
+            switching = false
             phase = .loaded
         } catch is CancellationError {
             // view went away
         } catch {
+            guard shown == anime.id else { return }
+            if switching {
+                loaded = []
+                switching = false
+            }
             phase = .failed(ProviderError(error))
         }
     }
@@ -494,7 +527,7 @@ struct ShowPage: View {
     }
 
     private func play(_ episode: Episode) {
-        guard let index = episodes.firstIndex(of: episode) else { return }
+        guard !switching, let index = episodes.firstIndex(of: episode) else { return }
         playerRequest = PlayerRequest(anime: show, episodes: episodes, startIndex: index, mode: mode)
     }
 }

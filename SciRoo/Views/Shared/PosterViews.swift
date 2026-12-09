@@ -64,6 +64,8 @@ struct MonogramArtwork: View {
 /// when there is one.
 struct PosterCard: View {
     let anime: Anime
+    /// What the card's called: the series' name for a season listed as its series.
+    var title: String
     var caption: String?
     var rank: Int?
     /// Fixed width in horizontal rows; nil to fill a grid cell.
@@ -71,6 +73,7 @@ struct PosterCard: View {
 
     init(item: BrowseItem, width: CGFloat? = nil) {
         self.anime = item.anime
+        self.title = item.seriesTitle ?? item.anime.title
         self.caption = item.caption
         self.rank = item.rank
         self.width = width
@@ -78,6 +81,7 @@ struct PosterCard: View {
 
     init(anime: Anime, caption: String?, width: CGFloat? = nil) {
         self.anime = anime
+        self.title = anime.title
         self.caption = caption
         self.width = width
     }
@@ -96,7 +100,7 @@ struct PosterCard: View {
                             .padding(6)
                     }
                 }
-            Text(anime.title)
+            Text(title)
                 .font(.footnote.weight(.medium))
                 .lineLimit(2, reservesSpace: true)
                 .multilineTextAlignment(.leading)
@@ -111,7 +115,7 @@ struct PosterCard: View {
         .contentShape(.rect)
         .hoverEffect()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(anime.title)
+        .accessibilityLabel(title)
         .accessibilityValue(caption ?? "")
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("poster")

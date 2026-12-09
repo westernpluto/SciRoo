@@ -1,22 +1,25 @@
 import Foundation
 import Observation
 
-/// The series posters listings show (see `SeriesPosters`), kept on disk: a poster for a
-/// fortnight, "none" for three days. A listing's poster asks for its series' when it appears; the
-/// asks of a moment are looked up together.
+/// Each listing's series artwork (see `SeriesPosters`): its poster (TheTVDB's, else AniList's
+/// cover; database art, there whether or not a site is) and its TheTVDB series, which tells one
+/// series from another in a list. Kept on disk: art for a fortnight, "none" for three days. A
+/// listing asks for its when it appears; the asks of a moment are looked up together.
 @MainActor @Observable
 final class SeriesPosterStore {
     static let shared = SeriesPosterStore()
 
-    /// Known posters by normalized title: what listings read.
+    /// Known posters and series by normalized title: what listings read.
     private(set) var posters: [String: URL] = [:]
+    private(set) var series: [String: Int] = [:]
 
     nonisolated struct Saved: Codable, Sendable {
         var poster: URL?
+        var series: Int?
         var date: Date
     }
 
-    static let posterLifetime: TimeInterval = 14 * 86400
+    static let lifetime: TimeInterval = 14 * 86400
     static let missLifetime: TimeInterval = 3 * 86400
     /// ani.zip answers at a time.
     static let concurrency = 6
@@ -31,21 +34,33 @@ final class SeriesPosterStore {
     @ObservationIgnored private var pausedUntil: Date = .distantPast
     @ObservationIgnored private let file: URL
 
-    init(file: URL = AppFolders.caches.appending(path: "series-posters.json")) {
+    init(file: URL = AppFolders.caches.appending(path: "series-artwork.json")) {
         self.file = file
         guard let data = try? Data(contentsOf: file),
               let all = try? JSONDecoder().decode([String: Saved].self, from: data)
         else { return }
         let now = Date.now
-        saved = all.filter { now.timeIntervalSince($0.value.date) < ($0.value.poster == nil ? Self.missLifetime : Self.posterLifetime) }
+        saved = all.filter { entry in
+            let known = entry.value.poster != nil || entry.value.series != nil
+            return now.timeIntervalSince(entry.value.date) < (known ? Self.lifetime : Self.missLifetime)
+        }
         posters = saved.compactMapValues(\.poster)
+        series = saved.compactMapValues(\.series)
     }
 
     func poster(for anime: Anime) -> URL? {
         posters[Anime.matchKey(anime.title)]
     }
 
-    /// Looks the show's series poster up, with others asked for about now, unless it's known.
+    /// Which series a listing is: TheTVDB's when known, else its title without its season
+    /// ("Frieren Season 2" is "Frieren").
+    func seriesKey(for anime: Anime) -> String {
+        let key = Anime.matchKey(anime.title)
+        if let id = series[key] { return "tvdb:\(id)" }
+        return "title:" + SeriesGrouping.seriesKey(key)
+    }
+
+    /// Looks the show's series artwork up, with others asked for about now, unless it's known.
     /// A MAL id (the show's own, or one a search matched) saves asking AniList for it.
     func request(_ anime: Anime, malID: Int? = nil) {
         let key = Anime.matchKey(anime.title)
@@ -62,12 +77,13 @@ final class SeriesPosterStore {
         }
     }
 
-    /// A poster known already (a show page's): no lookup needed.
-    func remember(_ poster: URL, for anime: Anime) {
+    /// Artwork known already (a show page's): no lookup needed.
+    func remember(poster: URL?, series id: Int?, for anime: Anime) {
         let key = Anime.matchKey(anime.title)
-        guard !key.isEmpty, posters[key] != poster else { return }
-        posters[key] = poster
-        saved[key] = Saved(poster: poster, date: .now)
+        guard !key.isEmpty, poster != nil || id != nil else { return }
+        if let poster, posters[key] != poster { posters[key] = poster }
+        if let id, series[key] != id { series[key] = id }
+        saved[key] = Saved(poster: poster ?? saved[key]?.poster, series: id ?? saved[key]?.series, date: .now)
         scheduleSave()
     }
 
@@ -78,37 +94,45 @@ final class SeriesPosterStore {
                 pending[key] = nil
                 asking.insert(key)
             }
+            // MAL ids: known, or AniList's by name (with its cover, for a show TheTVDB lacks)
             var ids: [String: Int?] = [:]
+            var covers: [String: URL] = [:]
             for (key, item) in batch where item.malID != nil { ids[key] = .some(item.malID) }
             let unknown = batch.filter { $0.value.malID == nil }.map(\.value.lookup)
             if !unknown.isEmpty, Date.now >= pausedUntil {
-                let found = await SeriesPosters.malIDs(for: unknown)
+                let found = await SeriesPosters.matches(for: unknown)
                 if found.isEmpty { pausedUntil = .now + 60 } // AniList down or limiting: a minute's rest
-                ids.merge(found) { first, _ in first }
+                for (key, match) in found {
+                    ids[key] = .some(match?.malID)
+                    if let cover = match?.cover { covers[key] = cover }
+                }
             }
-            // the posters, a few at a time
-            var answers: [String: URL?] = [:]
-            await withTaskGroup(of: (String, URL?).self) { group in
+            // then TheTVDB's, a few at a time
+            var answers: [String: SeriesPosters.Artwork] = [:]
+            await withTaskGroup(of: (String, SeriesPosters.Artwork).self) { group in
                 var queue = ids.compactMap { key, id in id.map { (key, $0) } }[...]
-                for (key, id) in ids where id == nil { answers[key] = .some(nil) } // not on AniList: none
+                for (key, id) in ids where id == nil { answers[key] = SeriesPosters.Artwork() } // not on AniList
                 func next() {
                     guard let (key, id) = queue.popFirst() else { return }
-                    group.addTask { (key, await SeriesPosters.poster(malID: id)) }
+                    group.addTask { (key, await SeriesPosters.artwork(malID: id)) }
                 }
                 for _ in 0..<Self.concurrency { next() }
-                for await (key, poster) in group {
-                    answers[key] = .some(poster)
+                for await (key, artwork) in group {
+                    answers[key] = artwork
                     next()
                 }
             }
             for (key, _) in batch { asking.remove(key) }
             // not answered: asked again when shown again
-            var updated = posters
-            for (key, poster) in answers {
-                saved[key] = Saved(poster: poster, date: .now)
-                if let poster { updated[key] = poster }
+            var newPosters = posters, newSeries = series
+            for (key, artwork) in answers {
+                let poster = artwork.poster ?? covers[key]
+                saved[key] = Saved(poster: poster, series: artwork.series, date: .now)
+                if let poster { newPosters[key] = poster }
+                if let id = artwork.series { newSeries[key] = id }
             }
-            if updated != posters { posters = updated }
+            if newPosters != posters { posters = newPosters }
+            if newSeries != series { series = newSeries }
             if !answers.isEmpty { scheduleSave() }
         }
         flushTask = nil

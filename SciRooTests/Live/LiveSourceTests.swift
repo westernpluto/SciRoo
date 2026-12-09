@@ -322,30 +322,61 @@ struct LiveCombinedTests {
         }
     }
 
+    /// A series' movies and specials live inside it: on its page, in their own rows, and folded
+    /// into it in a search rather than listed on their own.
+    @Test func moviesAndSpecialsInsideTheSeries() async throws {
+        let area = "Franchise"
+        let piece = try await step(area, "One Piece: its movies and specials") {
+            guard let info = await ShowInfoProvider.info(malID: 21), info.movies.count >= 5, info.specials.count >= 5 else {
+                throw LiveFailure("too few")
+            }
+            return info
+        } detail: { "\($0.seasons.count) season(s), \($0.movies.count) movies, \($0.specials.count) specials" }
+        #expect(piece.movies.contains { $0.title.localizedCaseInsensitiveContains("Red") })
+        let reze = try await step(area, "a movie's page: its series' seasons") {
+            guard let info = await ShowInfoProvider.info(malID: 57555), !info.seasons.isEmpty else { throw LiveFailure("no seasons") }
+            return info
+        } detail: { "Chainsaw Man – The Movie: Reze Arc → \($0.seasons.map(\.title).joined(separator: ", "))" }
+        #expect(reze.seasons.contains { $0.malID == 44511 })
+        try await step(area, "“one piece” in search: the films inside the series") {
+            async let index = SeriesGrouping.index(for: "one piece")
+            let results = (try? await Catalog.search("one piece", in: .hianime)) ?? []
+            let hits = SeriesGrouping.group(results, index: await index, query: "one piece")
+            guard let main = hits.first(where: { $0.face.title.localizedCaseInsensitiveCompare("One Piece") == .orderedSame }),
+                  main.members.count > 5
+            else { throw LiveFailure("\(results.count) results → \(hits.count) hits") }
+            return (results.count, hits.count, main.summary ?? "")
+        } detail: { "\($0.0) results → \($0.1) hits; One Piece holds \($0.2)" }
+    }
+
     /// Listings show their series' TheTVDB poster: looked up by name, the same for every season.
     @Test func seriesPosters() async throws {
         let area = "Posters"
         let titles = ["The Eminence in Shadow", "The Eminence in Shadow Season 2", "Jujutsu Kaisen (TV)", "Frieren: Beyond Journey's End"]
         let ids = try await step(area, "MAL ids by name, in one request") {
-            let ids = await SeriesPosters.malIDs(for: titles.map { SeriesPosters.Lookup(Anime(id: $0, title: $0)) })
-            guard ids.count == titles.count, ids.values.allSatisfy({ $0 != nil }) else { throw LiveFailure("\(ids)") }
-            return ids.compactMapValues { $0 }
+            let found = await SeriesPosters.matches(for: titles.map { SeriesPosters.Lookup(Anime(id: $0, title: $0)) })
+            let ids = found.compactMapValues { $0?.malID }
+            guard ids.count == titles.count else { throw LiveFailure("\(found)") }
+            return ids
         } detail: { ids in titles.map { "\($0.prefix(26)): \(ids[Anime.matchKey($0)].map(String.init) ?? "–")" }.joined(separator: "; ") }
         try await step(area, "both seasons of a series: one poster") {
-            guard let first = ids[Anime.matchKey(titles[0])], let second = ids[Anime.matchKey(titles[1])],
-                  let a = await SeriesPosters.poster(malID: first), let b = await SeriesPosters.poster(malID: second)
-            else { throw LiveFailure("no poster") }
-            guard a == b else { throw LiveFailure("\(a.lastPathComponent) and \(b.lastPathComponent)") }
-            return a
+            guard let first = ids[Anime.matchKey(titles[0])], let second = ids[Anime.matchKey(titles[1])] else {
+                throw LiveFailure("no MAL ids")
+            }
+            let a = await SeriesPosters.artwork(malID: first)
+            let b = await SeriesPosters.artwork(malID: second)
+            guard let poster = a.poster else { throw LiveFailure("no poster") }
+            guard a == b, a.series != nil else { throw LiveFailure("\(a) and \(b)") }
+            return poster
         } detail: { $0.lastPathComponent }
         try await step(area, "HiAnime's trending: posters for the page") {
             let feed = try await HiAnime.shared.home()
             let items = Array(feed.trending.map(\.anime).prefix(10))
             let clock = ContinuousClock(), start = clock.now
-            let found = await SeriesPosters.malIDs(for: items.map(SeriesPosters.Lookup.init))
+            let found = await SeriesPosters.matches(for: items.map(SeriesPosters.Lookup.init))
             var posters = 0
             await withTaskGroup(of: URL?.self) { group in
-                for id in found.values.compactMap({ $0 }) { group.addTask { await SeriesPosters.poster(malID: id) } }
+                for id in found.values.compactMap({ $0?.malID }) { group.addTask { await SeriesPosters.artwork(malID: id).poster } }
                 for await poster in group where poster != nil { posters += 1 }
             }
             guard posters > 0 else { throw LiveFailure("none") }

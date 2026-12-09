@@ -213,6 +213,22 @@ nonisolated enum Catalog {
         return found
     }
 
+    /// A season's info and episode guide (its art), fetched ahead of opening it in a show page's
+    /// place, so the page changes in one step.
+    @concurrent
+    static func warmSeason(malID: Int?) async {
+        guard let malID else { return }
+        async let info = ShowInfoProvider.info(malID: malID)
+        async let guide = EpisodeGuide.guide(malID: malID)
+        _ = await (info, guide)
+    }
+
+    /// A show's episode list (kept five minutes), fetched ahead of opening it; at most 8 seconds.
+    @concurrent
+    static func warmEpisodes(of anime: Anime) async {
+        _ = await within(.seconds(8)) { (try? await episodes(for: anime)) != nil }
+    }
+
     /// The next episode to air, from the guide (if it's been fetched for this show).
     static func upcomingEpisode(for anime: Anime) -> EpisodeGuide.Entry? {
         guard let malID = anime.malID ?? MALIDMemo.shared.malID(for: anime.id),

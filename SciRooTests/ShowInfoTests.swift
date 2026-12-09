@@ -110,4 +110,30 @@ struct ShowInfoTests {
         gate.block(for: 10_000) // capped
         #expect(gate.blockedUntil.timeIntervalSinceNow <= 120)
     }
+
+    /// One Piece's movies and specials hang off it as side stories and recaps; crossovers
+    /// (CHARACTER) and other adaptations (ALTERNATIVE) aren't part of it.
+    @Test func whatHangsOffASeries() throws {
+        let media = try #require(try JSONSerialization.jsonObject(with: Data(#"""
+        {"id":21,"relations":{"edges":[
+         {"relationType":"SIDE_STORY","node":{"id":12859,"type":"ANIME"}},
+         {"relationType":"SUMMARY","node":{"id":15323,"type":"ANIME"}},
+         {"relationType":"CHARACTER","node":{"id":813,"type":"ANIME"}},
+         {"relationType":"ALTERNATIVE","node":{"id":1094,"type":"ANIME"}},
+         {"relationType":"ADAPTATION","node":{"id":30013,"type":"MANGA"}},
+         {"relationType":"PREQUEL","node":{"id":167404,"type":"ANIME"}}]}}
+        """#.utf8)) as? [String: Any])
+        #expect(ShowInfoProvider.neighbours(of: media, types: ShowInfoProvider.attachedRelations) == [12859, 15323])
+        #expect(ShowInfoProvider.neighbours(of: media, types: ShowInfoProvider.franchiseRelations) == [12859, 15323, 167404])
+        #expect(ShowInfoProvider.chainNeighbours(of: media) == [167404])
+    }
+
+    @Test func moviesAndSpecialsApart() {
+        var info = ShowInfo(malID: 21, anilistID: 21, title: "One Piece")
+        info.related = [ShowInfo.Entry(anilistID: 1, title: "Film: Red", format: "MOVIE"),
+                        ShowInfo.Entry(anilistID: 2, title: "Episode of Nami", format: "SPECIAL"),
+                        ShowInfo.Entry(anilistID: 3, title: "Strong World Episode 0", format: "OVA")]
+        #expect(info.movies.map(\.anilistID) == [1])
+        #expect(info.specials.map(\.anilistID) == [2, 3])
+    }
 }

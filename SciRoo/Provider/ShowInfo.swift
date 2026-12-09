@@ -22,7 +22,15 @@ nonisolated struct ShowInfo: Codable, Hashable, Sendable {
         var status: String?
         var id: Int { anilistID }
 
-        var isSeason: Bool { ["TV", "TV_SHORT", "ONA"].contains(format ?? "") }
+        /// A season of the series: TV or a TV short, or an ONA series (a one-episode ONA, like
+        /// One Piece's "MONSTERS", is a special).
+        var isSeason: Bool {
+            switch format {
+            case "TV", "TV_SHORT": true
+            case "ONA": episodes != 1
+            default: false
+            }
+        }
         var formatLabel: String? { ShowInfo.formatLabel(format) }
     }
 
@@ -52,8 +60,12 @@ nonisolated struct ShowInfo: Codable, Hashable, Sendable {
     var color: String?
     /// The franchise's TV seasons in order, this one included.
     var seasons: [Entry] = []
-    /// Its movies, OVAs and specials in order.
+    /// Its movies, OVAs, specials, side stories, recaps and spin-offs in order.
     var related: [Entry] = []
+
+    /// The franchise's movies, and everything else that isn't a season (specials, OVAs, shorts).
+    var movies: [Entry] { related.filter { $0.format == "MOVIE" } }
+    var specials: [Entry] { related.filter { $0.format != "MOVIE" } }
     var fetched: Date = .now
 
     var formatLabel: String? { Self.formatLabel(format) }
@@ -128,7 +140,7 @@ nonisolated enum ShowInfoProvider {
     @concurrent
     static func info(malID: Int) async -> ShowInfo? {
         if let kept = memory.value(for: String(malID)) { return kept }
-        let file = AppFolders.caches.appending(path: "shows/v4/\(malID).json")
+        let file = AppFolders.caches.appending(path: "shows/v5/\(malID).json")
         if let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(ShowInfo.self, from: data),
            Date.now.timeIntervalSince(saved.fetched) < lifetime {
             memory.store(saved, for: String(malID))
@@ -138,8 +150,8 @@ nonisolated enum ShowInfoProvider {
               var info = parseInfo(data, malID: malID)
         else { return nil }
         let franchise = await franchise(from: data)
-        info.seasons = franchise.filter(\.isSeason)
-        info.related = franchise.filter { !$0.isSeason && $0.format != "MUSIC" }
+        info.seasons = franchise.chain.filter(\.isSeason)
+        info.related = order((franchise.chain.filter { !$0.isSeason } + franchise.attached).filter { $0.format != "MUSIC" })
         memory.store(info, for: String(malID))
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONEncoder().encode(info).write(to: file, options: .atomic)
@@ -153,29 +165,69 @@ nonisolated enum ShowInfoProvider {
 
     // MARK: The franchise
 
-    /// The show and everything its sequel and prequel links lead to, a level at a time (each
-    /// level one request for all its entries), oldest first.
+    /// The franchise: its chain (the show and everything its sequel and prequel links lead to,
+    /// a level at a time, one request a level; a movie or special starts from the series it
+    /// belongs to) and what's attached to the chain (its movies, specials, side stories, recaps
+    /// and spin-offs, one request), oldest first.
     @concurrent
-    static func franchise(from data: Data) async -> [ShowInfo.Entry] {
-        guard let media = mediaObjects(in: data).first, let current = entry(media) else { return [] }
-        var nodes: [Int: ShowInfo.Entry] = [current.anilistID: current]
+    static func franchise(from data: Data) async -> (chain: [ShowInfo.Entry], attached: [ShowInfo.Entry]) {
+        guard let media = mediaObjects(in: data).first, let current = entry(media) else { return ([], []) }
+        var chain: [Int: ShowInfo.Entry] = [current.anilistID: current]
+        var objects: [[String: Any]] = [media]
         var frontier = chainNeighbours(of: media)
+        if !current.isSeason { frontier.formUnion(neighbours(of: media, types: ["PARENT"])) }
         var level = 0
-        while !frontier.isEmpty, level < 8, nodes.count < 24 {
+        while !frontier.isEmpty, level < 10, chain.count < 40 {
             level += 1
-            let batch = Array(frontier.subtracting(nodes.keys).prefix(10))
+            let batch = Array(frontier.subtracting(chain.keys)).sorted().prefix(50)
             frontier = []
-            guard !batch.isEmpty else { break }
-            let aliases = batch.enumerated().map { "m\($0.offset): Media(id: \($0.element), type: ANIME) { \(nodeFields) }" }
-            guard let answer = try? await query("query { \(aliases.joined(separator: " ")) }") else { break }
-            for object in mediaObjects(in: answer) {
+            guard !batch.isEmpty, let answer = try? await query(ids: Array(batch), fields: nodeFields) else { break }
+            for object in pageMedia(in: answer) {
                 guard let found = entry(object) else { continue }
-                nodes[found.anilistID] = found
+                chain[found.anilistID] = found
+                objects.append(object)
                 frontier.formUnion(chainNeighbours(of: object))
             }
-            frontier.subtract(nodes.keys)
+            frontier.subtract(chain.keys)
         }
-        return order(Array(nodes.values))
+        let hung = Set(objects.flatMap { neighbours(of: $0, types: attachedRelations) }).subtracting(chain.keys)
+        var attached: [ShowInfo.Entry] = []
+        if !hung.isEmpty, let answer = try? await query(ids: Array(hung.sorted().prefix(50)), fields: attachedFields) {
+            attached = pageMedia(in: answer).compactMap(entry)
+        }
+        return (order(Array(chain.values)), order(attached))
+    }
+
+    /// Relations that hang a show off a series: its side stories (movies, specials, OVAs), its
+    /// recaps and compilations, its spin-offs, and the series a movie or special belongs to.
+    /// Not crossovers (CHARACTER), other adaptations (ALTERNATIVE) or the manga.
+    static let attachedRelations: Set<String> = ["SIDE_STORY", "SUMMARY", "COMPILATION", "CONTAINS", "SPIN_OFF", "PARENT"]
+    /// Every relation that makes a show part of the same series, for grouping a search.
+    static let franchiseRelations: Set<String> = attachedRelations.union(["SEQUEL", "PREQUEL"])
+
+    /// AniList ids of the anime this one is related to in one of those ways.
+    static func neighbours(of media: [String: Any], types: Set<String>) -> Set<Int> {
+        let edges = (media["relations"] as? [String: Any])?["edges"] as? [[String: Any]] ?? []
+        return Set(edges.compactMap { edge -> Int? in
+            guard let type = edge["relationType"] as? String, types.contains(type),
+                  let node = edge["node"] as? [String: Any], (node["type"] as? String ?? "ANIME") == "ANIME"
+            else { return nil }
+            return node["id"] as? Int
+        })
+    }
+
+    /// `Page.media` of an answer.
+    static func pageMedia(in data: Data) -> [[String: Any]] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let page = (root["data"] as? [String: Any])?["Page"] as? [String: Any]
+        else { return [] }
+        return page["media"] as? [[String: Any]] ?? []
+    }
+
+    /// Up to 50 anime by AniList id, in one request.
+    @concurrent
+    private static func query(ids: [Int], fields: String) async throws -> Data {
+        try await query("query { Page(perPage: 50) { media(id_in: \(ids), type: ANIME) { \(fields) } } }")
     }
 
     /// Oldest first (by start date, then AniList id).
@@ -188,13 +240,7 @@ nonisolated enum ShowInfoProvider {
 
     /// AniList ids of the entries directly before and after this one (sequels and prequels).
     static func chainNeighbours(of media: [String: Any]) -> Set<Int> {
-        let edges = (media["relations"] as? [String: Any])?["edges"] as? [[String: Any]] ?? []
-        return Set(edges.compactMap { edge -> Int? in
-            guard let type = edge["relationType"] as? String, type == "SEQUEL" || type == "PREQUEL",
-                  let node = edge["node"] as? [String: Any], (node["type"] as? String ?? "ANIME") == "ANIME"
-            else { return nil }
-            return node["id"] as? Int
-        })
+        neighbours(of: media, types: ["SEQUEL", "PREQUEL"])
     }
 
     // MARK: Parsing (pure, covered by unit tests)
@@ -264,6 +310,8 @@ nonisolated enum ShowInfoProvider {
 
     // MARK: Requests
 
+    /// An attached entry's fields: no relations (the chain's are what's followed).
+    static let attachedFields = "id idMal type format status episodes title { english romaji } synonyms startDate { year month } coverImage { extraLarge large }"
     static let nodeFields = "id idMal type format status episodes title { english romaji } synonyms startDate { year month } coverImage { extraLarge large } relations { edges { relationType node { id type } } }"
     static let detailFields = "id idMal type format status episodes season seasonYear duration averageScore meanScore genres description(asHtml: false) bannerImage title { english romaji } synonyms startDate { year month day } studios(isMain: true) { nodes { name } } coverImage { extraLarge large color } relations { edges { relationType node { id type } } }"
 

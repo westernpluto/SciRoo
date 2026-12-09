@@ -221,116 +221,34 @@ enum SeasonFinder {
 
 // MARK: - An episode
 
-/// What tapping an episode shows: its still with a play button, its title and a short
-/// description, then Play (or Resume) and Download.
-struct EpisodeSheet: View {
+/// An episode at a long press: its still, title, air date and running time, and its
+/// description. (A tap plays it.)
+struct EpisodePreview: View {
     let episode: Episode
-    let show: Anime
-    /// Art for an episode the guide has no still for.
+    /// Wide art for an episode without a still (the show's background).
     var fallbackArt: URL?
-    let mode: AudioMode
-    let progress: EpisodeProgress?
-    let download: DownloadItem?
-    let onPlay: () -> Void
-    let onDownload: () -> Void
-
-    private var resumable: Bool { progress?.isResumable == true }
+    var progress: EpisodeProgress?
 
     private var meta: String {
         var parts: [String] = []
+        if let rating = episode.rating { parts.append("★ " + String(format: "%.1f", rating)) }
         if let date = episode.airDate.flatMap({ try? Date($0, strategy: .iso8601.year().month().day()) }) {
             parts.append(date.formatted(.dateTime.month(.abbreviated).day().year()))
         }
         if let runtime = episode.runtime { parts.append("\(runtime) min") }
-        parts.append(mode.label)
         return parts.joined(separator: " · ")
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            // wider than tall with room for two columns (unfolded, landscape): the still beside
-            // the words, so Play is in view without scrolling
-            let sideBySide = proxy.size.width >= 640 && proxy.size.width > proxy.size.height * 1.15
-            ScrollView {
-                Group {
-                    if sideBySide {
-                        HStack(alignment: .top, spacing: 24) {
-                            still
-                                .frame(width: min((proxy.size.width - 64) * 0.52, 560))
-                            details
-                        }
-                        .frame(maxWidth: 1040, alignment: .leading)
-                    } else {
-                        VStack(alignment: .leading, spacing: 18) {
-                            still
-                            details
-                        }
-                        .frame(maxWidth: 640, alignment: .leading)
-                    }
-                }
-                .padding(20)
-                .frame(maxWidth: .infinity)
-            }
-            .accessibilityIdentifier("episode.sheet")
-        }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-    }
-
-    private var details: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("EPISODE \(episode.number)")
-                    .font(.caption.weight(.bold))
-                    .tracking(1)
-                    .foregroundStyle(.secondary)
-                Text(episode.title ?? "Episode \(episode.number)")
-                    .font(.title2.bold())
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 6) {
-                    if let rating = episode.rating {
-                        Label(String(format: "%.1f", rating), systemImage: "star.fill")
-                            .foregroundStyle(.yellow)
-                            .fontWeight(.semibold)
-                        Text("·")
-                    }
-                    Text(meta)
-                }
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            }
-            Text(episode.overview ?? "No description for this episode yet.")
-                .font(.body)
-                .foregroundStyle(episode.overview == nil ? HierarchicalShapeStyle.tertiary : HierarchicalShapeStyle.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            actions
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var still: some View {
-        Button(action: onPlay) {
-            RemoteImage(url: episode.thumbnail ?? fallbackArt ?? show.poster) {
+        VStack(alignment: .leading, spacing: 12) {
+            RemoteImage(url: episode.thumbnail ?? fallbackArt) {
                 Rectangle().fill(.fill.tertiary)
             } failure: {
-                MonogramArtwork(title: show.title)
+                Rectangle().fill(.fill.tertiary)
             }
             .aspectRatio(16 / 9, contentMode: .fit)
-            .overlay {
-                LinearGradient(colors: [.clear, .black.opacity(0.45)], startPoint: .center, endPoint: .bottom)
-            }
-            .overlay {
-                Image(systemName: "play.fill")
-                    .font(.system(size: 30, weight: .bold))
-                    .foregroundStyle(.white)
-                    .offset(x: 2) // the triangle's weight sits left of its frame
-                    .frame(width: 72, height: 72)
-                    .background(.black.opacity(0.32), in: .circle)
-                    .glassEffect(.regular.interactive(), in: .circle)
-                    .shadow(color: .black.opacity(0.25), radius: 14, y: 4)
-            }
             .overlay(alignment: .bottom) {
-                if let progress, progress.fraction > 0.02 {
+                if let progress, progress.fraction > 0.02, !progress.isFinished {
                     GeometryReader { proxy in
                         Capsule().fill(.white.opacity(0.35))
                             .overlay(alignment: .leading) {
@@ -338,40 +256,38 @@ struct EpisodeSheet: View {
                             }
                     }
                     .frame(height: 4)
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 12)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
                 }
             }
-            .clipShape(.rect(cornerRadius: 20, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(resumable ? "Resume episode \(episode.number)" : "Play episode \(episode.number)")
-        .accessibilityIdentifier("episode.sheet.play")
-    }
+            .clipShape(.rect(cornerRadius: 14, style: .continuous))
 
-    private var actions: some View {
-        HStack(spacing: 12) {
-            Button(action: onPlay) {
-                Label(resumable ? "Resume" : "Play", systemImage: "play.fill")
+            VStack(alignment: .leading, spacing: 5) {
+                Text("EPISODE \(episode.number)")
+                    .font(.caption2.weight(.bold))
+                    .tracking(1)
+                    .foregroundStyle(.secondary)
+                Text(episode.title ?? "Episode \(episode.number)")
                     .font(.headline)
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.glassProminent)
-            .controlSize(.large)
-
-            Button(action: onDownload) {
-                switch download?.state {
-                case .finished?:
-                    Label("Downloaded", systemImage: "checkmark.circle")
-                case .downloading?, .queued?:
-                    Label("\(Int((download?.progress ?? 0) * 100))%", systemImage: "arrow.down.circle")
-                default:
-                    Label("Download", systemImage: "arrow.down.circle")
+                    .fixedSize(horizontal: false, vertical: true)
+                if !meta.isEmpty {
+                    Text(meta)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if let overview = episode.overview {
+                    Text(overview)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(7)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 3)
                 }
             }
-            .buttonStyle(.glass)
-            .controlSize(.large)
-            .disabled(download != nil && download?.state != .failed)
+            .padding(.horizontal, 4)
         }
+        .padding(12)
+        .frame(width: 340)
+        .accessibilityIdentifier("episode.preview")
     }
 }

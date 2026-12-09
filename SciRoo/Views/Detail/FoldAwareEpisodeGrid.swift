@@ -79,10 +79,8 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
     let anime: Anime
     let episodes: [Episode]
     let lastWatched: String?
-    /// A tap: the episode's sheet.
-    let onSelect: (Episode) -> Void
-    /// Play from the long-press menu (straight away).
-    var onPlay: ((Episode) -> Void)?
+    /// A tap: play the episode.
+    let onPlay: (Episode) -> Void
     /// The audio mode episodes play (and download) in.
     var mode: AudioMode = .sub
     /// Art shown blurred behind the top of the page.
@@ -90,10 +88,15 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
     /// A wide picture of the show (its TVDB background) shown sharp across the top of the page,
     /// in place of the blurred backdrop, the header rising into its lower edge.
     var hero: URL?
+    /// Wide art for an episode without a still (never a poster: it'd be cropped to a strip).
+    var wideArt: URL?
+    /// The episodes are the last season's, the next ones on their way: dimmed, not tappable.
+    var dimmed = false
     let header: Header
 
     @Environment(HistoryStore.self) private var history
     @Environment(DownloadStore.self) private var downloads
+    @Environment(\.isWideLayout) private var isWide
     @State private var geometry = FoldGeometry()
 
     private let margin: CGFloat = 20
@@ -102,16 +105,17 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
     private let foldGap: CGFloat = 12
 
     init(anime: Anime, episodes: [Episode], lastWatched: String?, mode: AudioMode = .sub, backdrop: URL? = nil,
-         hero: URL? = nil, onSelect: @escaping (Episode) -> Void, onPlay: ((Episode) -> Void)? = nil,
+         hero: URL? = nil, wideArt: URL? = nil, dimmed: Bool = false, onPlay: @escaping (Episode) -> Void,
          @ViewBuilder header: () -> Header) {
-        self.onPlay = onPlay
         self.anime = anime
         self.episodes = episodes
         self.lastWatched = lastWatched
         self.mode = mode
         self.backdrop = backdrop
         self.hero = hero
-        self.onSelect = onSelect
+        self.wideArt = wideArt
+        self.dimmed = dimmed
+        self.onPlay = onPlay
         self.header = header()
     }
 
@@ -127,17 +131,20 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
         return min(max(width * 0.68, 300), 460)
     }
 
-    /// A season's worth of episodes, most with a still, are cards; a long runner's (One Piece's
-    /// thousand) are compact tiles.
+    /// Episodes the guide describes (a still or a description) are cards: unfolded always, with
+    /// each one's description under it; folded, a season's worth (a long runner's thousand are
+    /// compact tiles there).
     private var usesCards: Bool {
-        episodes.count <= 60 && episodes.filter { $0.thumbnail != nil }.count * 2 >= episodes.count
+        let described = episodes.filter { $0.thumbnail != nil || $0.overview != nil }.count
+        guard described * 2 >= episodes.count else { return false }
+        return isWide || episodes.count <= 60
     }
 
     var body: some View {
         let cards = usesCards
-        let metrics = FoldGridLayout.make(for: geometry, minCellWidth: cards ? 190 : minCellWidth,
-                                          spacing: cards ? 14 : spacing, margin: margin, foldGap: foldGap,
-                                          maxColumns: cards ? 6 : 12)
+        let metrics = FoldGridLayout.make(for: geometry, minCellWidth: cards ? (isWide ? 220 : 190) : minCellWidth,
+                                          spacing: cards ? 16 : spacing, margin: margin, foldGap: foldGap,
+                                          maxColumns: cards ? 5 : 12)
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 header
@@ -145,15 +152,15 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
                     .padding(.horizontal, margin)
                     .padding(.top, hero == nil ? 0 : max(heroHeight - rise - 16 - overlap, 0))
 
-                LazyVGrid(columns: metrics.columns, spacing: cards ? 18 : spacing) {
+                LazyVGrid(columns: metrics.columns, alignment: .leading, spacing: cards ? 22 : spacing) {
                     ForEach(episodes, id: \.listID) { episode in
                         let download = downloads.item(anime, episode, mode)
-                        Button { onSelect(episode) } label: {
+                        Button { onPlay(episode) } label: {
                             if cards {
                                 EpisodeCard(episode: episode,
                                             progress: history.progress(for: anime, episode: episode),
                                             isLastWatched: episode.number == lastWatched,
-                                            download: download, fallbackArt: hero ?? backdrop)
+                                            download: download, fallbackArt: wideArt, showsOverview: isWide)
                             } else {
                                 EpisodeCell(episode: episode,
                                             progress: history.progress(for: anime, episode: episode),
@@ -163,8 +170,7 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
-                            if let title = episode.title { Text(title) }
-                            Button("Play", systemImage: "play") { (onPlay ?? onSelect)(episode) }
+                            Button("Play", systemImage: "play") { onPlay(episode) }
                             switch download?.state {
                             case nil:
                                 Button("Download", systemImage: "arrow.down.circle") {
@@ -186,11 +192,18 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
                                     if let download { downloads.remove(download.id) }
                                 }
                             }
+                        } preview: {
+                            // a long press: its still, title and description
+                            EpisodePreview(episode: episode, fallbackArt: wideArt,
+                                           progress: history.progress(for: anime, episode: episode))
                         }
                     }
                 }
                 .padding(.leading, metrics.leadingInset)
                 .padding(.trailing, metrics.trailingInset)
+                .opacity(dimmed ? 0.35 : 1)
+                .allowsHitTesting(!dimmed)
+                .animation(.smooth(duration: 0.25), value: dimmed)
             }
             .padding(.vertical, 16)
             .animation(.smooth, value: geometry)
@@ -331,15 +344,18 @@ struct EpisodeDownloadBadge: View {
     }
 }
 
-/// An episode as a card: its still (with how far you've got), its number and title. For a
-/// season's worth of episodes; a long runner's are `EpisodeCell` tiles.
+/// An episode as a card: its still (with how far you've got), its number and title, and
+/// unfolded (where there's room) its description under it. A long runner's episodes are
+/// `EpisodeCell` tiles on the outer display.
 struct EpisodeCard: View {
     let episode: Episode
     let progress: EpisodeProgress?
     let isLastWatched: Bool
     var download: DownloadItem?
-    /// Art for an episode without a still of its own (the show's background).
+    /// Wide art for an episode without a still of its own (the show's background).
     var fallbackArt: URL?
+    /// Its description under its title.
+    var showsOverview = false
 
     private var isFinished: Bool { progress?.isFinished ?? false }
 
@@ -402,8 +418,15 @@ struct EpisodeCard: View {
                 Text(episode.title ?? "Episode \(episode.number)")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(isFinished ? .secondary : .primary)
-                    .lineLimit(2, reservesSpace: true)
+                    .lineLimit(2, reservesSpace: !showsOverview)
                     .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if showsOverview, let overview = episode.overview {
+                Text(overview)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .contentShape(.rect)

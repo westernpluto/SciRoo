@@ -9,6 +9,8 @@ nonisolated struct BrowseItem: Identifiable, Hashable, Codable, Sendable {
     var episodes: Int?          // total, when known
     var isAdult = false         // "18+"
     var rank: Int?              // Trending / Top 10 position
+    /// The series' name, when it's listed as the series rather than the season (see `SeriesFolding`).
+    var seriesTitle: String? = nil
     var id: String { anime.id }
 
 }

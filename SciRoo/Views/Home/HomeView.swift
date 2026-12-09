@@ -45,10 +45,10 @@ struct HomeView: View {
     private var feed: some View {
         if let home = store.home {
             if !home.trending.isEmpty {
-                row("Trending", items: home.trending, destination: nil)
+                row("Trending", items: ranked(folded(home.trending)), destination: nil)
             }
             ForEach(home.sections) { section in
-                row(section.title, items: section.items, destination: section.category.map(BrowseRoute.category))
+                row(section.title, items: folded(section.items), destination: section.category.map(BrowseRoute.category))
             }
             if !home.top10.isEmpty {
                 topTen(home.top10)
@@ -94,6 +94,33 @@ struct HomeView: View {
 
     // MARK: Rows
 
+    /// The list with each series once (see `SeriesFolding`), opening the season you've been
+    /// watching of it, if any.
+    private func folded(_ items: [BrowseItem]) -> [BrowseItem] {
+        let art = SeriesPosterStore.shared
+        var watched: [String: Anime] = [:]
+        for entry in history.entries where watched[art.seriesKey(for: entry.anime)] == nil {
+            watched[art.seriesKey(for: entry.anime)] = entry.anime
+        }
+        return SeriesFolding.fold(items, series: art.seriesKey(for:)) { key, anime in watched[key] ?? anime }
+    }
+
+    /// Ranks counted again after folding (1, 2, 3, not 1, 2, 4).
+    private func ranked(_ items: [BrowseItem]) -> [BrowseItem] {
+        items.enumerated().map { index, item in
+            var item = item
+            if item.rank != nil { item.rank = index + 1 }
+            return item
+        }
+    }
+
+    /// Continue Watching: a series once, at the season watched last.
+    private var continuing: [HistoryEntry] {
+        let art = SeriesPosterStore.shared
+        var seen = Set<String>()
+        return history.recent.filter { seen.insert(art.seriesKey(for: $0.anime)).inserted }
+    }
+
     private func row(_ title: String, items: [BrowseItem], destination: BrowseRoute?) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             SectionTitle(title: title, destination: destination)
@@ -120,7 +147,7 @@ struct HomeView: View {
             SectionTitle(title: "Continue Watching")
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 14) {
-                    ForEach(history.recent.prefix(12)) { entry in
+                    ForEach(continuing.prefix(12)) { entry in
                         NavigationLink(value: BrowseRoute.anime(entry.anime)) {
                             ContinueCard(entry: entry, progress: history.progress(for: entry.anime,
                                                                                   episode: Episode(id: "", number: entry.lastEpisode)))
@@ -146,7 +173,7 @@ struct HomeView: View {
     // MARK: Top 10
 
     private func topTen(_ lists: [HomeFeed.Period: [BrowseItem]]) -> some View {
-        let items = lists[period] ?? []
+        let items = ranked(folded(lists[period] ?? []))
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
                 SectionTitle(title: "Top 10")
@@ -232,7 +259,7 @@ private struct TopTenRow: View {
             PosterImage(anime: item.anime, cornerRadius: 8)
                 .frame(width: 46, height: 66)
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.anime.title)
+                Text(item.seriesTitle ?? item.anime.title)
                     .font(.subheadline.weight(.medium))
                     .lineLimit(2)
                 Text(item.caption)

@@ -52,15 +52,7 @@ final class SciRooUITests: XCTestCase {
         if play.waitForExistence(timeout: 5), play.isEnabled {
             play.tap()
         } else if episode1.exists {
-            // an episode opens its sheet: its still, description and Play
-            episode1.tap()
-            let sheetPlay = tour.element("episode.sheet.play")
-            if sheetPlay.waitForExistence(timeout: 10) {
-                tour.shot("06b Episode sheet")
-                sheetPlay.tap()
-            } else {
-                tour.problem("The episode sheet didn't open")
-            }
+            episode1.tap() // a tap plays it
         } else {
             tour.problem("Nothing to play")
         }

@@ -36,6 +36,8 @@ nonisolated enum EpisodeGuide {
         /// None for a movie or a show not out yet (kept for its art).
         var entries: [Entry]
         var art: Art? = nil
+        /// TheTVDB's series: the same for every season (and many a movie) of a show.
+        var tvdbID: Int? = nil
         var fetched: Date = .now
 
         /// Episodes out by `today` (`YYYY-MM-DD`). An undated entry counts when it's between
@@ -65,7 +67,7 @@ nonisolated enum EpisodeGuide {
     @concurrent
     static func guide(malID: Int) async -> Guide? {
         if let kept = memory.value(for: String(malID)) { return kept }
-        let file = AppFolders.caches.appending(path: "guides/v3/\(malID).json")
+        let file = AppFolders.caches.appending(path: "guides/v4/\(malID).json")
         if let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(Guide.self, from: data),
            Date.now.timeIntervalSince(saved.fetched) < lifetime {
             memory.store(saved, for: String(malID))
@@ -118,7 +120,8 @@ nonisolated enum EpisodeGuide {
         guard !entries.isEmpty || art != nil else { return nil }
         let mappings = root["mappings"] as? [String: Any]
         return Guide(malID: malID, anilistID: mappings?["anilist_id"] as? Int,
-                     entries: entries.sorted { $0.number < $1.number }, art: art)
+                     entries: entries.sorted { $0.number < $1.number }, art: art,
+                     tvdbID: mappings?["thetvdb_id"] as? Int)
     }
 
     /// `images`: `{coverType: "Fanart" | "Poster" | "Banner" | "Clearlogo", url}`. TVDB's

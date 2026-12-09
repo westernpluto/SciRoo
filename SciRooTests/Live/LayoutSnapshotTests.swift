@@ -25,7 +25,7 @@ struct LayoutSnapshotTests {
         let show = (try? await Catalog.search(Live.query, in: .hianime)).flatMap { Live.pick(from: $0) }
             ?? feed?.trending.first?.anime
         if let show { history.record(show, episode: Episode(id: "snapshot-show", number: "4", source: show.source), mode: .sub) }
-        // an episode as the guide describes it, for the episode sheet
+        // an episode as the guide describes it, for its long-press preview
         var sheetEpisode: Episode?
         if let show, let list = try? await Catalog.episodes(for: show) {
             sheetEpisode = list.episodes.first(where: { $0.overview != nil }) ?? list.episodes.first
@@ -71,13 +71,13 @@ struct LayoutSnapshotTests {
                 if let upcoming {
                     await Snapshots.render(screen(AnimeDetailView(anime: upcoming)), size: size, name: "detail-upcoming", settle: .seconds(4))
                 }
-                // the sheet an episode opens
+                // an episode's long-press preview
                 if let episode = sheetEpisode {
-                    await Snapshots.render(EpisodeSheet(episode: episode, show: show, mode: .sub,
-                                                        progress: EpisodeProgress(position: 600, duration: 1420), download: nil,
-                                                        onPlay: {}, onDownload: {})
+                    await Snapshots.render(EpisodePreview(episode: episode, progress: EpisodeProgress(position: 600, duration: 1420))
+                                               .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                               .background(.background)
                                                .environment(history).environment(browse).environment(downloads),
-                                           size: size, name: "episode-sheet", settle: .seconds(3))
+                                           size: size, name: "episode-preview", settle: .seconds(3))
                 }
             }
             await Snapshots.render(screen(LibraryView()), size: size, name: "library", settle: .seconds(5))
