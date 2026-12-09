@@ -45,6 +45,13 @@ The source lists two apps:
   shows a challenge, "Verify in Browser" clears it once, and the clearance cookie is shared with the scraper.
 - **Resilient to site moves**: hianime.at now redirects to hianime.fm. The app follows such a move
   once and remembers it, and Settings → Connection → Site lets you set the address by hand.
+- **Episode lists from the anime databases**, not the streaming sites: a show's episodes come
+  from its entry in ani.zip (AniDB, TVDB and AniList, by MAL id), with titles, air dates and
+  when the next one airs, so a source that's missing a stretch (AnimeHeaven has One Piece 1–130
+  and 1033–1180, nothing between) or drops an episode doesn't shorten the list. The sources only
+  provide streams: an episode a source doesn't have plays by its number from the MAL-keyed
+  player or another source. Kept for twelve hours; a show the databases don't know falls back
+  to the source's own list (with its gaps filled from other sources).
 - **Fallbacks**: on hianime, if the ZokoAnime server fails it tries ZokoStream (its backup), and if
   a master playlist fails it tries the embed's `backup_src`. Miruro lists several servers per
   episode: the app checks them in parallel, plays the best quality, and moves to the next server

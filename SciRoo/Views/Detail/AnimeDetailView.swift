@@ -127,6 +127,7 @@ struct AnimeDetailView: View {
                         .font(isWide ? Font.title.bold() : Font.title2.bold())
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? 6 : 3)
                     details
+                    if let upcoming = Catalog.upcomingEpisode(for: show) { upcomingLine(upcoming) }
                     if isWide { actions.padding(.top, 8) }
                 }
             }
@@ -168,6 +169,16 @@ struct AnimeDetailView: View {
         }
         .font(.subheadline)
         .foregroundStyle(.secondary)
+    }
+
+    /// "Episode 1185 airs Sun, Dec 14", from the episode guide.
+    private func upcomingLine(_ entry: EpisodeGuide.Entry) -> some View {
+        let date = entry.airDate.flatMap { try? Date($0, strategy: .iso8601.year().month().day()) }
+        let when = date.map { " airs " + $0.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) } ?? " is coming"
+        return Label("Episode \(entry.number)\(when)", systemImage: "calendar")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
     }
 
     /// Sources other than the main one that episodes came from (filling its gaps).

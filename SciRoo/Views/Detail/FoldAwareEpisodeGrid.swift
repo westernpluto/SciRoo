@@ -126,6 +126,7 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
+                            if let title = episode.title { Text(title) }
                             Button("Play", systemImage: "play") { onSelect(episode) }
                             switch download?.state {
                             case nil:
@@ -246,7 +247,7 @@ struct EpisodeCell: View {
             .contentShape(.rect(cornerRadius: 12))
             .hoverEffect()
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Episode \(episode.number)")
+            .accessibilityLabel("Episode \(episode.number)" + (episode.title.map { ", \($0)" } ?? ""))
             .accessibilityValue([isFinished ? "Watched" : progress.map { "\(Int($0.fraction * 100)) percent watched" },
                                  download?.state == .finished ? "Downloaded" : nil].compactMap { $0 }.joined(separator: ", "))
             .accessibilityAddTraits(.isButton)

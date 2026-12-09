@@ -127,16 +127,72 @@ nonisolated enum Catalog {
         let attempts: [@Sendable () async throws -> (anime: Anime, episodes: [Episode])?] = sources.map { source in
             { try await attempt(source) }
         }
+        // the episode guide, alongside (the show's MAL id, then its episodes), for a few seconds
+        // at most: kept for twelve hours, so next time it's there at once
+        async let guided = within(guideLimit) { await guide(for: anime) }
         let (found, errors) = await firstSuccess(attempts, stagger: hedgeDelay,
                                                  preferenceGrace: preferring == nil ? preferenceGrace : nil)
         try Task.checkCancellation()
+        let guide = await guided ?? nil
         if let found {
-            let complete = await fillingGaps(found, from: sources)
+            let complete: (anime: Anime, episodes: [Episode])
+            if let guide, let combined = EpisodeGuide.combine(found.episodes, with: guide.guide, today: EpisodeGuide.today,
+                                                              guideOnlySource: found.episodes.first?.source ?? sources[0]) {
+                var show = found.anime
+                if show.malID == nil { show.malID = guide.malID }
+                complete = (show, combined)
+            } else {
+                complete = await fillingGaps(found, from: sources)
+            }
             episodeLists.store(complete, for: key)
             return complete
         }
+        // no source could list it, but the guide can: episodes play by number
+        if let guide, let combined = EpisodeGuide.combine([], with: guide.guide, today: EpisodeGuide.today,
+                                                          guideOnlySource: sources[0]), !combined.isEmpty {
+            var show = anime
+            if show.malID == nil { show.malID = guide.malID }
+            return (show, combined)
+        }
         if let first = errors.first(where: { !($0 is CancellationError) }) { throw first }
         return (anime, [])
+    }
+
+    /// How long the episode guide is waited for when it isn't kept yet.
+    static let guideLimit: Duration = .seconds(4)
+
+    /// The show's episode guide: by its MAL id (known, revealed by a stream, or found on AniList
+    /// by exact title).
+    @concurrent
+    static func guide(for anime: Anime) async -> (malID: Int, guide: EpisodeGuide.Guide)? {
+        var malID = anime.malID ?? MALIDMemo.shared.malID(for: anime.id)
+        if malID == nil { malID = await MALLookup.malID(for: anime) }
+        guard let malID, let guide = await EpisodeGuide.guide(malID: malID) else { return nil }
+        MALIDMemo.shared.store(malID, for: anime.id)
+        return (malID, guide)
+    }
+
+    /// The next episode to air, from the guide (if it's been fetched for this show).
+    static func upcomingEpisode(for anime: Anime) -> EpisodeGuide.Entry? {
+        guard let malID = anime.malID ?? MALIDMemo.shared.malID(for: anime.id),
+              let guide = EpisodeGuide.cached(malID: malID)
+        else { return nil }
+        return guide.upcoming(after: EpisodeGuide.today)
+    }
+
+    /// `body`'s answer, or nil if it takes longer than `limit` (it's cancelled then).
+    @concurrent
+    static func within<T: Sendable>(_ limit: Duration, _ body: @escaping @Sendable () async -> T?) async -> T? {
+        await withTaskGroup(of: T?.self) { group in
+            group.addTask { await body() }
+            group.addTask {
+                try? await Task.sleep(for: limit)
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
     }
 
     // MARK: Gaps
@@ -350,9 +406,14 @@ nonisolated enum Catalog {
         guard let linked = try await link(anime, to: target), let listing = linked.listing(on: target) else {
             throw ProviderError.unavailable("\(target.name) doesn’t have this show.")
         }
-        let list = try await episodes(onSourceOf: listing)
+        var list = try await episodes(onSourceOf: listing)
         guard let match = list.first(where: { $0.isSameNumber(as: episode) }) else {
             throw ProviderError.unavailable("\(target.name) doesn’t have episode \(episode.number).")
+        }
+        if let malID = linked.malID ?? anime.malID ?? MALIDMemo.shared.malID(for: anime.id),
+           let guide = EpisodeGuide.cached(malID: malID),
+           let combined = EpisodeGuide.combine(list, with: guide, today: EpisodeGuide.today, guideOnlySource: target) {
+            list = combined
         }
         let info = try await StreamStore.shared.stream(key: streamKey(match, linked, mode), fresh: false) {
             try await stream(match, on: listing, mode: mode)
@@ -402,7 +463,14 @@ nonisolated enum Catalog {
         var plan: [(name: String, attempt: @Sendable () async throws -> StreamInfo?)] = []
         var own: (@Sendable () async throws -> StreamInfo?)?
         if let listing = anime.listing(on: episode.source) {
-            own = { @Sendable in try await stream(episode, on: listing, mode: mode) }
+            if !episode.isGuideOnly {
+                own = { @Sendable in try await stream(episode, on: listing, mode: mode) }
+            } else if episode.source == .miruro {
+                // Miruro plays any episode by its number
+                let byNumber = Episode(id: episode.number, number: episode.number, source: .miruro)
+                own = { @Sendable in try await stream(byNumber, on: listing, mode: mode) }
+            }
+            // otherwise the source doesn't list it (that's why it's guide-only): don't ask it
         }
         var malPlayer: (@Sendable () async throws -> StreamInfo?)?
         // the show's MAL id, or the one an earlier stream of it revealed this session

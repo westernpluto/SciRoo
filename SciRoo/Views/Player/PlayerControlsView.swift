@@ -232,7 +232,7 @@ private struct PlayerTopBar: View {
                 Text(model.anime.title)
                     .font(.headline)
                     .lineLimit(1)
-                Text("Episode \(model.episode.number) · \(model.mode.label)")
+                Text(["Episode \(model.episode.number)", model.mode.label, model.episode.title].compactMap { $0 }.joined(separator: " · "))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

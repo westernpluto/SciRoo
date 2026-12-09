@@ -177,6 +177,15 @@ nonisolated struct Episode: Identifiable, Hashable, Codable, Sendable {
     let number: String  // "1", "12.5", ...
     /// The source the id belongs to.
     var source: Source = .hianime
+    /// From the episode guide (see `EpisodeGuide`), when the show is in it.
+    var title: String? = nil
+    /// `YYYY-MM-DD`, as the guide gives it.
+    var airDate: String? = nil
+    var thumbnail: URL? = nil
+
+    /// Listed by the episode guide but by no source yet: plays by its number (the MAL-keyed
+    /// player, or another source's episode with that number).
+    var isGuideOnly: Bool { id.isEmpty }
 
     /// Same episode, whatever the source ("1" and "1.0" match).
     func isSameNumber(as other: Episode) -> Bool {

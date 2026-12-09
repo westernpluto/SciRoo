@@ -213,23 +213,37 @@ struct LiveCombinedTests {
         }
     }
 
-    /// A source missing a stretch of a show gets its gaps filled from another: One Piece from
-    /// AnimeHeaven (1–130 and 1033–1180 there) comes out whole.
-    @Test func gapsAreFilled() async throws {
-        let area = "Combined"
+    /// The episode list comes from the episode guide, not the source: One Piece from AnimeHeaven
+    /// (1–130 and 1033–1180 there) comes out whole, with titles; Frieren from hianime too.
+    @Test func listsComeFromTheGuide() async throws {
+        let area = "Episode guide"
+        for (source, query, minimum) in [(Source.animeheaven, "One Piece", 1180), (.hianime, "Frieren", 28)] {
+            let results = try await Catalog.search(query, in: source)
+            let show = try #require(results.first { Anime.matchKey($0.title) == Anime.matchKey(query) } ?? Live.pick(from: results))
+            let list = try await step(area, "\(query) from \(source.name)") {
+                let list = try await Catalog.episodes(for: show, preferring: source, fresh: true)
+                let missing = Catalog.missingNumbers(in: list.episodes)
+                guard missing.isEmpty else { throw LiveFailure("still missing \(missing.count), e.g. \(missing.sorted().prefix(5))") }
+                guard list.episodes.count >= minimum else { throw LiveFailure("only \(list.episodes.count)") }
+                guard list.episodes.contains(where: { $0.title != nil }) else { throw LiveFailure("no titles") }
+                return list
+            } detail: { list in
+                let guideOnly = list.episodes.filter(\.isGuideOnly).count
+                let titled = list.episodes.filter { $0.title != nil }.count
+                return "\(list.episodes.count) episodes (\(guideOnly) by number only), \(titled) titled, mal \(list.anime.malID.map(String.init) ?? "–"); ep 1 “\(list.episodes.first?.title ?? "")”"
+            }
+            #expect(list.anime.malID != nil)
+        }
+        // a guide-only episode plays (One Piece 500 isn't on AnimeHeaven)
         let results = try await Catalog.search("One Piece", in: .animeheaven)
         let show = try #require(results.first { Anime.matchKey($0.title) == "one piece" })
-        let list = try await step(area, "One Piece from AnimeHeaven, gaps filled") {
-            let list = try await Catalog.episodes(for: show, preferring: .animeheaven, fresh: true)
-            let missing = Catalog.missingNumbers(in: list.episodes)
-            guard missing.isEmpty else { throw LiveFailure("still missing \(missing.count), e.g. \(missing.sorted().prefix(5))") }
-            return list
-        } detail: { list in
-            let counts = Dictionary(grouping: list.episodes, by: \.source).map { "\($0.value.count) from \($0.key.name)" }
-            return "\(list.episodes.count) episodes: " + counts.sorted().joined(separator: ", ")
-        }
-        #expect(list.episodes.first?.source == .animeheaven)
-        #expect(list.episodes.count >= 1180)
+        let list = try await Catalog.episodes(for: show, preferring: .animeheaven)
+        let missing = try #require(list.episodes.first { $0.integerNumber == 500 })
+        #expect(missing.isGuideOnly)
+        let info = try await step(area, "One Piece 500 (not on AnimeHeaven) resolves", { () async throws -> StreamInfo in
+            try await Catalog.stream(for: missing, of: list.anime, mode: .sub, fresh: true)
+        }, detail: { describe($0) })
+        try await step(area, "and plays", { try await Playability.verify(info) }, detail: { $0 })
     }
 
     /// How many requests each flow takes (and how long): fewer requests is the surest speed-up.
@@ -258,10 +272,18 @@ struct LiveCombinedTests {
         let show = try #require(Live.pick(from: results))
         let list = try await counted("hianime episodes", budget: 1) { try await Catalog.episodes(for: show, preferring: .hianime, fresh: true) }
         let episode = try #require(list.episodes.first)
-        MALIDMemo.shared.forget(list.anime.id) // as if no stream of it had been seen yet
-        // a show's first play: the server list, the embed page, the playlist
-        let first = try await counted("first play (MAL id unknown)", budget: 3) {
+        // opening the show found its MAL id (for the episode guide), so even a first play goes
+        // straight to the player: the embed page and the playlist
+        #expect(list.anime.malID != nil)
+        _ = try await counted("first play after opening the show", budget: 2) {
             try await Catalog.stream(for: episode, of: list.anime, mode: .sub, fresh: true)
+        }
+        // without a MAL id (no guide match): the server list, the embed page, the playlist
+        var unknown = list.anime
+        unknown.malID = nil
+        MALIDMemo.shared.forget(unknown.id)
+        let first = try await counted("first play (MAL id unknown)", budget: 3) {
+            try await Catalog.stream(for: episode, of: unknown, mode: .sub, fresh: true)
         }
         // later plays: the MAL id came with the first stream, so the server list is skipped
         var known = list.anime
