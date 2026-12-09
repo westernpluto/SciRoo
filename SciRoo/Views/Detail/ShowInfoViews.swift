@@ -2,26 +2,44 @@ import SwiftUI
 
 // MARK: - About the show
 
-/// "★ 85% · TV · Spring 2013 · Finished · WIT STUDIO": the stats, on one quiet line.
+/// "★ 85% · TV · Spring 2013 · Finished · WIT STUDIO": the stats as one quiet line, wrapping
+/// between items (never inside one) when the screen is narrow.
 struct ShowStatsLine: View {
     let info: ShowInfo
 
+    private var parts: [String] {
+        [info.formatLabel, info.seasonLabel, info.statusLabel, info.studios.first].compactMap { $0 }
+    }
+
+    private var spoken: String {
+        var items = parts
+        if let score = info.score { items.insert("Score \(score) percent", at: 0) }
+        return items.joined(separator: ", ")
+    }
+
     var body: some View {
-        let parts = [info.formatLabel, info.seasonLabel, info.statusLabel, info.studios.first].compactMap { $0 }
-        HStack(spacing: 6) {
+        // non-breaking spaces inside each item, so "Spring 2013" stays together
+        let rest = parts.map { $0.replacingOccurrences(of: " ", with: "\u{00A0}") }.joined(separator: " · ")
+        Group {
             if let score = info.score {
-                Label("\(score)%", systemImage: "star.fill")
-                    .labelStyle(.titleAndIcon)
+                let star = Text("\(Image(systemName: "star.fill"))\u{00A0}\(score)%")
                     .foregroundStyle(.yellow)
                     .fontWeight(.semibold)
-                    .accessibilityLabel("Score \(score) percent")
-                if !parts.isEmpty { Text("·") }
+                if rest.isEmpty {
+                    star
+                } else {
+                    Text("\(star) · \(rest)")
+                }
+            } else {
+                Text(rest)
             }
-            Text(parts.joined(separator: " · "))
-                .lineLimit(1)
         }
         .font(.subheadline)
         .foregroundStyle(.secondary)
+        .lineLimit(2)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
     }
 }
 
@@ -237,42 +255,65 @@ struct EpisodeSheet: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                still
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("EPISODE \(episode.number)")
-                        .font(.caption.weight(.bold))
-                        .tracking(1)
-                        .foregroundStyle(.secondary)
-                    Text(episode.title ?? "Episode \(episode.number)")
-                        .font(.title2.bold())
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 6) {
-                        if let rating = episode.rating {
-                            Label(String(format: "%.1f", rating), systemImage: "star.fill")
-                                .foregroundStyle(.yellow)
-                                .fontWeight(.semibold)
-                            Text("·")
+        GeometryReader { proxy in
+            // wider than tall with room for two columns (unfolded, landscape): the still beside
+            // the words, so Play is in view without scrolling
+            let sideBySide = proxy.size.width >= 640 && proxy.size.width > proxy.size.height * 1.15
+            ScrollView {
+                Group {
+                    if sideBySide {
+                        HStack(alignment: .top, spacing: 24) {
+                            still
+                                .frame(width: min((proxy.size.width - 64) * 0.52, 560))
+                            details
                         }
-                        Text(meta)
+                        .frame(maxWidth: 1040, alignment: .leading)
+                    } else {
+                        VStack(alignment: .leading, spacing: 18) {
+                            still
+                            details
+                        }
+                        .frame(maxWidth: 640, alignment: .leading)
                     }
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
                 }
-                Text(episode.overview ?? "No description for this episode yet.")
-                    .font(.body)
-                    .foregroundStyle(episode.overview == nil ? HierarchicalShapeStyle.tertiary : HierarchicalShapeStyle.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                actions
+                .padding(20)
+                .frame(maxWidth: .infinity)
             }
-            .padding(20)
-            .frame(maxWidth: 640, alignment: .leading)
-            .frame(maxWidth: .infinity)
+            .accessibilityIdentifier("episode.sheet")
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-        .accessibilityIdentifier("episode.sheet")
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("EPISODE \(episode.number)")
+                    .font(.caption.weight(.bold))
+                    .tracking(1)
+                    .foregroundStyle(.secondary)
+                Text(episode.title ?? "Episode \(episode.number)")
+                    .font(.title2.bold())
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 6) {
+                    if let rating = episode.rating {
+                        Label(String(format: "%.1f", rating), systemImage: "star.fill")
+                            .foregroundStyle(.yellow)
+                            .fontWeight(.semibold)
+                        Text("·")
+                    }
+                    Text(meta)
+                }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            }
+            Text(episode.overview ?? "No description for this episode yet.")
+                .font(.body)
+                .foregroundStyle(episode.overview == nil ? HierarchicalShapeStyle.tertiary : HierarchicalShapeStyle.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            actions
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var still: some View {
@@ -290,8 +331,11 @@ struct EpisodeSheet: View {
                 Image(systemName: "play.fill")
                     .font(.system(size: 30, weight: .bold))
                     .foregroundStyle(.white)
+                    .offset(x: 2) // the triangle's weight sits left of its frame
                     .frame(width: 72, height: 72)
+                    .background(.black.opacity(0.32), in: .circle)
                     .glassEffect(.regular.interactive(), in: .circle)
+                    .shadow(color: .black.opacity(0.25), radius: 14, y: 4)
             }
             .overlay(alignment: .bottom) {
                 if let progress, progress.fraction > 0.02 {

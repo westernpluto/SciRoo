@@ -8,7 +8,7 @@ struct EpisodeGuideTests {
     static let response = Data(#"""
     {"titles":{"en":"Frieren: Beyond Journey's End"},"episodes":{
      "1":{"episode":"1","episodeNumber":1,"title":{"ja":"冒険の終わり","en":"The Journey's End","x-jat":"Bouken no Owari"},"airDate":"2023-09-29","image":"https://artworks.thetvdb.com/a.jpg","runtime":24},
-     "3":{"episode":"3","episodeNumber":3,"title":{"en":"Killing Magic"},"airDate":"2023-09-29"},
+     "3":{"episode":"3","episodeNumber":3,"title":{"en":"Killing Magic"},"airDate":"2023-09-29","summary":"Frieren`s old foe returns.\nSource: Crunchyroll"},
      "2":{"episode":"2","episodeNumber":2,"title":{"en":"","x-jat":"Souryo no Uso"},"airdate":"2023-09-29T00:00:00Z"},
      "29":{"episode":"29","episodeNumber":29,"title":{"en":"Not Yet"},"airDate":"2099-01-01"},
      "30":{"episode":"30","episodeNumber":30},
@@ -28,6 +28,13 @@ struct EpisodeGuideTests {
         #expect(guide.upcoming(after: "2026-12-09")?.number == 29)
         #expect(EpisodeGuide.parse(Data("{}".utf8), malID: 1) == nil)
         #expect(EpisodeGuide.parse(Data("nope".utf8), malID: 1) == nil)
+    }
+
+    @Test func backtickApostrophesAreSmoothed() throws {
+        let guide = try #require(EpisodeGuide.parse(Self.response, malID: 52991))
+        #expect(guide.entries[2].overview == "Frieren\u{2019}s old foe returns.") // and its "Source:" line dropped
+        #expect(EpisodeGuide.tidied("I`m Luffy! The Man Who`s Gonna Be King") == "I\u{2019}m Luffy! The Man Who\u{2019}s Gonna Be King")
+        #expect(EpisodeGuide.tidied("The Journey's End") == "The Journey's End")
     }
 
     static func guide(_ numbers: ClosedRange<Int>, upcoming: Int? = nil) -> EpisodeGuide.Guide {

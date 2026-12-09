@@ -55,7 +55,7 @@ nonisolated enum EpisodeGuide {
     @concurrent
     static func guide(malID: Int) async -> Guide? {
         if let kept = memory.value(for: String(malID)) { return kept }
-        let file = AppFolders.caches.appending(path: "guides/\(malID).json")
+        let file = AppFolders.caches.appending(path: "guides/v2/\(malID).json")
         if let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(Guide.self, from: data),
            Date.now.timeIntervalSince(saved.fetched) < lifetime {
             memory.store(saved, for: String(malID))
@@ -87,15 +87,15 @@ nonisolated enum EpisodeGuide {
             guard let number = Int(key), number > 0, let episode = value as? [String: Any] else { continue }
             let titles = episode["title"] as? [String: Any]
             let title = [titles?["en"], titles?["x-jat"], titles?["ja"]].lazy
-                .compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .compactMap { ($0 as? String).map { tidied($0.trimmingCharacters(in: .whitespacesAndNewlines)) } }
                 .first { !$0.isEmpty }
             let airDate = (episode["airDate"] as? String ?? episode["airdate"] as? String).map { String($0.prefix(10)) }
             let image = (episode["image"] as? String).flatMap { URL(string: $0) }
             // "overview", else "summary" without its "Source: Crunchyroll" line
             let overview = ((episode["overview"] as? String) ?? (episode["summary"] as? String))
                 .map { text in
-                    text.components(separatedBy: "\n").filter { !$0.lowercased().hasPrefix("source:") }
-                        .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                    tidied(text.components(separatedBy: "\n").filter { !$0.lowercased().hasPrefix("source:") }
+                        .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines))
                 }
                 .flatMap { $0.isEmpty ? nil : $0 }
             let runtime = (episode["runtime"] as? Int) ?? (episode["runtime"] as? String).flatMap { Int($0) }
@@ -108,6 +108,12 @@ nonisolated enum EpisodeGuide {
         guard !entries.isEmpty else { return nil }
         let mappings = root["mappings"] as? [String: Any]
         return Guide(malID: malID, anilistID: mappings?["anilist_id"] as? Int, entries: entries.sorted { $0.number < $1.number })
+    }
+
+    /// The guide's text with its quirks smoothed: it writes apostrophes as backticks ("I`m Luffy!").
+    static func tidied(_ text: String) -> String {
+        guard text.contains("`") || text.contains("´") else { return text }
+        return text.replacingOccurrences(of: "`", with: "\u{2019}").replacingOccurrences(of: "´", with: "\u{2019}")
     }
 
     /// Today in Japan (`YYYY-MM-DD`), where the guide's air dates are.
