@@ -3,8 +3,9 @@ import Foundation
 // Search lists a series once. The sources list every season, movie and dub as a show of its
 // own; AniList knows which belong together (sequels and prequels, the chain a show page's
 // seasons row follows), so a search asks it once, alongside the sources, and folds each series
-// into one result. That result opens the season you've been watching, else the one the search
-// names, else the first; the others are a tap away in its page's seasons row.
+// into one result. That result shows the series as the search names it (its first season, or
+// the season or movie searched for) and opens where you left off; the others are a tap away in
+// its page's seasons row.
 
 /// What AniList finds for a search: its shows, and the series each belongs to.
 nonisolated struct SeriesIndex: Sendable, Equatable {
@@ -40,14 +41,27 @@ nonisolated struct SeriesIndex: Sendable, Equatable {
 
 /// One search result: a show, or a series of them shown as one.
 nonisolated struct SeriesHit: Identifiable, Sendable, Equatable {
-    /// The show the result shows and opens.
+    /// What the result shows (its title and poster): the series' first season, or the season or
+    /// movie the search names.
+    var face: Anime
+    /// What it opens: the same, or the season of it you watched last.
     var anime: Anime
-    /// Every result that's part of the same series, `anime` included, in search order.
+    /// Every result that's part of the same series, both of those included, in search order.
     var members: [Anime]
     /// "3 seasons · Movie", when the series is more than one show.
     var summary: String?
+    /// "Season 2", when it opens on a later season than its face shows.
+    var continues: String?
 
-    var id: String { anime.id }
+    init(face: Anime, anime: Anime? = nil, members: [Anime]? = nil, summary: String? = nil, continues: String? = nil) {
+        self.face = face
+        self.anime = anime ?? face
+        self.members = members ?? [face]
+        self.summary = summary
+        self.continues = continues
+    }
+
+    var id: String { face.id }
 }
 
 nonisolated enum SeriesGrouping {
@@ -119,7 +133,7 @@ nonisolated enum SeriesGrouping {
     static func group(_ results: [Anime], index: SeriesIndex?, query: String,
                       watched: (Anime) -> Int? = { _ in nil }) -> [SeriesHit] {
         let count = results.count
-        guard count > 1 else { return results.map { SeriesHit(anime: $0, members: [$0]) } }
+        guard count > 1 else { return results.map { SeriesHit(face: $0) } }
         let keys = results.map(\.matchKeys)
         let shows = results.indices.map { show(for: results[$0], keys: keys[$0], in: index) }
         let bases = keys.map { Set($0.map { seriesKey($0, seasons: index != nil) }) }
@@ -181,17 +195,22 @@ nonisolated enum SeriesGrouping {
 
         return order.map { root in
             let members = groups[root] ?? [root]
-            guard members.count > 1 else { return SeriesHit(anime: results[root], members: [results[root]]) }
-            // the season last watched; else what the search names exactly; else, of the shows
-            // holding every word searched for, the first season
+            guard members.count > 1 else { return SeriesHit(face: results[root]) }
+            // of the shows holding every word searched for: what the search names exactly, else
+            // the first season; and to open, the one of those watched last, if any
             let named = members.filter { fit($0) != nil }
             let candidates = named.isEmpty ? members : named
-            let chosen = candidates.min { a, b in
-                rank(a, watched(results[a]), fit(a), dubbed(a), titled(a), shows[a])
-                    .lexicographicallyPrecedes(rank(b, watched(results[b]), fit(b), dubbed(b), titled(b), shows[b]))
-            } ?? root
-            return SeriesHit(anime: results[chosen], members: members.map { results[$0] },
-                             summary: summary(members.map { (results[$0], shows[$0]) }))
+            func best(_ watched: (Int) -> Int?) -> Int {
+                candidates.min { a, b in
+                    rank(a, watched(a), fit(a), dubbed(a), titled(a), shows[a])
+                        .lexicographicallyPrecedes(rank(b, watched(b), fit(b), dubbed(b), titled(b), shows[b]))
+                } ?? root
+            }
+            let face = best { _ in nil }
+            let opens = best { watched(results[$0]) }
+            return SeriesHit(face: results[face], anime: results[opens], members: members.map { results[$0] },
+                             summary: summary(members.map { (results[$0], shows[$0]) }),
+                             continues: opens == face ? nil : seasonLabel(results[opens], show: shows[opens]))
         }
     }
 
@@ -219,6 +238,17 @@ nonisolated enum SeriesGrouping {
         if bare != keys, let show = index.show(for: anime, keys: bare) { return show }
         let movie = Set(keys.compactMap(withoutMovieWord))
         if !movie.isEmpty, let show = index.show(for: anime, keys: movie), show.format == "MOVIE" { return show }
+        return nil
+    }
+
+    /// "Season 2", "Final Season" or "Movie", from AniList's format or the show's own title; nil
+    /// when neither says.
+    static func seasonLabel(_ anime: Anime, show: SeriesIndex.Show?) -> String? {
+        if show?.format == "MOVIE" { return "Movie" }
+        let words = Anime.matchKey(anime.title).split(separator: " ").map(String.init)
+        guard let index = words.lastIndex(of: "season") else { return nil }
+        if index + 1 < words.count, let number = Int(words[index + 1]) { return "Season \(number)" }
+        if index > 0, words[index - 1] == "final" { return "Final Season" }
         return nil
     }
 

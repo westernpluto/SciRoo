@@ -63,11 +63,40 @@ struct SeriesGroupingTests {
         #expect(romaji.map(\.anime.id) == ["the-eminence-in-shadow-417"])
     }
 
-    @Test func theSeasonBeingWatchedComesFirst() {
+    /// Watching season 2: the result still reads "The Eminence in Shadow" (a search result is the
+    /// series), and opens season 2, saying so.
+    @Test func itOpensTheSeasonBeingWatched() {
         let hits = SeriesGrouping.group(Self.results, index: Self.index, query: "eminence in shadow") { anime in
             anime.id == "the-eminence-in-shadow-season-2-553" ? 0 : nil
         }
+        #expect(hits.map(\.face.title) == ["The Eminence in Shadow"])
         #expect(hits.map(\.anime.id) == ["the-eminence-in-shadow-season-2-553"])
+        #expect(hits.first?.continues == "Season 2")
+        // not watching anything of it: it opens what it shows
+        let fresh = SeriesGrouping.group(Self.results, index: Self.index, query: "eminence in shadow")
+        #expect(fresh.first?.anime == fresh.first?.face)
+        #expect(fresh.first?.continues == nil)
+    }
+
+    /// AnimeHeaven first (its titles lead the merged list): still the first season, by name.
+    @Test func whicheverSourceLeadsTheFirstSeasonIsTheFace() {
+        let results = [
+            Anime(id: "animeheaven:l6i7s", title: "The Eminence in Shadow 2nd Season", source: .animeheaven),
+            Anime(id: "animeheaven:xtdd0", title: "The Eminence in Shadow", source: .animeheaven),
+            Self.results[2],
+        ]
+        let hits = SeriesGrouping.group(results, index: Self.index, query: "The Eminence in Shadow")
+        #expect(hits.map(\.face.title) == ["The Eminence in Shadow"])
+        let unknown = SeriesGrouping.group(results, index: Self.index, query: "kage jitsuryokusha")
+        #expect(unknown.map(\.face.title) == ["The Eminence in Shadow"]) // AniList's romaji names it
+    }
+
+    @Test func seasonLabels() {
+        #expect(SeriesGrouping.seasonLabel(Anime(id: "a", title: "The Eminence in Shadow 2nd Season"), show: nil) == "Season 2")
+        #expect(SeriesGrouping.seasonLabel(Anime(id: "a", title: "Attack on Titan Season 3 Part 2"), show: nil) == "Season 3")
+        #expect(SeriesGrouping.seasonLabel(Anime(id: "a", title: "Attack on Titan: The Final Season"), show: nil) == "Final Season")
+        #expect(SeriesGrouping.seasonLabel(Anime(id: "a", title: "Lost Echoes"), show: Self.index.shows[2]) == "Movie")
+        #expect(SeriesGrouping.seasonLabel(Anime(id: "a", title: "Frieren"), show: nil) == nil)
     }
 
     @Test func withoutAniListOnlyDubListingsFold() {

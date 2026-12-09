@@ -99,7 +99,7 @@ struct SearchView: View {
                     LazyVGrid(columns: layout.columns, alignment: .leading, spacing: 20) {
                         ForEach(hits) { hit in
                             NavigationLink(value: BrowseRoute.anime(hit.anime)) {
-                                PosterCard(anime: hit.anime, caption: caption(for: hit))
+                                PosterCard(anime: hit.face, caption: caption(for: hit))
                             }
                             .buttonStyle(.plain)
                             .contextMenu { OpenInNewWindowButton(anime: hit.anime) }
@@ -160,9 +160,12 @@ struct SearchView: View {
         }
     }
 
-    /// How far you've got; else what the series holds; else where it's available.
+    /// How far you've got ("Season 2 · Episode 5" when that's a later season than the card
+    /// shows); else what the series holds; else where it's available.
     private func caption(for hit: SeriesHit) -> String {
-        if let entry = history.entry(for: hit.anime) { return "Episode \(entry.lastEpisode)" }
+        if let entry = history.entry(for: hit.anime) {
+            return [hit.continues, "Episode \(entry.lastEpisode)"].compactMap { $0 }.joined(separator: " · ")
+        }
         if let summary = hit.summary { return summary }
         return hit.anime.sources.map(\.name).joined(separator: " · ")
     }

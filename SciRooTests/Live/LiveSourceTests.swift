@@ -302,15 +302,15 @@ struct LiveCombinedTests {
             let results = Catalog.merge(lists)
             guard results.count > 1 else { throw LiveFailure("only \(results.count) results to fold") }
             let hits = SeriesGrouping.group(results, index: index, query: query)
-            let series = hits.filter { $0.anime.title.localizedCaseInsensitiveContains("eminence") }
+            let series = hits.filter { $0.face.title.localizedCaseInsensitiveContains("eminence") }
             guard series.count == 1 else {
-                throw LiveFailure("\(series.count) results for the series: \(series.map(\.anime.title).joined(separator: ", "))")
+                throw LiveFailure("\(series.count) results for the series: \(series.map(\.face.title).joined(separator: ", "))")
             }
             return hits
         } detail: { hits in
-            hits.map { "\($0.anime.title) (\($0.members.count) shows\($0.summary.map { ": " + $0 } ?? ""))" }.joined(separator: "; ")
+            hits.map { "\($0.face.title) (\($0.members.count) shows\($0.summary.map { ": " + $0 } ?? ""))" }.joined(separator: "; ")
         }
-        #expect(hits.first?.anime.title == "The Eminence in Shadow")
+        #expect(hits.first?.face.title == "The Eminence in Shadow")
         try await step(area, "Lost Echoes isn't out: nothing to play") {
             guard let info = await ShowInfoProvider.info(malID: 57584) else { throw LiveFailure("no info") }
             // released by the time this runs: nothing to check
