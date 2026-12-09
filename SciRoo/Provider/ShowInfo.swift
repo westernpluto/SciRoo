@@ -138,7 +138,7 @@ nonisolated enum ShowInfoProvider {
 
     /// The show's info and franchise, kept in memory and on disk for a day.
     @concurrent
-    static func info(malID: Int) async -> ShowInfo? {
+    static func info(malID: Int, franchise known: ShowInfo? = nil) async -> ShowInfo? {
         if let kept = memory.value(for: String(malID)) { return kept }
         let file = AppFolders.caches.appending(path: "shows/v6/\(malID).json")
         if let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(ShowInfo.self, from: data),
@@ -149,9 +149,16 @@ nonisolated enum ShowInfoProvider {
         guard let data = try? await query(#"query { media: Media(idMal: \#(malID), type: ANIME) { \#(detailFields) } }"#),
               var info = parseInfo(data, malID: malID)
         else { return nil }
-        let franchise = await franchise(from: data)
-        info.seasons = franchise.chain.filter(\.isSeason)
-        info.related = order((franchise.chain.filter { !$0.isSeason } + franchise.attached).filter { $0.format != "MUSIC" })
+        if let known, (known.seasons + known.related).contains(where: { $0.malID == malID }) {
+            // another show of a franchise already walked (a season or movie from its page's
+            // rows): its franchise is that one, one request instead of a walk
+            info.seasons = known.seasons
+            info.related = known.related
+        } else {
+            let franchise = await franchise(from: data)
+            info.seasons = franchise.chain.filter(\.isSeason)
+            info.related = order((franchise.chain.filter { !$0.isSeason } + franchise.attached).filter { $0.format != "MUSIC" })
+        }
         memory.store(info, for: String(malID))
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONEncoder().encode(info).write(to: file, options: .atomic)
@@ -330,7 +337,9 @@ nonisolated enum ShowInfoProvider {
         }
         // the minute's last few requests are kept for show pages (their info and seasons)
         if !waits, AniListGate.shared.reserveReached { throw ProviderError.badResponse("AniList (kept for show pages)") }
-        var request = URLRequest(url: URL(string: "https://graphql.anilist.co")!, timeoutInterval: timeout)
+        let endpoint = URL(string: "https://graphql.anilist.co")!
+        RequestLog.shared.record(endpoint) // counted in request budgets like the sites' requests
+        var request = URLRequest(url: endpoint, timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")

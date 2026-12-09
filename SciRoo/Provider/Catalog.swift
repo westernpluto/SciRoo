@@ -216,9 +216,9 @@ nonisolated enum Catalog {
     /// A season's info and episode guide (its art), fetched ahead of opening it in a show page's
     /// place, so the page changes in one step.
     @concurrent
-    static func warmSeason(malID: Int?) async {
+    static func warmSeason(malID: Int?, franchise: ShowInfo? = nil) async {
         guard let malID else { return }
-        async let info = ShowInfoProvider.info(malID: malID)
+        async let info = ShowInfoProvider.info(malID: malID, franchise: franchise)
         async let guide = EpisodeGuide.guide(malID: malID)
         _ = await (info, guide)
     }

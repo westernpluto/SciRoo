@@ -338,6 +338,17 @@ struct LiveCombinedTests {
             return info
         } detail: { "Chainsaw Man – The Movie: Reze Arc → \($0.seasons.map(\.title).joined(separator: ", "))" }
         #expect(reze.seasons.contains { $0.malID == 44511 })
+        // a season from a page's row: its franchise is the page's, so its info is one request
+        let titan = try #require(await ShowInfoProvider.info(malID: 16498))
+        let flow = "franchise-\(UUID().uuidString)"
+        RequestLog.shared.start(flow)
+        let second = await RequestLog.$flow.withValue(flow) { await ShowInfoProvider.info(malID: 25777, franchise: titan) }
+        let requests = RequestLog.shared.stop()
+        try await step(area, "another season, its franchise known: \(requests.count) request(s)") {
+            guard let second, second.seasons.map(\.malID) == titan.seasons.map(\.malID) else { throw LiveFailure("no info") }
+            guard requests.count <= 1 else { throw LiveFailure("\(requests.count) requests") }
+            return second
+        } detail: { "\($0.title): \($0.seasons.count) seasons, as its series' page" }
         try await step(area, "One Piece Film: Red's page: the way back to One Piece") {
             guard let red = await ShowInfoProvider.info(malID: 50410), red.seasons.contains(where: { $0.malID == 21 }) else {
                 throw LiveFailure("no One Piece among its series")

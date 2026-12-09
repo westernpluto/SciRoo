@@ -190,6 +190,8 @@ struct ShowPage: View {
             }
             // alongside the info: the art doesn't wait for it
             .task(id: anime.id) { await loadArt() }
+            // the seasons around this one, ready before they're tapped
+            .task(id: "\(anime.id)|\(info?.anilistID ?? 0)") { await prefetchNeighbours() }
             .task(id: anime.id) {
                 coverWaited = false
                 try? await Task.sleep(for: .seconds(2.5))
@@ -274,16 +276,17 @@ struct ShowPage: View {
                 // its series (One Piece's one season), so the way back to the show is a tap away
                 if seasons.count > 1 || (!seasons.isEmpty && !onASeason) {
                     FranchiseRow(title: seasons.count == 1 ? "Series" : "Seasons", entries: seasons, currentMALID: current,
-                                 numbered: seasons.count > 1, opening: opening, onSelect: openSeason)
+                                 numbered: seasons.count > 1, opening: opening, onSelect: openSeason,
+                                 onPrefetch: prefetchAttached)
                 }
                 // a row only when it holds something besides this show
                 if franchise.movies.contains(where: { $0.malID != current }) {
                     FranchiseRow(title: "Movies", entries: franchise.movies, currentMALID: current,
-                                 opening: opening, onSelect: openSeason)
+                                 opening: opening, onSelect: openSeason, onPrefetch: prefetchAttached)
                 }
                 if franchise.specials.contains(where: { $0.malID != current }) {
                     FranchiseRow(title: "Specials", entries: franchise.specials, currentMALID: current,
-                                 opening: opening, onSelect: openSeason)
+                                 opening: opening, onSelect: openSeason, onPrefetch: prefetchAttached)
                 }
             }
             if loadingEpisodes {
@@ -457,22 +460,48 @@ struct ShowPage: View {
     private func openSeason(_ entry: ShowInfo.Entry) {
         guard opening == nil else { return }
         opening = entry.anilistID
+        let franchise = info ?? carried
         Task {
-            // its info, art and episodes are fetched while its card shows it's opening, so the
-            // page changes in one step rather than piece by piece
-            async let warmed: Void = Catalog.warmSeason(malID: entry.malID)
-            let found = await SeasonFinder.find(entry, in: history)
-            if var found {
-                found.poster = entry.cover ?? found.poster // AniList's (database art), as its card
-                await Catalog.warmEpisodes(of: found)
-                await warmed
-                opening = nil
-                onSwitch(found, info ?? carried)
-            } else {
-                await warmed
+            // usually made ready already (see SeasonPrefetch): found, its info and art in, and
+            // for a season its episodes; else that happens now, its card showing it's opening
+            var found = await SeasonPrefetch.shared.prepare(entry, franchise: franchise, history: history, episodes: true).value
+            if found == nil {
+                SeasonPrefetch.shared.forget(entry) // missed before: ask once more
+                found = await SeasonPrefetch.shared.prepare(entry, franchise: franchise, history: history, episodes: true).value
+            }
+            guard let found else {
+                SeasonPrefetch.shared.forget(entry)
                 opening = nil
                 missing = entry
+                return
             }
+            // its episodes, briefly (usually in): the page changes in one step, or loads them in place
+            _ = await Catalog.within(.milliseconds(1500)) { (try? await Catalog.episodes(for: found)) != nil }
+            opening = nil
+            onSwitch(found, franchise)
+        }
+    }
+
+    /// A movie's or special's card in view a moment: found and its info in (its episodes wait
+    /// for a tap).
+    private func prefetchAttached(_ entry: ShowInfo.Entry) {
+        SeasonPrefetch.shared.prepare(entry, franchise: info ?? carried, history: history, episodes: false)
+    }
+
+    /// Readies the seasons around this one (the likeliest taps) a moment after the page has
+    /// what it needs, a few at once.
+    private func prefetchNeighbours() async {
+        guard let franchise = info ?? carried, franchise.seasons.count > 1 else { return }
+        try? await Task.sleep(for: .seconds(1))
+        guard !Task.isCancelled else { return }
+        let current = show.malID ?? seasonInfo?.malID
+        let here = franchise.seasons.firstIndex { $0.malID == current } ?? 0
+        let near = franchise.seasons.enumerated()
+            .filter { $0.element.malID != current }
+            .sorted { abs($0.offset - here) < abs($1.offset - here) }
+            .prefix(4)
+        for (_, entry) in near {
+            SeasonPrefetch.shared.prepare(entry, franchise: franchise, history: history, episodes: true)
         }
     }
 

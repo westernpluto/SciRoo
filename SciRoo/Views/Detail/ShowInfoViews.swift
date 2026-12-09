@@ -104,6 +104,8 @@ struct FranchiseRow: View {
     /// The entry being looked up (AniList id): its card shows a spinner, the others wait.
     var opening: Int?
     let onSelect: (ShowInfo.Entry) -> Void
+    /// A card that's been in view a moment: made ready for a tap.
+    var onPrefetch: ((ShowInfo.Entry) -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -126,6 +128,11 @@ struct FranchiseRow: View {
                             .disabled(opening != nil && opening != entry.id)
                             .accessibilityLabel(entry.title)
                             .accessibilityIdentifier("franchise.card")
+                            .task {
+                                // in view for a moment (not scrolled past): ready it for a tap
+                                try? await Task.sleep(for: .milliseconds(400))
+                                if !Task.isCancelled { onPrefetch?(entry) }
+                            }
                         }
                     }
                 }
@@ -202,6 +209,47 @@ struct FranchiseCard: View {
         .accessibilityLabel(entry.title)
         .accessibilityValue(isCurrent ? "This season" : caption)
         .accessibilityAddTraits(isCurrent ? [] : .isButton)
+    }
+}
+
+/// Seasons, movies and specials of the show on screen, made ready before they're tapped: found
+/// on the sources (once a run; a tap while it's under way waits for it), their info and episode
+/// guide fetched, and for the likeliest taps (the seasons around this one) their episodes, so a
+/// tap switches the page at once.
+@MainActor
+final class SeasonPrefetch {
+    static let shared = SeasonPrefetch()
+    private var tasks: [Int: Task<Anime?, Never>] = [:]
+    private var episodesWarmed: Set<Int> = []
+
+    /// The entry found on the sources (and made ready), from its earlier lookup if there was one.
+    @discardableResult
+    func prepare(_ entry: ShowInfo.Entry, franchise: ShowInfo?, history: HistoryStore, episodes: Bool) -> Task<Anime?, Never> {
+        if let task = tasks[entry.anilistID] {
+            if episodes, !episodesWarmed.contains(entry.anilistID) {
+                episodesWarmed.insert(entry.anilistID)
+                Task { if let show = await task.value { await Catalog.warmEpisodes(of: show) } }
+            }
+            return task
+        }
+        if episodes { episodesWarmed.insert(entry.anilistID) }
+        let task = Task { () -> Anime? in
+            async let warmed: Void = Catalog.warmSeason(malID: entry.malID, franchise: franchise)
+            var show = await SeasonFinder.find(entry, in: history)
+            // with its AniList cover (database art, as its card)
+            if let cover = entry.cover { show?.poster = cover }
+            if episodes, let show { await Catalog.warmEpisodes(of: show) }
+            await warmed
+            return show
+        }
+        tasks[entry.anilistID] = task
+        return task
+    }
+
+    /// Forgets a lookup that found nothing, so a tap asks again.
+    func forget(_ entry: ShowInfo.Entry) {
+        tasks[entry.anilistID] = nil
+        episodesWarmed.remove(entry.anilistID)
     }
 }
 
