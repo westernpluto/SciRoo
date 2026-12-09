@@ -12,24 +12,36 @@ struct PosterImage: View {
     @Environment(\.displayScale) private var displayScale
     @State private var width: CGFloat = 0
 
-    /// Listed, a show is shown by its series' poster from TheTVDB (the same for each season of
-    /// it), looked up when it first appears; the site's own poster until then, if there's none,
-    /// or with Series Covers off.
+    /// Listed, a show is shown by its series' database art (TheTVDB's poster, else AniList's
+    /// cover; the same for each season of it), looked up when it first appears. While that's
+    /// being looked up, a placeholder (one picture fading in, not the site's and then the
+    /// series'); the site's own poster only if there's none, it's slow, or Series Covers is off.
     private var shown: URL? {
         if let url { return url }
-        if seriesCovers, let poster = SeriesPosterStore.shared.poster(for: anime) {
+        guard seriesCovers else { return anime.poster }
+        if let poster = SeriesPosterStore.shared.poster(for: anime) {
             // TheTVDB's 340-pixel version where that's enough
             return width * displayScale <= 360 ? SeriesPosters.thumbnail(poster) : poster
         }
-        return anime.poster
+        return waiting ? nil : anime.poster
+    }
+
+    private var waiting: Bool {
+        url == nil && seriesCovers && SeriesPosterStore.shared.isWaiting(for: anime)
     }
 
     var body: some View {
-        // downsampled to the size shown, cached in memory and on disk (see ImagePipeline)
-        RemoteImage(url: shown) {
-            Rectangle().fill(.fill.tertiary)
-        } failure: {
-            MonogramArtwork(title: anime.title)
+        Group {
+            if waiting {
+                Rectangle().fill(.fill.tertiary)
+            } else {
+                // downsampled to the size shown, cached in memory and on disk (see ImagePipeline)
+                RemoteImage(url: shown) {
+                    Rectangle().fill(.fill.tertiary)
+                } failure: {
+                    MonogramArtwork(title: anime.title)
+                }
+            }
         }
         .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -141,13 +153,26 @@ struct SpotlightCard: View {
 
     @AppStorage(Prefs.seriesCovers) private var seriesCovers = true
 
-    /// The series' TheTVDB background (database art), else the site's banner.
+    /// The series' TheTVDB background (database art), else the site's banner; neither while
+    /// the background is being looked up (one picture, not the banner and then the background).
     private var art: URL? {
-        (seriesCovers ? SeriesPosterStore.shared.fanart(for: spotlight.item.anime) : nil) ?? spotlight.banner
+        guard seriesCovers else { return spotlight.banner }
+        return SeriesPosterStore.shared.fanart(for: spotlight.item.anime) ?? (waiting ? nil : spotlight.banner)
+    }
+
+    private var waiting: Bool {
+        seriesCovers && SeriesPosterStore.shared.fanart(for: spotlight.item.anime) == nil
+            && SeriesPosterStore.shared.isWaiting(for: spotlight.item.anime)
     }
 
     var body: some View {
-        PosterImage(anime: spotlight.item.anime, url: art, cornerRadius: 20)
+        Group {
+            if waiting {
+                RoundedRectangle(cornerRadius: 20, style: .continuous).fill(.fill.tertiary)
+            } else {
+                PosterImage(anime: spotlight.item.anime, url: art, cornerRadius: 20)
+            }
+        }
             .task(id: spotlight.item.anime.title) {
                 if seriesCovers { SeriesPosterStore.shared.request(spotlight.item.anime) }
             }

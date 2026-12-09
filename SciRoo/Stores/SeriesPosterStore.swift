@@ -13,6 +13,14 @@ final class SeriesPosterStore {
     private(set) var posters: [String: URL] = [:]
     private(set) var series: [String: Int] = [:]
     private(set) var fanarts: [String: URL] = [:]
+    /// Titles with no database art: their listings show the site's.
+    private(set) var missed: Set<String> = []
+    /// Titles whose lookup took longer than `patience`: the site's art meanwhile.
+    private(set) var waitedOut: Set<String> = []
+
+    /// How long a listing waits for its database art (a placeholder) before showing the site's:
+    /// one picture fading in, rather than the site's and then the series'.
+    static let patience: TimeInterval = 3
 
     nonisolated struct Saved: Codable, Sendable {
         var poster: URL?
@@ -34,6 +42,9 @@ final class SeriesPosterStore {
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     /// After AniList didn't answer at all: no asking it until then.
     @ObservationIgnored private var pausedUntil: Date = .distantPast
+    /// When each unanswered title was first asked for (see `patience`).
+    @ObservationIgnored private var requestedAt: [String: Date] = [:]
+    @ObservationIgnored private var waitTimer: Task<Void, Never>?
     @ObservationIgnored private let file: URL
 
     init(file: URL = AppFolders.caches.appending(path: "series-artwork.json")) {
@@ -49,6 +60,14 @@ final class SeriesPosterStore {
         posters = saved.compactMapValues(\.poster)
         series = saved.compactMapValues(\.series)
         fanarts = saved.compactMapValues(\.fanart)
+        missed = Set(saved.filter { $0.value.poster == nil }.keys)
+    }
+
+    /// Its database art is still being looked up (and hasn't kept it waiting past `patience`):
+    /// a placeholder, not the site's art about to be replaced.
+    func isWaiting(for anime: Anime) -> Bool {
+        let key = Anime.matchKey(anime.title)
+        return !key.isEmpty && posters[key] == nil && !missed.contains(key) && !waitedOut.contains(key)
     }
 
     func poster(for anime: Anime) -> URL? {
@@ -78,6 +97,8 @@ final class SeriesPosterStore {
             return
         }
         pending[key] = (SeriesPosters.Lookup(anime), malID ?? anime.malID)
+        if requestedAt[key] == nil { requestedAt[key] = .now }
+        startWaitTimer()
         guard flushTask == nil else { return }
         flushTask = Task {
             try? await Task.sleep(for: .milliseconds(250))
@@ -91,6 +112,7 @@ final class SeriesPosterStore {
         guard !key.isEmpty, poster != nil || id != nil else { return }
         if let poster, posters[key] != poster { posters[key] = poster }
         if let id, series[key] != id { series[key] = id }
+        if poster != nil { requestedAt[key] = nil }
         saved[key] = Saved(poster: poster ?? saved[key]?.poster, series: id ?? saved[key]?.series,
                            fanart: saved[key]?.fanart, date: .now)
         scheduleSave()
@@ -139,20 +161,39 @@ final class SeriesPosterStore {
             }
             for (key, _) in batch { asking.remove(key) }
             // not answered: asked again when shown again
-            var newPosters = posters, newSeries = series, newFanarts = fanarts
+            var newPosters = posters, newSeries = series, newFanarts = fanarts, newMissed = missed
             for (key, artwork) in answers {
                 let poster = artwork.poster ?? covers[key]
                 saved[key] = Saved(poster: poster, series: artwork.series, fanart: artwork.fanart, date: .now)
-                if let poster { newPosters[key] = poster }
+                requestedAt[key] = nil
+                if let poster { newPosters[key] = poster } else { newMissed.insert(key) }
                 if let id = artwork.series { newSeries[key] = id }
                 if let fanart = artwork.fanart { newFanarts[key] = fanart }
             }
             if newPosters != posters { posters = newPosters }
             if newSeries != series { series = newSeries }
             if newFanarts != fanarts { fanarts = newFanarts }
+            if newMissed != missed { missed = newMissed }
             if !answers.isEmpty { scheduleSave() }
         }
         flushTask = nil
+    }
+
+    /// Lets listings whose lookup is slow (AniList busy, a slow answer) show the site's art.
+    private func startWaitTimer() {
+        guard waitTimer == nil else { return }
+        waitTimer = Task {
+            while !requestedAt.isEmpty {
+                try? await Task.sleep(for: .milliseconds(500))
+                let now = Date.now
+                let late = requestedAt.filter { now.timeIntervalSince($0.value) >= Self.patience }.map(\.key)
+                guard !late.isEmpty else { continue }
+                for key in late { requestedAt[key] = nil }
+                let unanswered = late.filter { posters[$0] == nil && !missed.contains($0) }
+                if !unanswered.isEmpty { waitedOut.formUnion(unanswered) }
+            }
+            waitTimer = nil
+        }
     }
 
     private func scheduleSave() {

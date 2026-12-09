@@ -51,6 +51,8 @@ struct ShowPage: View {
     @State private var pageFor: String?
     /// Switching seasons: the last season's episodes stay, dimmed, until the new ones are in.
     @State private var switching = false
+    /// Waited long enough for the season's AniList cover: show what there is.
+    @State private var coverWaited = false
     /// The season being looked up on the sources, and one none of them has.
     @State private var opening: Int?
     @State private var missing: ShowInfo.Entry?
@@ -73,9 +75,20 @@ struct ShowPage: View {
     }
     /// This show's own info (not, for a moment after switching, the last season's).
     private var seasonInfo: ShowInfo? { infoFor == anime.id ? info : nil }
-    /// The season's (or movie's) own poster, database art first (it's there whether or not a
-    /// site is): AniList's cover, else what it was listed with, else the series' TVDB poster.
-    private var seasonCover: URL? { seasonInfo?.cover ?? show.poster ?? art?.poster }
+    /// The season's (or movie's) own poster, database art (it's there whether or not a site
+    /// is): AniList's cover. Until its info is in, a moment's wait (a placeholder, not the site's
+    /// poster and then AniList's); then what it was listed with, else the series' TVDB poster.
+    private var seasonCover: URL? {
+        if let cover = seasonInfo?.cover { return cover }
+        if let poster = show.poster, Self.isDatabaseArt(poster) { return poster } // a season opened from the row
+        return coverWaited ? (show.poster ?? art?.poster) : nil
+    }
+    private var coverPending: Bool { seasonCover == nil && !coverWaited }
+
+    static func isDatabaseArt(_ url: URL) -> Bool {
+        let host = url.host() ?? ""
+        return host.hasSuffix("anilist.co") || host.hasSuffix("anili.st") || host.hasSuffix("thetvdb.com")
+    }
     /// Wide art for an episode without a still: the series' background, else AniList's banner.
     /// Never a poster (it would be cropped to a strip).
     private var wideArt: URL? { art?.fanart ?? info?.banner }
@@ -177,6 +190,11 @@ struct ShowPage: View {
             }
             // alongside the info: the art doesn't wait for it
             .task(id: anime.id) { await loadArt() }
+            .task(id: anime.id) {
+                coverWaited = false
+                try? await Task.sleep(for: .seconds(2.5))
+                coverWaited = true
+            }
             // the series' poster, for listing it (Continue Watching, the Library) without a lookup
             .onChange(of: art) { _, art in
                 SeriesPosterStore.shared.remember(poster: art?.poster, series: nil, for: anime)
@@ -220,9 +238,15 @@ struct ShowPage: View {
         return VStack(alignment: .leading, spacing: 20) {
             // under the hero, everything sits on the poster's baseline (clear of the art)
             HStack(alignment: isWide && art?.fanart == nil ? .center : .bottom, spacing: isWide ? 24 : 16) {
-                PosterImage(anime: show, url: seasonCover, cornerRadius: 14)
-                    .frame(width: posterWidth, height: posterWidth * 1.5)
-                    .shadow(color: .black.opacity(0.3), radius: 14, y: 8)
+                Group {
+                    if coverPending {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.fill.tertiary)
+                    } else {
+                        PosterImage(anime: show, url: seasonCover, cornerRadius: 14)
+                    }
+                }
+                .frame(width: posterWidth, height: posterWidth * 1.5)
+                .shadow(color: .black.opacity(0.3), radius: 14, y: 8)
                 VStack(alignment: .leading, spacing: 8) {
                     Text(anime.title)
                         .font(isWide ? Font.title.bold() : Font.title2.bold())

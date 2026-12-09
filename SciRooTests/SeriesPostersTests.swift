@@ -49,3 +49,26 @@ struct SeriesPostersTests {
         #expect(SeriesPosters.thumbnail(elsewhere) == elsewhere)
     }
 }
+
+@Suite("Series art: one picture, not the site's and then the series'")
+@MainActor
+struct SeriesPosterStoreTests {
+    /// Known art is shown at once; a title with none shows the site's; one not looked up yet
+    /// waits (a placeholder) rather than showing the site's art about to be replaced.
+    @Test func waitsOnlyForArtStillComing() throws {
+        let file = URL.temporaryDirectory.appending(path: "series-artwork-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let saved: [String: SeriesPosterStore.Saved] = [
+            Anime.matchKey("Frieren: Beyond Journey's End"): .init(poster: URL(string: "https://artworks.thetvdb.com/p.jpg"), series: 424536, date: .now),
+            Anime.matchKey("Suzume"): .init(poster: nil, series: nil, date: .now),
+        ]
+        try JSONEncoder().encode(saved).write(to: file)
+        let store = SeriesPosterStore(file: file)
+        let frieren = Anime(id: "f", title: "Frieren: Beyond Journey's End")
+        #expect(store.poster(for: frieren) != nil)
+        #expect(!store.isWaiting(for: frieren))
+        #expect(!store.isWaiting(for: Anime(id: "s", title: "Suzume"))) // none: the site's
+        #expect(store.isWaiting(for: Anime(id: "n", title: "Never Looked Up")))
+        #expect(store.seriesKey(for: frieren) == "tvdb:424536")
+    }
+}
