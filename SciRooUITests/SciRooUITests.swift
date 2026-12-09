@@ -95,7 +95,15 @@ final class SciRooUITests: XCTestCase {
             if current.exists, current.label == name {
                 tour.log("✅ Opened \(name) in the page's place")
                 tour.shot("06c Another season")
-                tour.app.navigationBars.buttons.element(boundBy: 0).tap()
+                // Back: in the navigation bar unfolded, in iPhone Duo's vertical bar on the outer
+                // display; else the edge swipe
+                let back = tour.app.buttons.matching(NSPredicate(format: "identifier == 'BackButton' OR label == 'Back'")).firstMatch
+                if back.exists, back.isHittable {
+                    back.tap()
+                } else {
+                    tour.app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+                        .press(forDuration: 0.1, thenDragTo: tour.app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)))
+                }
                 if tour.element("poster").waitForExistence(timeout: 8) {
                     tour.log("✅ One Back returns to the search")
                 } else {
