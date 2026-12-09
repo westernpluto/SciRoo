@@ -322,6 +322,37 @@ struct LiveCombinedTests {
         }
     }
 
+    /// Listings show their series' TheTVDB poster: looked up by name, the same for every season.
+    @Test func seriesPosters() async throws {
+        let area = "Posters"
+        let titles = ["The Eminence in Shadow", "The Eminence in Shadow Season 2", "Jujutsu Kaisen (TV)", "Frieren: Beyond Journey's End"]
+        let ids = try await step(area, "MAL ids by name, in one request") {
+            let ids = await SeriesPosters.malIDs(for: titles.map { SeriesPosters.Lookup(Anime(id: $0, title: $0)) })
+            guard ids.count == titles.count, ids.values.allSatisfy({ $0 != nil }) else { throw LiveFailure("\(ids)") }
+            return ids.compactMapValues { $0 }
+        } detail: { ids in titles.map { "\($0.prefix(26)): \(ids[Anime.matchKey($0)].map(String.init) ?? "–")" }.joined(separator: "; ") }
+        try await step(area, "both seasons of a series: one poster") {
+            guard let first = ids[Anime.matchKey(titles[0])], let second = ids[Anime.matchKey(titles[1])],
+                  let a = await SeriesPosters.poster(malID: first), let b = await SeriesPosters.poster(malID: second)
+            else { throw LiveFailure("no poster") }
+            guard a == b else { throw LiveFailure("\(a.lastPathComponent) and \(b.lastPathComponent)") }
+            return a
+        } detail: { $0.lastPathComponent }
+        try await step(area, "HiAnime's trending: posters for the page") {
+            let feed = try await HiAnime.shared.home()
+            let items = Array(feed.trending.map(\.anime).prefix(10))
+            let clock = ContinuousClock(), start = clock.now
+            let found = await SeriesPosters.malIDs(for: items.map(SeriesPosters.Lookup.init))
+            var posters = 0
+            await withTaskGroup(of: URL?.self) { group in
+                for id in found.values.compactMap({ $0 }) { group.addTask { await SeriesPosters.poster(malID: id) } }
+                for await poster in group where poster != nil { posters += 1 }
+            }
+            guard posters > 0 else { throw LiveFailure("none") }
+            return (items.count, posters, clock.now - start)
+        } detail: { "\($0.1) of \($0.0) with a series poster, in \($0.2.formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 2))))" }
+    }
+
     /// How many requests each flow takes (and how long): fewer requests is the surest speed-up.
     @Test func requestBudgets() async throws {
         let area = "Requests"

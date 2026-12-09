@@ -12,6 +12,7 @@ nonisolated enum Prefs {
     static let recentSearches = "recentSearches"
     static let preferredSource = "preferredSource"         // listed first in search results
     static let searchScope = "searchScope"                 // "all" or a Source raw value
+    static let seriesCovers = "seriesCovers"               // listings show series posters from TheTVDB
 }
 
 nonisolated enum QualityOption: Int, CaseIterable, Identifiable, Sendable {

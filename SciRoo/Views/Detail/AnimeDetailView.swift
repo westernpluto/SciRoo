@@ -145,6 +145,10 @@ struct ShowPage: View {
             }
             // alongside the info: the art doesn't wait for it
             .task(id: anime.id) { await loadArt() }
+            // the series' poster, for listing it (Continue Watching, the Library) without a lookup
+            .onChange(of: art) { _, art in
+                if let poster = art?.poster { SeriesPosterStore.shared.remember(poster, for: anime) }
+            }
             .sheet(item: $selected, onDismiss: {
                 if let episode = pendingPlay {
                     pendingPlay = nil

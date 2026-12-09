@@ -34,7 +34,7 @@ let package = Package(
                 "Models", "Provider",
                 "Networking/SafariHTTPClient.swift", "Networking/SiteAddress.swift",
                 "Stores/Preferences.swift", "Stores/BrowseStore.swift", "Stores/HistoryStore.swift",
-                "Stores/DownloadModels.swift", "App/LaunchClock.swift",
+                "Stores/DownloadModels.swift", "Stores/SeriesPosterStore.swift", "App/LaunchClock.swift",
             ],
             swiftSettings: settings
         ),

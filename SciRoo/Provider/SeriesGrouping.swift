@@ -54,13 +54,17 @@ nonisolated struct SeriesHit: Identifiable, Sendable, Equatable {
     var summary: String?
     /// "Season 2", when it opens on a later season than its face shows.
     var continues: String?
+    /// The face's MAL id, when AniList matched it (its series poster needs no lookup then).
+    var faceMalID: Int?
 
-    init(face: Anime, anime: Anime? = nil, members: [Anime]? = nil, summary: String? = nil, continues: String? = nil) {
+    init(face: Anime, anime: Anime? = nil, members: [Anime]? = nil, summary: String? = nil, continues: String? = nil,
+         faceMalID: Int? = nil) {
         self.face = face
         self.anime = anime ?? face
         self.members = members ?? [face]
         self.summary = summary
         self.continues = continues
+        self.faceMalID = faceMalID
     }
 
     var id: String { face.id }
@@ -140,8 +144,9 @@ nonisolated enum SeriesGrouping {
         guard count > 1 else {
             return results.map { anime in
                 var anime = anime
-                if anime.poster == nil { anime.poster = show(for: anime, keys: anime.matchKeys, in: index)?.cover }
-                return SeriesHit(face: anime)
+                let show = show(for: anime, keys: anime.matchKeys, in: index)
+                if anime.poster == nil { anime.poster = show?.cover }
+                return SeriesHit(face: anime, faceMalID: show?.malID)
             }
         }
         let keys = results.map(\.matchKeys)
@@ -213,7 +218,7 @@ nonisolated enum SeriesGrouping {
 
         return order.map { root in
             let members = groups[root] ?? [root]
-            guard members.count > 1 else { return SeriesHit(face: listed(root)) }
+            guard members.count > 1 else { return SeriesHit(face: listed(root), faceMalID: shows[root]?.malID) }
             // of the shows holding every word searched for: what the search names exactly, else
             // the first season; and to open, the one of those watched last, if any
             let named = members.filter { fit($0) != nil }
@@ -228,7 +233,8 @@ nonisolated enum SeriesGrouping {
             let opens = best { watched(results[$0]) }
             return SeriesHit(face: listed(face), anime: listed(opens), members: members.map { results[$0] },
                              summary: summary(members.map { (results[$0], shows[$0]) }),
-                             continues: opens == face ? nil : seasonLabel(results[opens], show: shows[opens]))
+                             continues: opens == face ? nil : seasonLabel(results[opens], show: shows[opens]),
+                             faceMalID: shows[face]?.malID)
         }
     }
 

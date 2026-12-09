@@ -181,6 +181,12 @@ struct SearchView: View {
         hits = SeriesGrouping.group(results, index: series, query: submittedQuery) { anime in
             ([anime.id] + anime.links.map(\.id)).compactMap { watched[$0] }.min()
         }
+        // the MAL ids AniList matched with the search: the cards' series posters without asking it again
+        if UserDefaults.standard.object(forKey: Prefs.seriesCovers) as? Bool ?? true {
+            for hit in hits where hit.faceMalID != nil {
+                SeriesPosterStore.shared.request(hit.face, malID: hit.faceMalID)
+            }
+        }
     }
 
     /// Searches every source at once; the grid fills in as each answers.

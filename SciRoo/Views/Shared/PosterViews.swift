@@ -4,20 +4,39 @@ import SwiftUI
 /// It fills whatever frame it's given; callers set the size or aspect ratio.
 struct PosterImage: View {
     let anime: Anime
-    /// A different image of the same show (the spotlight banner).
+    /// A different image of the same show (the spotlight banner, a season's own on its page).
     var url: URL?
     var cornerRadius: CGFloat = 10
 
+    @AppStorage(Prefs.seriesCovers) private var seriesCovers = true
+    @Environment(\.displayScale) private var displayScale
+    @State private var width: CGFloat = 0
+
+    /// Listed, a show is shown by its series' poster from TheTVDB (the same for each season of
+    /// it), looked up when it first appears; the site's own poster until then, if there's none,
+    /// or with Series Covers off.
+    private var shown: URL? {
+        if let url { return url }
+        if seriesCovers, let poster = SeriesPosterStore.shared.poster(for: anime) {
+            // TheTVDB's 340-pixel version where that's enough
+            return width * displayScale <= 360 ? SeriesPosters.thumbnail(poster) : poster
+        }
+        return anime.poster
+    }
+
     var body: some View {
-        // the site's own poster (its title-card art); downsampled to the size shown, cached in
-        // memory (see ImagePipeline)
-        RemoteImage(url: url ?? anime.poster) {
+        // downsampled to the size shown, cached in memory and on disk (see ImagePipeline)
+        RemoteImage(url: shown) {
             Rectangle().fill(.fill.tertiary)
         } failure: {
             MonogramArtwork(title: anime.title)
         }
         .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .accessibilityHidden(true)
+        .task(id: anime.title) {
+            if url == nil, seriesCovers { SeriesPosterStore.shared.request(anime) }
+        }
     }
 }
 

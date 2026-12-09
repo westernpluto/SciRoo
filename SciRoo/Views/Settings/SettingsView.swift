@@ -9,6 +9,7 @@ struct SettingsView: View {
     @AppStorage(Prefs.showSkipButtons) private var showSkipButtons = true
     @AppStorage(Prefs.autoSkipIntros) private var autoSkipIntros = false
     @AppStorage(Prefs.preferredSource) private var preferredSource: Source = .hianime
+    @AppStorage(Prefs.seriesCovers) private var seriesCovers = true
     @Environment(DownloadStore.self) private var downloads
     @State private var confirmRemoveDownloads = false
 
@@ -71,6 +72,14 @@ struct SettingsView: View {
                     Text("Sources")
                 } footer: {
                     Text("Search lists each show once across every source. Episodes and playback come from the preferred source, and the others take over when it doesn’t answer or doesn’t have the show.")
+                }
+
+                Section {
+                    Toggle("Series Covers", isOn: $seriesCovers)
+                } header: {
+                    Text("Appearance")
+                } footer: {
+                    Text("Shows are listed with their series’ poster from TheTVDB, the same for every season. Turn this off for each listing’s own poster from the site. A show’s page always shows its season’s own.")
                 }
 
                 Section {
