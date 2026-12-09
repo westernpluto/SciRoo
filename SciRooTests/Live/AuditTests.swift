@@ -38,37 +38,55 @@ struct AuditTests {
                 audit.unchecked("“\(query)”: AniList busy")
                 continue
             }
-            let hits = SeriesGrouping.group(Catalog.merge(lists), index: index, query: query)
+            // grouped as the app groups them once every result's TheTVDB series is in
+            let results = Catalog.merge(lists)
+            let tvdb = await Self.tvdbSeries(of: results, index: index)
+            let hits = SeriesGrouping.group(results, index: index, query: query,
+                                            tvdb: { tvdb[Anime.matchKey($0.title)] })
             audit.checked += 1
             // the same show twice: two cards whose TheTVDB series is one
             var seen: [Int: String] = [:]
             for hit in hits.prefix(12) {
-                guard let tvdb = await Self.tvdbSeries(of: hit) else { continue }
-                if let first = seen[tvdb] {
-                    audit.found("“\(query)”: “\(first)” and “\(hit.face.title)” are one show (TheTVDB \(tvdb))")
+                guard let id = tvdb[Anime.matchKey(hit.face.title)] else { continue }
+                if let first = seen[id] {
+                    audit.found("“\(query)”: “\(first)” and “\(hit.title)” are one show (TheTVDB \(id))")
                 } else {
-                    seen[tvdb] = hit.face.title
+                    seen[id] = hit.title
                 }
             }
-            // the series' card titled by a season, for a search that names none
-            let queryNamesSeason = Anime.matchKey(query).split(separator: " ").contains { ["season", "part", "2nd", "final"].contains($0) }
-            if !queryNamesSeason, let top = hits.first, SeriesFolding.seriesTitle(top.face.title) != top.face.title,
-               top.members.count > 1 {
-                audit.found("“\(query)”: its card is titled by a season (“\(top.face.title)”)")
+            // a card titled by a season or a site's tag ("(TV)"), for a search that names none
+            if !SeriesHit.namesASeason(query) {
+                for hit in hits.prefix(6) where SeriesFolding.seriesTitle(hit.title) != hit.title {
+                    audit.found("“\(query)”: a card titled “\(hit.title)”")
+                }
             }
         }
         audit.finish()
     }
 
-    /// A search card's TheTVDB series: by the MAL id AniList matched, else by its name.
-    static func tvdbSeries(of hit: SeriesHit) async -> Int? {
-        var malID = hit.faceMalID ?? hit.face.malID
-        if malID == nil {
-            let found = await SeriesPosters.matches(for: [SeriesPosters.Lookup(hit.face)])
-            malID = found.values.first.flatMap { $0?.malID }
+    /// Each result's TheTVDB series by its normalized title, looked up as the app does: by the
+    /// MAL id AniList matched with the search, else by its name.
+    static func tvdbSeries(of results: [Anime], index: SeriesIndex) async -> [String: Int] {
+        var ids: [String: Int] = [:]
+        var unknown: [SeriesPosters.Lookup] = []
+        for anime in results {
+            let key = Anime.matchKey(anime.title)
+            if let id = SeriesGrouping.show(for: anime, keys: anime.matchKeys, in: index)?.malID ?? anime.malID {
+                ids[key] = id
+            } else {
+                unknown.append(SeriesPosters.Lookup(anime))
+            }
         }
-        guard let malID else { return nil }
-        return await EpisodeGuide.guide(malID: malID)?.tvdbID
+        if !unknown.isEmpty {
+            await AniListPace.wait()
+            for (key, match) in await SeriesPosters.matches(for: unknown) { if let id = match?.malID { ids[key] = id } }
+        }
+        var series: [String: Int] = [:]
+        await withTaskGroup(of: (String, Int?).self) { group in
+            for (key, malID) in ids { group.addTask { (key, await EpisodeGuide.guide(malID: malID)?.tvdbID) } }
+            for await (key, id) in group { if let id { series[key] = id } }
+        }
+        return series
     }
 
     // MARK: Show pages: every season there, a way back from a movie
@@ -90,14 +108,25 @@ struct AuditTests {
             if starts != starts.sorted() { audit.found("\(info.title): seasons out of order") }
             if info.seasons.contains(where: { !$0.isSeason }) { audit.found("\(info.title): a movie or special among its seasons") }
 
-            // every TV season TheTVDB files under the same series is on the page
+            // every season TheTVDB files under the same series (its specials, season 0, aside)
+            // is on the page
             guard let tvdb = await EpisodeGuide.guide(malID: malID)?.tvdbID,
                   let index = await SeriesGrouping.index(for: query) else { continue }
-            let onPage = Set(entries.compactMap(\.malID))
+            var onPage = Set(entries.compactMap(\.malID))
             for show in index.shows where show.isSeason {
                 guard let other = show.malID, !onPage.contains(other),
-                      await EpisodeGuide.guide(malID: other)?.tvdbID == tvdb else { continue }
-                audit.found("\(info.title): a season of the same show (TheTVDB \(tvdb), MAL \(other)) isn't on its page")
+                      let guide = await EpisodeGuide.guide(malID: other), guide.tvdbID == tvdb,
+                      (guide.tvdbSeason ?? 1) >= 1 else { continue }
+                // a walk AniList cut short isn't kept: walked again, it's whole or it's busy
+                await AniListPace.wait()
+                if let again = await ShowInfoProvider.info(malID: malID) {
+                    onPage = Set((again.seasons + again.related).compactMap(\.malID))
+                    if onPage.contains(other) {
+                        audit.unchecked("\(info.title): AniList busy on the first walk")
+                        continue
+                    }
+                }
+                audit.found("\(info.title): a season of the same show (TheTVDB \(tvdb) season \(guide.tvdbSeason ?? 0), MAL \(other)) isn't on its page")
             }
 
             // a movie opened on its own (from search or the schedule) still leads to its series
@@ -171,20 +200,20 @@ struct AuditTests {
 
     @Test func browseListsEachShowOnce() async throws {
         let audit = Audit("Browse", "each show once per list, titled as the series")
-        let feed = try await HiAnime.shared.home()
-        var lists: [(String, [BrowseItem])] = [("Trending", feed.trending)] + feed.sections.map { ($0.title, $0.items) }
-        for category in [BrowseCategory.mostPopular, .topAiring] {
-            if let page = try? await HiAnime.shared.category(category, page: 1) { lists.append((category.title, page.items)) }
-        }
-        // every listing's TheTVDB series, as the app looks it up (by name, then ani.zip)
-        let all = Array(Set(lists.flatMap { $0.1.map(\.anime) }))
         await AniListPace.wait()
-        let matched = await SeriesPosters.matches(for: all.map(SeriesPosters.Lookup.init))
+        let feed = try await Discover.home()
+        var lists: [(String, [BrowseItem])] = feed.sections.map { ($0.title, $0.items) }
+        for category in [BrowseCategory.popular, .thisSeason, .genre("Action")] {
+            await AniListPace.wait()
+            if let page = try? await Discover.page(category, page: 1) { lists.append((category.title, page.items)) }
+        }
+        // every listing's TheTVDB series, as the app looks it up (by its MAL id, from AniList)
+        let all = Array(Set(lists.flatMap { $0.1.map(\.anime) }))
         var tvdb: [String: Int] = [:]
         await withTaskGroup(of: (String, Int?).self) { group in
-            for (key, match) in matched {
-                guard let id = match?.malID else { continue }
-                group.addTask { (key, await SeriesPosters.artwork(malID: id).series) }
+            for anime in all {
+                guard let id = anime.malID else { continue }
+                group.addTask { (Anime.matchKey(anime.title), await SeriesPosters.artwork(malID: id).series) }
             }
             for await (key, series) in group { if let series { tvdb[key] = series } }
         }
@@ -239,9 +268,24 @@ struct AuditTests {
         let airing = try await AnimeSchedule.airing()
         audit.checked += 1
         if Set(airing.map(\.id)).count != airing.count { audit.found("a show listed twice this week") }
-        let week = Date.now.addingTimeInterval(8 * 86400)
-        for listing in airing where (listing.nextAiring ?? .distantFuture) > week || (listing.nextAiring ?? .distantPast) < .now.addingTimeInterval(-3600) {
-            audit.found("\(listing.title): next episode \(listing.nextAiring?.formatted() ?? "never")")
+        // what This Week shows: each show once, under the weekday it next airs, within the week
+        let now = Date.now
+        let days = AnimeSchedule.week(airing, now: now)
+        let shown = days.flatMap(\.listings)
+        if Set(shown.map(\.id)).count != shown.count { audit.found("This Week: a show under two days") }
+        for day in days {
+            for listing in day.listings {
+                guard let next = listing.nextAiring else {
+                    audit.found("This Week: \(listing.title) with no next episode")
+                    continue
+                }
+                if next.timeIntervalSince(now) > 7 * 86400 || next < now.addingTimeInterval(-3600) {
+                    audit.found("This Week: \(listing.title) next airs \(next.formatted())")
+                }
+                if Calendar.current.component(.weekday, from: next) != day.weekday {
+                    audit.found("This Week: \(listing.title) under the wrong day")
+                }
+            }
         }
         // the most popular few, found on the sources (what a tap does)
         for listing in airing.prefix(5) {

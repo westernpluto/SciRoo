@@ -140,7 +140,7 @@ nonisolated enum ShowInfoProvider {
     @concurrent
     static func info(malID: Int, franchise known: ShowInfo? = nil) async -> ShowInfo? {
         if let kept = memory.value(for: String(malID)) { return kept }
-        let file = AppFolders.caches.appending(path: "shows/v7/\(malID).json")
+        let file = AppFolders.caches.appending(path: "shows/v8/\(malID).json")
         if let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(ShowInfo.self, from: data),
            Date.now.timeIntervalSince(saved.fetched) < lifetime {
             memory.store(saved, for: String(malID))
@@ -158,6 +158,9 @@ nonisolated enum ShowInfoProvider {
             let franchise = await franchise(from: data)
             info.seasons = franchise.chain.filter(\.isSeason)
             info.related = order((franchise.chain.filter { !$0.isSeason } + franchise.attached).filter { $0.format != "MUSIC" })
+            // a walk AniList cut short (too many requests) is shown but not kept: kept, its page
+            // would miss seasons for a day (My Hero Academia's last two)
+            guard franchise.complete else { return info }
         }
         memory.store(info, for: String(malID))
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -177,8 +180,9 @@ nonisolated enum ShowInfoProvider {
     /// belongs to) and what's attached to the chain (its movies, specials, side stories, recaps
     /// and spin-offs, one request), oldest first.
     @concurrent
-    static func franchise(from data: Data) async -> (chain: [ShowInfo.Entry], attached: [ShowInfo.Entry]) {
-        guard let media = mediaObjects(in: data).first, let current = entry(media) else { return ([], []) }
+    static func franchise(from data: Data) async -> (chain: [ShowInfo.Entry], attached: [ShowInfo.Entry], complete: Bool) {
+        guard let media = mediaObjects(in: data).first, let current = entry(media) else { return ([], [], true) }
+        var complete = true
         var chain: [Int: ShowInfo.Entry] = [current.anilistID: current]
         var objects: [[String: Any]] = [media]
         let names = seriesNames(of: media)
@@ -189,7 +193,11 @@ nonisolated enum ShowInfoProvider {
             level += 1
             let batch = Array(frontier.subtracting(chain.keys)).sorted().prefix(50)
             frontier = []
-            guard !batch.isEmpty, let answer = try? await query(ids: Array(batch), fields: nodeFields) else { break }
+            guard !batch.isEmpty else { break }
+            guard let answer = try? await query(ids: Array(batch), fields: nodeFields) else {
+                complete = false
+                break
+            }
             for object in pageMedia(in: answer) {
                 guard let found = entry(object) else { continue }
                 chain[found.anilistID] = found
@@ -200,10 +208,14 @@ nonisolated enum ShowInfoProvider {
         }
         let hung = Set(objects.flatMap { neighbours(of: $0, types: attachedRelations) }).subtracting(chain.keys)
         var attached: [ShowInfo.Entry] = []
-        if !hung.isEmpty, let answer = try? await query(ids: Array(hung.sorted().prefix(50)), fields: attachedFields) {
-            attached = pageMedia(in: answer).compactMap(entry)
+        if !hung.isEmpty {
+            if let answer = try? await query(ids: Array(hung.sorted().prefix(50)), fields: attachedFields) {
+                attached = pageMedia(in: answer).compactMap(entry)
+            } else {
+                complete = false
+            }
         }
-        return (order(Array(chain.values)), order(attached))
+        return (order(Array(chain.values)), order(attached), complete)
     }
 
     /// Relations that hang a show off a series: its side stories (movies, specials, OVAs), its
@@ -417,5 +429,13 @@ nonisolated final class AniListGate: @unchecked Sendable {
             guard let remaining, Date.now.timeIntervalSince(remainingAt) < 60 else { return false }
             return remaining <= Self.reserve
         }
+    }
+}
+
+nonisolated extension ShowInfo.Entry {
+    /// A show from an AniList list (its id "anilist:N"), to be found on the sources when opened.
+    init?(listed anime: Anime) {
+        guard anime.id.hasPrefix("anilist:"), let id = Int(anime.id.dropFirst("anilist:".count)) else { return nil }
+        self.init(anilistID: id, malID: anime.malID, title: anime.title, altTitles: anime.altTitles, cover: anime.poster)
     }
 }

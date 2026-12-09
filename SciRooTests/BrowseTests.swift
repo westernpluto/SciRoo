@@ -4,7 +4,7 @@ import Testing
 
 /// hianime's home page and a genre listing, captured on 2026-12-06 and trimmed to a few real
 /// items per section (markup unchanged).
-@Suite("hianime home and categories")
+@Suite("hianime listing cards")
 struct BrowseTests {
     nonisolated static let homePage = #"""
 <html><head><title>HiAnime</title></head><body>
@@ -774,83 +774,12 @@ struct BrowseTests {
 <div id="main-sidebar"><ul><li class="item-top"><div class="film-number"><span>01</span></div><div class="film-detail"><h3 class="film-name"><a href="https://hianime.fm/sidebar-show-1" title="Sidebar Show">Sidebar Show</a></h3></div></li></ul></div></body></html>
 """#
 
-    @Test func spotlightBanners() throws {
-        let feed = HiAnime.parseHome(Self.homePage)
-        #expect(feed.spotlight.map(\.item.anime.id) == ["black-clover-season-2-1-10492", "cyberpunk-edgerunners-2-10554"])
-        let first = try #require(feed.spotlight.first)
-        #expect(first.item.anime.title == "Black Clover Season 2")
-        #expect(first.banner?.absoluteString == "https://hianime.fm/storage/media/2026/10/black-clover-season-2-1-banner.webp")
-        #expect(first.synopsis == "The second season of Black Clover.")
-        #expect(first.aired == "Oct 5, 2026")
-        #expect(first.item.type == "TV")
-        #expect(first.item.sub == 10)
-        #expect(first.item.dub == 8)
-        #expect(first.item.rank == 1)
-    }
-
-    @Test func trendingIsRanked() {
-        let feed = HiAnime.parseHome(Self.homePage)
-        #expect(feed.trending.map(\.anime.id) == ["black-clover-season-2-1-10492", "one-piece-1"])
-        #expect(feed.trending.map(\.rank) == [1, 2])
-        #expect(feed.trending.first?.anime.poster?.absoluteString == "https://hianime.fm/storage/media/2026/10/black-clover-season-2-1-1.webp")
-    }
-
-    @Test func sectionsKeepOrderCountsAndListings() throws {
-        let feed = HiAnime.parseHome(Self.homePage)
-        #expect(feed.sections.map(\.title) == ["Top Airing", "Latest Episode", "Top Upcoming"])
-        #expect(feed.sections.map { $0.category?.path } == ["top-airing", "recently-updated", "top-upcoming"])
-        // known listings get their proper names
-        #expect(feed.sections[1].category == .latestEpisodes)
-
-        let airing = feed.sections[0].items
-        #expect(airing.map(\.anime.id) == ["one-piece-1", "witch-hat-atelier-90"])
-        #expect(airing[0].sub == 1180)
-        #expect(airing[0].dub == 1162)
-        #expect(airing[0].type == "TV")
-
-        let latest = feed.sections[1].items
-        #expect(latest[0].episodes == 13)
-        #expect(latest[0].dub == nil)
-        #expect(latest[1].isAdult)
-        #expect(latest[1].anime.title == "Now That I Can Control Reality with a Mouse Cursor, I'm Gonna Click Away on the Girls!")
-        #expect(latest[1].type == "ONA")
-
-        // "TV (? eps)" on upcoming shows reads as "TV"
-        #expect(feed.sections[2].items.first?.type == "TV")
-        #expect(feed.sections.allSatisfy { $0.items.allSatisfy { $0.anime.poster != nil && $0.anime.source == .hianime } })
-    }
-
-    @Test func topTenPerPeriod() {
-        let feed = HiAnime.parseHome(Self.homePage)
-        #expect(feed.top10[.day]?.map(\.anime.id) == ["black-clover-season-2-1-10492", "one-piece-1", "overgeared-10469",
-                                                    "tokyo-revengers-war-of-the-three-titan-arc-10486"])
-        // rows after the top three use a different list class
-        #expect(feed.top10[.day]?.map(\.rank) == [1, 2, 3, 4])
-        #expect(feed.top10[.week]?.count == 1)
-        #expect(feed.top10[.month]?.count == 1)
-    }
-
-    @Test func genresSkipCombinationsAndUnknown() {
-        let feed = HiAnime.parseHome(Self.homePage)
-        #expect(feed.genres.map(\.title) == ["Action", "Action & Adventure", "Romance"])
-        #expect(feed.genres.map(\.path) == ["genres/action", "genres/action-adventure", "genres/romance"])
-        #expect(feed.genres.allSatisfy { $0.isGenre })
-    }
-
-    @Test func categoryPageWithPagination() {
-        let page = HiAnime.parseCategoryPage(Self.actionPage, page: 1)
-        #expect(page.items.map(\.anime.id) == ["attack-on-titan-240", "fullmetal-alchemist-brotherhood-1140"])
-        #expect(page.items.first?.anime.poster?.host() == "cdn.anipixcdn.co")
-        #expect(page.lastPage == 136)
-        #expect(page.hasMore)
-        // the sidebar's own list isn't part of the listing
-        #expect(!page.items.contains { $0.anime.id == "sidebar-show-1" })
-    }
-
-    @Test func lastPageHasNoMore() {
-        let page = HiAnime.parseCategoryPage(Self.actionPage, page: 136)
-        #expect(!page.hasMore)
-        #expect(HiAnime.parseCategoryPage("<html></html>", page: 1).items.isEmpty)
+    /// Cards from a listing page: the same markup as search results.
+    @Test func cardsFromAListing() {
+        let items = HiAnime.parseItems(Self.actionPage)
+        #expect(items.prefix(2).map(\.anime.id) == ["attack-on-titan-240", "fullmetal-alchemist-brotherhood-1140"])
+        #expect(items.first?.anime.poster?.host() == "cdn.anipixcdn.co")
+        #expect(items.allSatisfy { $0.anime.source == .hianime })
     }
 
     @Test func slugsFromLinks() {

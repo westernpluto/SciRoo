@@ -80,6 +80,8 @@ struct SearchView: View {
                 }
             }
             .onChange(of: preferredSource) { regroup() }
+            // TheTVDB's series coming in can join two cards into one
+            .onChange(of: SeriesPosterStore.shared.series) { if !results.isEmpty { regroup() } }
     }
 
     @ViewBuilder
@@ -99,7 +101,7 @@ struct SearchView: View {
                     LazyVGrid(columns: layout.columns, alignment: .leading, spacing: 20) {
                         ForEach(hits) { hit in
                             NavigationLink(value: BrowseRoute.anime(hit.anime)) {
-                                PosterCard(anime: hit.face, caption: caption(for: hit))
+                                PosterCard(anime: hit.face, title: hit.title, caption: caption(for: hit))
                             }
                             .buttonStyle(.plain)
                             .contextMenu { OpenInNewWindowButton(anime: hit.anime) }
@@ -178,13 +180,16 @@ struct SearchView: View {
         for (rank, entry) in history.entries.enumerated() {
             for id in [entry.anime.id] + entry.anime.links.map(\.id) where watched[id] == nil { watched[id] = rank }
         }
-        hits = SeriesGrouping.group(results, index: series, query: submittedQuery) { anime in
+        let art = SeriesPosterStore.shared
+        let tvdb = art.series
+        hits = SeriesGrouping.group(results, index: series, query: submittedQuery, watched: { anime in
             ([anime.id] + anime.links.map(\.id)).compactMap { watched[$0] }.min()
-        }
-        // the MAL ids AniList matched with the search: the cards' series posters without asking it again
+        }, tvdb: { tvdb[Anime.matchKey($0.title)] })
+        // every result's series artwork, with the MAL id the search matched (no asking AniList
+        // again): the cards' posters, and TheTVDB's series, which joins cards that are one show
         if UserDefaults.standard.object(forKey: Prefs.seriesCovers) as? Bool ?? true {
-            for hit in hits where hit.faceMalID != nil {
-                SeriesPosterStore.shared.request(hit.face, malID: hit.faceMalID)
+            for anime in results {
+                art.request(anime, malID: SeriesGrouping.show(for: anime, keys: anime.matchKeys, in: series)?.malID)
             }
         }
     }

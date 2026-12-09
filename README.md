@@ -25,11 +25,13 @@ The source lists two apps:
   other taking over when it doesn't answer or doesn't have the show. A show from one source is
   found on the other only when needed (one search, remembered). Any show with a MAL id can also
   play through the player hianime embeds, which is keyed by MAL id and episode number.
-- **Home**: Continue Watching from your history, then hianime's home page: a spotlight carousel,
-  Trending, Top Airing, Most Popular, Most Favorite, Latest Completed, Latest Episodes, New,
-  Top Upcoming, the Top 10 (today / week / month) and genres, all with poster art.
-- **Browse**: every listing (Top Airing, Most Popular, Movies, TV, OVAs, ONAs, Specials, Subbed,
-  Dubbed …) and all ~90 genres as poster grids that keep loading as you scroll.
+- **Home**: a spotlight carousel and Continue Watching, then a few lists from AniList (the anime
+  database, not a streaming site): Trending Now, Popular This Season, the Top 10 airing and what's
+  coming next season, and a line of genres. The sites are only used to find and play a show: one
+  from a list is found on them when it's opened.
+- **Browse**: AniList's lists (Trending, This Season, Next Season, All-Time Popular, Top Rated,
+  Movies) and its genres as poster grids that keep loading as you scroll, each narrowed to TV or
+  movies from the toolbar.
 - **Downloads** for watching offline: long-press an episode (or ⋯ → Download Next 5, or the
   player's ⚙ menu). HLS streams use AVFoundation's HLS downloader and MP4s a background
   URLSession, so they carry on in the background; each download keeps its subtitles and skip
@@ -99,12 +101,12 @@ The deployment target is **iOS 27.1**, the first release with `ArrangementView`,
 ```
 SciRoo/
   App/          SciRooApp (scenes, audio session), RootView (tabs)
-  Provider/     HiAnime (+ home/category listings), Miruro, AnimeHeaven, AnimeGG, Catalog
+  Provider/     HiAnime, Miruro, AnimeHeaven, AnimeGG, Catalog; Discover (AniList's lists)
                 (combining, caching, fallback), JS literal / HLS / WebVTT parsers, AniSkip
   Networking/   SafariHTTPClient (URLSession), site addresses, Cloudflare challenge sheet
   Stores/       HistoryStore (history + resume positions), DownloadStore, BrowseStore, preferences
   Views/        Home, Browse, Search, History, Detail (fold-aware grid), Player
-                (ArrangementView), Settings
+                (ArrangementView), Schedule, Library (with Settings behind its gear)
 SciRooTests/    Swift Testing suites for the scrapers, listings, combining sources, HLS, WebVTT,
                 AniSkip and history; Live/ holds the end-to-end suites (see Testing)
 SciRooUITests/  the UI tour, launch and scroll performance
@@ -167,7 +169,7 @@ kept stream none), and the last two modes save real pages from each site to `.bu
     full-size pages;
   - layout snapshots of every main screen folded, unfolded and unfolded in landscape (plus
     dark mode and large text), since the simulator can't unfold;
-  - a UI tour (Home → Browse → a listing → Search → a show → playback → Library → Settings)
+  - a UI tour (Home → a show from Home → Browse → a listing → Schedule → Search → a show → playback → Library → Settings)
     with a screenshot per step, launch-to-feed time measured by the app, and flinging Home and a
     1,100-episode grid.
 

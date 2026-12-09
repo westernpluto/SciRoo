@@ -57,13 +57,14 @@ struct AnimeScheduleTests {
         }
         let shows = [show(1, "Sunday Late", "2026-12-13T15:00:00Z"), show(2, "Wednesday", "2026-12-16T10:00:00Z"),
                      show(3, "Sunday Early", "2026-12-13T09:00:00Z"), show(4, "Today, later", "2026-12-09T20:00:00Z"),
-                     AnimeSchedule.Listing(anilistID: 5, title: "No date")]
+                     AnimeSchedule.Listing(anilistID: 5, title: "No date"),
+                     show(6, "On a break", "2027-01-03T09:00:00Z")] // back in January: not this week's
         let week = AnimeSchedule.week(shows, now: Self.date("2026-12-09T12:00:00Z"), calendar: Self.utc) // a Wednesday
         #expect(week.count == 7)
         #expect(week.map(\.name).prefix(3) == ["Today", "Tomorrow", "Friday"])
         #expect(week[0].listings.map(\.title) == ["Wednesday", "Today, later"]) // both on Wednesdays, by time of day
         #expect(week[4].name == "Sunday")
         #expect(week[4].listings.map(\.title) == ["Sunday Early", "Sunday Late"])
-        #expect(week.flatMap(\.listings).count == 4) // no date, no day
+        #expect(week.flatMap(\.listings).count == 4) // no date, no day; a break, not this week
     }
 }

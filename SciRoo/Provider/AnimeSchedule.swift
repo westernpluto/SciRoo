@@ -13,13 +13,16 @@ nonisolated enum AnimeSchedule {
         /// April to June, Summer July to September, Fall October to December.
         static func of(_ date: Date, calendar: Calendar = .current) -> (season: Season, year: Int) {
             let parts = calendar.dateComponents([.year, .month], from: date)
-            let season: Season = switch parts.month ?? 1 {
+            return (of(month: parts.month ?? 1), parts.year ?? 2026)
+        }
+
+        static func of(month: Int) -> Season {
+            switch month {
             case 1...3: .winter
             case 4...6: .spring
             case 7...9: .summer
             default: .fall
             }
-            return (season, parts.year ?? 2026)
         }
 
         /// The season before or after this one (`by` seasons), crossing years.
@@ -62,6 +65,13 @@ nonisolated enum AnimeSchedule {
             Anime(id: "anilist:\(anilistID)", title: title, malID: malID, poster: cover, altTitles: altTitles)
         }
 
+        /// As a list shows it (its id "anilist:N": found on the sources when it's opened).
+        var item: BrowseItem {
+            let aired = (nextEpisode ?? 0) > 1 ? nextEpisode.map { $0 - 1 } : nil
+            return BrowseItem(anime: anime, type: ShowInfo.formatLabel(format),
+                              episodes: format == "MOVIE" ? nil : episodes ?? aired)
+        }
+
         /// "Movie · 2 h", "TV · 12 eps", "ONA".
         var formatCaption: String {
             var parts: [String] = []
@@ -100,12 +110,13 @@ nonisolated enum AnimeSchedule {
     }
 
     /// The week ahead, a weekday at a time from today: each airing show under the weekday its
-    /// next episode airs (the day it airs every week), in time order.
+    /// next episode airs (the day it airs every week), in time order. A show on a break (its next
+    /// episode more than a week off) isn't this week's.
     static func week(_ listings: [Listing], now: Date = .now, calendar: Calendar = .current) -> [Day] {
         let today = calendar.component(.weekday, from: now)
         var byWeekday: [Int: [Listing]] = [:]
         for listing in listings {
-            guard let airing = listing.nextAiring else { continue }
+            guard let airing = listing.nextAiring, airing.timeIntervalSince(now) <= 7 * 86400 else { continue }
             byWeekday[calendar.component(.weekday, from: airing), default: []].append(listing)
         }
         return (0..<7).map { offset in
@@ -164,25 +175,27 @@ nonisolated enum AnimeSchedule {
               let media = page["media"] as? [[String: Any]]
         else { return nil }
         let hasMore = (page["pageInfo"] as? [String: Any])?["hasNextPage"] as? Bool ?? false
-        let listings = media.compactMap { object -> Listing? in
-            guard let id = object["id"] as? Int else { return nil }
-            let titles = object["title"] as? [String: Any]
-            let english = titles?["english"] as? String, romaji = titles?["romaji"] as? String
-            guard let title = english ?? romaji else { return nil }
-            let others = ([romaji, english].compactMap { $0 } + (object["synonyms"] as? [String] ?? [])).filter { $0 != title }
-            let cover = object["coverImage"] as? [String: Any]
-            let studio = ((object["studios"] as? [String: Any])?["nodes"] as? [[String: Any]])?.first?["name"] as? String
-            let start = object["startDate"] as? [String: Any]
-            let next = object["nextAiringEpisode"] as? [String: Any]
-            return Listing(anilistID: id, malID: object["idMal"] as? Int, title: title, altTitles: Array(others.prefix(4)),
-                           format: object["format"] as? String, episodes: object["episodes"] as? Int,
-                           status: object["status"] as? String,
-                           cover: ((cover?["extraLarge"] ?? cover?["large"]) as? String).flatMap { URL(string: $0) },
-                           studio: studio, year: start?["year"] as? Int, month: start?["month"] as? Int,
-                           nextEpisode: next?["episode"] as? Int,
-                           nextAiring: (next?["airingAt"] as? Int).map { Date(timeIntervalSince1970: TimeInterval($0)) })
-        }
-        return (listings, hasMore)
+        return (media.compactMap(listing), hasMore)
+    }
+
+    /// One `Media` object (with `fields`) → a listing.
+    static func listing(_ object: [String: Any]) -> Listing? {
+        guard let id = object["id"] as? Int else { return nil }
+        let titles = object["title"] as? [String: Any]
+        let english = titles?["english"] as? String, romaji = titles?["romaji"] as? String
+        guard let title = english ?? romaji else { return nil }
+        let others = ([romaji, english].compactMap { $0 } + (object["synonyms"] as? [String] ?? [])).filter { $0 != title }
+        let cover = object["coverImage"] as? [String: Any]
+        let studio = ((object["studios"] as? [String: Any])?["nodes"] as? [[String: Any]])?.first?["name"] as? String
+        let start = object["startDate"] as? [String: Any]
+        let next = object["nextAiringEpisode"] as? [String: Any]
+        return Listing(anilistID: id, malID: object["idMal"] as? Int, title: title, altTitles: Array(others.prefix(4)),
+                       format: object["format"] as? String, episodes: object["episodes"] as? Int,
+                       status: object["status"] as? String,
+                       cover: ((cover?["extraLarge"] ?? cover?["large"]) as? String).flatMap { URL(string: $0) },
+                       studio: studio, year: start?["year"] as? Int, month: start?["month"] as? Int,
+                       nextEpisode: next?["episode"] as? Int,
+                       nextAiring: (next?["airingAt"] as? Int).map { Date(timeIntervalSince1970: TimeInterval($0)) })
     }
 
     // MARK: Kept answers

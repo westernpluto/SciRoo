@@ -1,10 +1,14 @@
 import SwiftUI
 
-/// One listing (a category or a genre) as a poster grid that loads the next page as you scroll.
+/// One of AniList's lists (a ranking or a genre) as a poster grid that loads the next page as
+/// you scroll, each series once, narrowed to TV or movies from the toolbar.
 struct CategoryGridView: View {
     let category: BrowseCategory
 
     @Environment(HistoryStore.self) private var history
+    @State private var kind: Discover.Kind = .all
+    /// What `items` are (the filter they were loaded for).
+    @State private var loadedKind: Discover.Kind?
     @State private var items: [BrowseItem] = []
     @State private var page = 0
     @State private var lastPage = 1
@@ -17,7 +21,27 @@ struct CategoryGridView: View {
         content
             .navigationTitle(category.title)
             .navigationBarTitleDisplayMode(.inline)
-            .task { if items.isEmpty { await loadFirstPage() } }
+            .toolbar {
+                if !category.isMovies {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            Picker("Show", selection: $kind) {
+                                ForEach(Discover.Kind.allCases) { Text($0.rawValue).tag($0) }
+                            }
+                        } label: {
+                            Label("Filter", systemImage: kind == .all ? "line.3.horizontal.decrease.circle"
+                                                                       : "line.3.horizontal.decrease.circle.fill")
+                        }
+                    }
+                }
+            }
+            // again only for another filter (not each time the screen comes back into view)
+            .task(id: kind) { if loadedKind != kind || items.isEmpty { await loadFirstPage() } }
+    }
+
+    /// "Top Rated", or "Top Rated (Movies)" when narrowed.
+    private var listName: String {
+        kind == .all ? category.title : "\(category.title) (\(kind.rawValue))"
     }
 
     @ViewBuilder
@@ -25,12 +49,12 @@ struct CategoryGridView: View {
         if items.isEmpty {
             switch phase {
             case .failed(let error):
-                ErrorStateView(error: error, source: .hianime) { Task { await loadFirstPage() } }
+                ListErrorView(error: error) { Task { await loadFirstPage() } }
             case .loaded:
                 ContentUnavailableView("Nothing Here Yet", systemImage: "square.grid.2x2",
-                                       description: Text("HiAnime doesn’t list anything under \(category.title)."))
+                                       description: Text("AniList lists nothing under \(listName)."))
             case .idle, .loading:
-                ProgressView("Loading \(category.title)…")
+                ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         } else {
@@ -77,17 +101,26 @@ struct CategoryGridView: View {
         }
     }
 
+    /// The first page: for another filter, in place of what's shown; pulled to refresh, over it.
     private func loadFirstPage(fresh: Bool = false) async {
+        let asked = kind
+        if !fresh, loadedKind != asked {
+            items = []
+            page = 0
+            lastPage = 1
+        }
         if items.isEmpty { phase = .loading }
         do {
-            let first = try await HiAnime.shared.category(category, page: 1, fresh: fresh)
+            let first = try await Discover.page(category, kind: asked, page: 1, fresh: fresh)
+            guard asked == kind else { return } // the filter changed meanwhile
             items = first.items
             page = first.page
             lastPage = first.lastPage
+            loadedKind = asked
             moreFailed = false
             phase = .loaded
         } catch is CancellationError {
-            // left the screen
+            // left the screen, or the filter changed
         } catch {
             if items.isEmpty { phase = .failed(ProviderError(error)) }
         }
@@ -95,10 +128,12 @@ struct CategoryGridView: View {
 
     private func loadNextPage() async {
         guard !loadingMore, page < lastPage, !items.isEmpty else { return }
+        let asked = kind
         loadingMore = true
         defer { loadingMore = false }
         do {
-            let next = try await HiAnime.shared.category(category, page: page + 1)
+            let next = try await Discover.page(category, kind: asked, page: page + 1)
+            guard asked == kind else { return }
             let known = Set(items.map(\.id))
             items += next.items.filter { !known.contains($0.id) }
             page = next.page
@@ -112,7 +147,7 @@ struct CategoryGridView: View {
     }
 }
 
-/// Every genre the site lists.
+/// Every genre.
 struct GenreListView: View {
     @Environment(BrowseStore.self) private var store
 
@@ -123,6 +158,5 @@ struct GenreListView: View {
         }
         .navigationTitle("Genres")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await store.loadHome() }
     }
 }

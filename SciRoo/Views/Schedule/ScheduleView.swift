@@ -62,6 +62,11 @@ private struct WeekSchedule: View {
                 case .idle, .loading:
                     ProgressView().frame(maxWidth: .infinity, minHeight: 240)
                 }
+            } else if week.indices.contains(day), week[day].listings.isEmpty {
+                Text(day < 2 ? "Nothing airs \(week[day].name.lowercased())." : "Nothing airs on \(week[day].name).")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 160)
             } else if week.indices.contains(day) {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 24), count: isWide ? 2 : 1),
                           alignment: .leading, spacing: 4) {
@@ -380,15 +385,28 @@ struct ListingDestination: View {
                 ContentUnavailableView("Not Found", systemImage: "magnifyingglass",
                                        description: Text("No source lists \(entry.title) yet."))
                     .navigationTitle(entry.title)
+                    .accessibilityIdentifier("listing.notfound")
             } else {
-                ProgressView("Finding \(entry.title)…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .navigationTitle(entry.title)
-                    .navigationBarTitleDisplayMode(.inline)
+                // the show's poster (the one just tapped) while it's found on the sources
+                VStack(spacing: 20) {
+                    PosterImage(anime: Anime(id: "anilist:\(entry.anilistID)", title: entry.title, malID: entry.malID,
+                                             poster: entry.cover, altTitles: entry.altTitles), cornerRadius: 14)
+                        .frame(width: 150, height: 225)
+                        .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
+                    ProgressView()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .navigationTitle(entry.title)
+                .navigationBarTitleDisplayMode(.inline)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Finding \(entry.title)")
+                .accessibilityIdentifier("listing.finding")
             }
         }
         .task {
             guard found == nil else { return }
+            // its page's info and art meanwhile, so the page opens whole
+            if let malID = entry.malID { Task { await Catalog.warmSeason(malID: malID) } }
             if var show = await SeasonFinder.find(entry, in: history) {
                 if show.poster == nil { show.poster = entry.cover }
                 found = show

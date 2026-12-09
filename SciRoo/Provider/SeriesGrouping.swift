@@ -59,15 +59,27 @@ nonisolated struct SeriesHit: Identifiable, Sendable, Equatable {
     var continues: String?
     /// The face's MAL id, when AniList matched it (its series poster needs no lookup then).
     var faceMalID: Int?
+    /// What the card's called: the series' name ("Jujutsu Kaisen", not "… (TV)" or "… Season
+    /// 2"), unless the search named a season or movie.
+    var title: String
 
     init(face: Anime, anime: Anime? = nil, members: [Anime]? = nil, summary: String? = nil, continues: String? = nil,
-         faceMalID: Int? = nil) {
+         faceMalID: Int? = nil, title: String? = nil) {
         self.face = face
         self.anime = anime ?? face
         self.members = members ?? [face]
         self.summary = summary
         self.continues = continues
         self.faceMalID = faceMalID
+        self.title = title ?? face.title
+    }
+
+    /// Whether a search names a season or movie ("frieren season 2", "jujutsu kaisen 0 movie").
+    static func namesASeason(_ query: String) -> Bool {
+        Anime.matchKey(query).split(separator: " ").contains { word in
+            ["season", "part", "cour", "final", "movie", "film", "ova", "special", "specials", "ii", "iii", "iv"].contains(word)
+                || word.range(of: #"^\d+(st|nd|rd|th)$"#, options: .regularExpression) != nil
+        }
     }
 
     var id: String { face.id }
@@ -159,14 +171,15 @@ nonisolated enum SeriesGrouping {
     /// "(Dub)" is set aside (without AniList, only "(Dub)": a season with no page listing its
     /// seasons would be lost). `watched` ranks shows in history, most recent 0.
     static func group(_ results: [Anime], index: SeriesIndex?, query: String,
-                      watched: (Anime) -> Int? = { _ in nil }) -> [SeriesHit] {
+                      watched: (Anime) -> Int? = { _ in nil }, tvdb: (Anime) -> Int? = { _ in nil }) -> [SeriesHit] {
         let count = results.count
+        let cardTitle = { (face: Anime) in SeriesHit.namesASeason(query) ? face.title : SeriesFolding.seriesTitle(face.title) }
         guard count > 1 else {
             return results.map { anime in
                 var anime = anime
                 let show = show(for: anime, keys: anime.matchKeys, in: index)
                 if anime.poster == nil { anime.poster = show?.cover }
-                return SeriesHit(face: anime, faceMalID: show?.malID)
+                return SeriesHit(face: anime, faceMalID: show?.malID, title: cardTitle(anime))
             }
         }
         let keys = results.map(\.matchKeys)
@@ -176,21 +189,29 @@ nonisolated enum SeriesGrouping {
         let names = results.indices.map { keys[$0].union(shows[$0]?.keys ?? []) }
 
         var parent = Array(0..<count)
-        var seriesOf: [Int: Int] = [:] // group root → AniList series
-        for i in 0..<count { if let series = shows[i]?.series { seriesOf[i] = series } }
+        var seriesOf: [Int: Set<Int>] = [:] // group root → its AniList series
+        for i in 0..<count { if let series = shows[i]?.series { seriesOf[i] = [series] } }
         func find(_ i: Int) -> Int {
             var i = i
             while parent[i] != i { i = parent[i] }
             return i
         }
-        func join(_ a: Int, _ b: Int) {
+        func join(_ a: Int, _ b: Int, force: Bool = false) {
             let ra = find(a), rb = find(b)
             guard ra != rb else { return }
-            // never two series AniList tells apart, whatever their titles share
-            if let sa = seriesOf[ra], let sb = seriesOf[rb], sa != sb { return }
+            // never two series AniList tells apart, whatever their titles share (unless TheTVDB
+            // says they're one)
+            if !force, let sa = seriesOf[ra], let sb = seriesOf[rb], sa.isDisjoint(with: sb) { return }
             let (root, child) = (min(ra, rb), max(ra, rb))
             parent[child] = root
-            seriesOf[root] = seriesOf[root] ?? seriesOf[child]
+            seriesOf[root] = (seriesOf[root] ?? []).union(seriesOf[child] ?? [])
+        }
+        // TheTVDB's series first: one show, whatever AniList's links say (One Piece's pilot,
+        // Black Clover's festival special, Dragon Ball Z's movies)
+        let tvdbIDs = results.map(tvdb)
+        for i in 0..<count {
+            guard let id = tvdbIDs[i] else { continue }
+            for j in (i + 1)..<count where tvdbIDs[j] == id { join(i, j, force: true) }
         }
         for i in 0..<count {
             for j in (i + 1)..<count {
@@ -242,7 +263,9 @@ nonisolated enum SeriesGrouping {
 
         return order.map { root in
             let members = groups[root] ?? [root]
-            guard members.count > 1 else { return SeriesHit(face: listed(root), faceMalID: shows[root]?.malID) }
+            guard members.count > 1 else {
+                return SeriesHit(face: listed(root), faceMalID: shows[root]?.malID, title: cardTitle(results[root]))
+            }
             // of the shows holding every word searched for: what the search names exactly, else
             // the first season; and to open, the one of those watched last, if any
             let named = members.filter { fit($0) != nil }
@@ -258,7 +281,7 @@ nonisolated enum SeriesGrouping {
             return SeriesHit(face: listed(face), anime: listed(opens), members: members.map { results[$0] },
                              summary: summary(members.map { (results[$0], shows[$0]) }),
                              continues: opens == face ? nil : seasonLabel(results[opens], show: shows[opens]),
-                             faceMalID: shows[face]?.malID)
+                             faceMalID: shows[face]?.malID, title: cardTitle(results[face]))
         }
     }
 

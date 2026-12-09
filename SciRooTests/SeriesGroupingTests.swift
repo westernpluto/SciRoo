@@ -184,6 +184,38 @@ struct SeriesGroupingTests {
         #expect(hits.first?.members.map(\.id) == ["a", "c"])
     }
 
+    /// AniList keeps One Piece's pilot apart from the series (an "alternative" version), but
+    /// TheTVDB files both under one series: one card.
+    @Test func theTVDBsSeriesJoinsCards() {
+        let index = SeriesIndex(shows: [
+            .init(anilistID: 21, malID: 21, keys: ["one piece"], format: "TV", start: 1999_10_20, series: 21),
+            .init(anilistID: 2386, malID: 2386, keys: ["one piece romance dawn story"], format: "SPECIAL", start: 2008_11_24, series: 2386),
+            .init(anilistID: 9, malID: 9, keys: ["one punch man"], format: "TV", start: 2015_10_05, series: 9),
+        ])
+        let results = [Anime(id: "a", title: "One Piece"), Anime(id: "b", title: "One Piece: Romance Dawn Story"),
+                       Anime(id: "c", title: "One Punch Man")]
+        let tvdb = ["one piece": 81797, "one piece romance dawn story": 81797, "one punch man": 293088]
+        #expect(SeriesGrouping.group(results, index: index, query: "one p").count == 3) // AniList alone: apart
+        let hits = SeriesGrouping.group(results, index: index, query: "one p", tvdb: { tvdb[Anime.matchKey($0.title)] })
+        #expect(hits.map(\.anime.id) == ["a", "c"])
+        #expect(hits.first?.members.map(\.id) == ["a", "b"])
+    }
+
+    /// A card's called by the series' name, without a site's "(TV)", unless a season was asked for.
+    @Test func cardsAreTitledAsTheSeries() {
+        let index = SeriesIndex(shows: [
+            .init(anilistID: 1, malID: 40748, keys: ["jujutsu kaisen"], format: "TV", start: 2020_10_03, series: 1),
+            .init(anilistID: 2, malID: 51009, keys: ["jujutsu kaisen season 2"], format: "TV", start: 2023_07_06, series: 1),
+        ])
+        let results = [Anime(id: "a", title: "Jujutsu Kaisen (TV)"), Anime(id: "b", title: "Jujutsu Kaisen Season 2")]
+        #expect(SeriesGrouping.group(results, index: index, query: "jujutsu kaisen").first?.title == "Jujutsu Kaisen")
+        #expect(SeriesGrouping.group([results[0]], index: index, query: "jujutsu").first?.title == "Jujutsu Kaisen")
+        #expect(SeriesGrouping.group(results, index: index, query: "jujutsu kaisen season 2").first?.title == "Jujutsu Kaisen Season 2")
+        #expect(SeriesHit.namesASeason("frieren 2nd season"))
+        #expect(SeriesHit.namesASeason("jujutsu kaisen 0 movie"))
+        #expect(!SeriesHit.namesASeason("one piece"))
+    }
+
     @Test func eachSeriesKeepsItsBestPlace() {
         let index = SeriesIndex(shows: [
             .init(anilistID: 1, malID: nil, keys: ["show a"], format: "TV", start: 2020_01_01, series: 1),

@@ -11,6 +11,7 @@ struct SettingsView: View {
     @AppStorage(Prefs.preferredSource) private var preferredSource: Source = .hianime
     @AppStorage(Prefs.seriesCovers) private var seriesCovers = true
     @Environment(DownloadStore.self) private var downloads
+    @Environment(\.dismiss) private var dismiss
     @State private var confirmRemoveDownloads = false
 
     private var version: String {
@@ -107,6 +108,12 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
+            .toolbar {
+                // opened from the Library as a sheet
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
         }
     }
 }

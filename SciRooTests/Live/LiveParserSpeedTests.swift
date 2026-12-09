@@ -11,12 +11,6 @@ struct LiveParserSpeedTests {
         let area = "Parsing"
         let base = HiAnime.base
 
-        let home = try await HiAnime.shared.get(base.appending(path: "home"))
-        await time(area, "home page", bytes: home.utf8.count) { HiAnime.parseHome(home).sections.count }
-
-        let popular = try await HiAnime.shared.get(base.appending(path: "most-popular"))
-        await time(area, "listing page", bytes: popular.utf8.count) { HiAnime.parseCategoryPage(popular, page: 1).items.count }
-
         let search = try await HiAnime.shared.get(base.appending(path: "search").appending(queryItems: [URLQueryItem(name: "keyword", value: "one piece")]))
         await time(area, "search page", bytes: search.utf8.count) { HiAnime.parseSearchResults(search).count }
 

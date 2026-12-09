@@ -134,17 +134,6 @@ struct PosterCard: View {
     }
 }
 
-extension BrowseItem {
-    /// "TV · 28 eps · Dub": format, episodes out, and whether there's a dub.
-    var caption: String {
-        var parts: [String] = []
-        if let type { parts.append(type) }
-        if let count = episodes ?? sub { parts.append(count == 1 ? "1 ep" : "\(count) eps") }
-        if dub != nil { parts.append("Dub") }
-        return parts.joined(separator: " · ")
-    }
-}
-
 /// The big banner: art, then title and one line of detail on a scrim deep enough to read on
 /// any image.
 struct SpotlightCard: View {
@@ -242,8 +231,27 @@ struct SectionTitle: View {
     }
 }
 
+/// A list that didn't load (AniList's lists: no site to verify in a browser), and a retry.
+struct ListErrorView: View {
+    let error: ProviderError
+    var retry: () -> Void
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Couldn’t Load", systemImage: "exclamationmark.triangle")
+        } description: {
+            Text(error.localizedDescription)
+        } actions: {
+            Button("Try Again", systemImage: "arrow.clockwise", action: retry)
+                .buttonStyle(.glass)
+        }
+        .accessibilityIdentifier("error.state")
+    }
+}
+
 /// Where a tab's navigation stack can go.
 nonisolated enum BrowseRoute: Hashable, Sendable {
+    /// A show: its page, or for one from an AniList list ("anilist:N"), found on the sources first.
     case anime(Anime)
     /// A show as AniList lists it (the schedule, a season chart): found on the sources, then its page.
     case listing(ShowInfo.Entry)
@@ -257,8 +265,14 @@ extension View {
         navigationDestination(for: BrowseRoute.self) { route in
             switch route {
             case .anime(let anime):
-                AnimeDetailView(anime: anime)
-                    .id(anime.id)
+                // a show from an AniList list: found on the sources first
+                if let entry = ShowInfo.Entry(listed: anime) {
+                    ListingDestination(entry: entry)
+                        .id(anime.id)
+                } else {
+                    AnimeDetailView(anime: anime)
+                        .id(anime.id)
+                }
             case .listing(let entry):
                 ListingDestination(entry: entry)
                     .id(entry.id)

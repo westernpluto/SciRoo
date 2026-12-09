@@ -39,8 +39,14 @@ struct SciRooApp: App {
         WindowGroup("Anime", id: "anime", for: Anime.self) { $anime in
             if let anime {
                 NavigationStack {
-                    AnimeDetailView(anime: anime)
-                        .browseDestinations()
+                    Group {
+                        if let entry = ShowInfo.Entry(listed: anime) {
+                            ListingDestination(entry: entry) // from an AniList list
+                        } else {
+                            AnimeDetailView(anime: anime)
+                        }
+                    }
+                    .browseDestinations()
                 }
                 .measuresWideLayout()
                 .environment(history)

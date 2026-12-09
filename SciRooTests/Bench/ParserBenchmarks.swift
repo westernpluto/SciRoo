@@ -13,11 +13,8 @@ nonisolated struct ParserBenchmarks {
         func page(_ name: String) -> String? {
             Bench.folder.flatMap { try? String(contentsOf: $0.appending(path: name), encoding: .utf8) }
         }
-        if let html = page("hianime-home.html") {
-            Bench.time("hianime home", bytes: html.utf8.count) { HiAnime.parseHome(html).sections.count }
-        }
         if let html = page("hianime-popular.html") {
-            Bench.time("hianime listing", bytes: html.utf8.count) { HiAnime.parseCategoryPage(html, page: 1).items.count }
+            Bench.time("hianime listing cards", bytes: html.utf8.count) { HiAnime.parseItems(html).count }
         }
         if let html = page("hianime-search.html") {
             Bench.time("hianime search", bytes: html.utf8.count) { HiAnime.parseSearchResults(html).count }

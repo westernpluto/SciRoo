@@ -35,23 +35,6 @@ nonisolated struct ParserEquivalenceTests {
         print("SCIROO-EQ \(compared) cards identical across \(htmls.count) pages")
     }
 
-    @Test func homeFeed() {
-        var pages = [BrowseTests.homePage]
-        if let page = Self.pages["hianime-home.html"] { pages.append(page) }
-        for page in pages {
-            let new = HiAnime.parseHome(page), old = Reference.parseHome(page)
-            #expect(new.spotlight == old.spotlight)
-            #expect(new.trending == old.trending)
-            #expect(new.sections.map(\.title) == old.sections.map(\.title))
-            #expect(new.sections.map(\.items) == old.sections.map(\.items))
-            #expect(new.sections.map(\.category) == old.sections.map(\.category))
-            #expect(new.top10 == old.top10)
-            #expect(new.genres == old.genres)
-            #expect(!new.isEmpty)
-            print("SCIROO-EQ home feed identical: \(new.spotlight.count) spotlight, \(new.sections.count) rows, \(new.genres.count) genres")
-        }
-    }
-
     @Test func episodeLists() {
         var cases: [(String, String)] = [(LiveShapeTests.episodeList, "frieren-beyond-journeys-end-481")]
         if let page = Self.pages["hianime-episodes-onepiece.json"] { cases.append((page, "one-piece-1")) }
@@ -106,52 +89,6 @@ nonisolated struct ParserEquivalenceTests {
 
 /// The implementations the fast ones replaced, unchanged.
 nonisolated enum Reference {
-    static func parseHome(_ html: String) -> HomeFeed {
-        var feed = HomeFeed()
-
-        // Section headings, in page order: "Trending", "Top Airing", "Latest Episode", …
-        let headingPattern = #"<h2 class="cat-heading">\s*([^<]+?)\s*</h2>|class="anif-block-header">\s*([^<]+?)\s*<"#
-        let matches = html.regexMatches(headingPattern)
-        let headings: [(title: String, start: String.Index, end: String.Index)] = matches.compactMap { match in
-            guard let range = Range(match.range, in: html) else { return nil }
-            let group = match.range(at: 1).location != NSNotFound ? 1 : 2
-            guard let titleRange = Range(match.range(at: group), in: html) else { return nil }
-            return (String(html[titleRange]).htmlDecoded, range.lowerBound, range.upperBound)
-        }
-
-        // Spotlight: the slider above the first heading.
-        if let slider = html.range(of: "id=\"slider\"") {
-            let end = headings.first(where: { $0.start > slider.upperBound })?.start ?? html.endIndex
-            feed.spotlight = String(html[slider.upperBound..<end])
-                .components(separatedBy: "class=\"deslide-item\"").dropFirst()
-                .compactMap(HiAnime.parseSpotlight)
-        }
-
-        for (index, heading) in headings.enumerated() {
-            let end = index + 1 < headings.count ? headings[index + 1].start : html.endIndex
-            let chunk = String(html[heading.end..<end])
-            switch heading.title.lowercased() {
-            case "trending":
-                feed.trending = HiAnime.parseItems(chunk)
-            case "genres":
-                feed.genres = HiAnime.parseGenres(chunk)
-            case "top 10":
-                for period in HomeFeed.Period.allCases {
-                    let id = "id=\"top-viewed-\(period == .day ? "day" : period == .week ? "week" : "month")\""
-                    guard let start = chunk.range(of: id) else { continue }
-                    let rest = chunk[start.upperBound...]
-                    let stop = rest.range(of: "id=\"top-viewed-")?.lowerBound ?? rest.endIndex
-                    feed.top10[period] = HiAnime.parseItems(String(rest[..<stop]))
-                }
-            default:
-                let items = HiAnime.parseItems(chunk)
-                guard !items.isEmpty else { continue }
-                feed.sections.append(.init(title: heading.title, items: items, category: HiAnime.viewMoreForTests(in: chunk, title: heading.title)))
-            }
-        }
-        return feed
-    }
-
     static func parseItems(_ html: String) -> [BrowseItem] {
         let starts = #"(?=<div class="flw-item|<li(?: class="[^"]*")?>|<div class="item">)"#
         let positions = html.regexMatches(starts).compactMap { Range($0.range, in: html)?.lowerBound }

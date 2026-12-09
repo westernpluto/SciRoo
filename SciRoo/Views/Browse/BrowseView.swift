@@ -1,16 +1,26 @@
 import SwiftUI
 
-/// Categories as a grid of quiet tiles, then every genre as chips. The grid uses the width it
-/// gets: two tiles across folded, four unfolded.
+/// AniList's lists as a grid of quiet tiles, then its genres as chips. Two tiles across folded,
+/// three unfolded.
 struct BrowseView: View {
     @Environment(BrowseStore.self) private var store
     @Environment(\.isWideLayout) private var isWide
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                tiles("Discover", BrowseCategory.discover)
-                tiles("Format", BrowseCategory.formats + BrowseCategory.audio)
+            VStack(alignment: .leading, spacing: 32) {
+                VStack(alignment: .leading, spacing: 12) {
+                    SectionTitle(title: "Discover")
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: isWide ? 3 : 2), spacing: 10) {
+                        ForEach(BrowseCategory.discover) { category in
+                            NavigationLink(value: BrowseRoute.category(category)) {
+                                CategoryTile(category: category)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
                 VStack(alignment: .leading, spacing: 12) {
                     SectionTitle(title: "Genres")
                     GenreChips(genres: store.genres)
@@ -20,22 +30,6 @@ struct BrowseView: View {
             .padding(.vertical, 8)
         }
         .navigationTitle("Browse")
-        .task { await store.loadHome() } // the live genre list rides along with the home page
-    }
-
-    private func tiles(_ title: String, _ categories: [BrowseCategory]) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionTitle(title: title)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: isWide ? 4 : 2), spacing: 10) {
-                ForEach(categories) { category in
-                    NavigationLink(value: BrowseRoute.category(category)) {
-                        CategoryTile(category: category)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 20)
-        }
     }
 }
 

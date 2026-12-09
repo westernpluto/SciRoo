@@ -325,20 +325,17 @@ struct SavedFeedTests {
                          poster: URL(string: "https://example.com/p.jpg"))
         let item = BrowseItem(anime: show, type: "TV", sub: 1100, dub: 1080, episodes: nil, isAdult: false, rank: 1)
         var feed = HomeFeed()
-        feed.spotlight = [SpotlightItem(item: item, banner: URL(string: "https://example.com/b.jpg"), synopsis: "Pirates.", aired: "Oct 20, 1999")]
-        feed.trending = [item]
-        feed.sections = [HomeFeed.Section(title: "Top Airing", items: [item], category: .topAiring)]
-        feed.top10 = [.day: [item], .week: [item, item]]
-        feed.genres = [.genre("Action", slug: "action")]
+        feed.spotlight = [SpotlightItem(item: item, banner: URL(string: "https://example.com/b.jpg"), synopsis: "Pirates.", aired: "Fall 1999")]
+        feed.sections = [HomeFeed.Section(title: "Trending Now", items: [item], category: .trending),
+                         HomeFeed.Section(title: "Top 10 Airing", items: [item, item], category: nil, isRanked: true)]
 
         let decoded = try JSONDecoder().decode(HomeFeed.self, from: JSONEncoder().encode(feed))
         #expect(decoded.spotlight == feed.spotlight)
-        #expect(decoded.trending == feed.trending)
-        #expect(decoded.sections.count == 1)
-        #expect(decoded.sections.first?.category == .topAiring)
-        #expect(decoded.top10[.week]?.count == 2)
-        #expect(decoded.genres == feed.genres)
-        #expect(decoded.trending.first?.anime.malID == 21)
+        #expect(decoded.sections.count == 2)
+        #expect(decoded.sections.first?.category == .trending)
+        #expect(decoded.sections.map(\.isRanked) == [false, true])
+        #expect(decoded.sections.last?.items.count == 2)
+        #expect(decoded.sections.first?.items.first?.anime.malID == 21)
     }
 
     @Test func cloudflarePageIsSpottedCheaply() {
@@ -376,7 +373,7 @@ struct SavedFeedDiskTests {
         defer { try? FileManager.default.removeItem(at: file) }
         let show = Anime(id: "frieren-481", title: "Frieren", source: .hianime)
         var feed = HomeFeed()
-        feed.trending = [BrowseItem(anime: show, type: "TV", sub: 28, dub: 28, episodes: 28, isAdult: false, rank: 1)]
+        feed.sections = [HomeFeed.Section(title: "Trending Now", items: [BrowseItem(anime: show, type: "TV", episodes: 28)], category: .trending)]
         #expect(await BrowseStore.saved(from: file) == nil)
         BrowseStore.save(feed, to: file)
         // written in the background
@@ -385,13 +382,13 @@ struct SavedFeedDiskTests {
             try await Task.sleep(for: .milliseconds(100))
             readBack = await BrowseStore.saved(from: file)
         }
-        let ids = readBack?.trending.map { $0.anime.id }
+        let ids = readBack?.sections.first?.items.map { $0.anime.id }
         #expect(ids == ["frieren-481"])
         // an empty feed is never saved over a good one
         BrowseStore.save(HomeFeed(), to: file)
         try await Task.sleep(for: .milliseconds(300))
         let stillThere = await BrowseStore.saved(from: file)
-        #expect(stillThere?.trending.count == 1)
+        #expect(stillThere?.sections.first?.items.count == 1)
     }
 }
 

@@ -20,18 +20,26 @@ final class SciRooUITests: XCTestCase {
         tour.app.swipeUp()
         tour.shot("02 Home scrolled")
         tour.app.swipeDown()
+        // a show from Home (an AniList list) is found on the sources, then its page opens
+        if tour.openPoster(NSPredicate(format: "identifier == 'poster'"), name: "a show from Home") {
+            let page = tour.waitForAny(["detail.play", "detail.premiere", "episode.1", "listing.notfound", "error.state"],
+                                       timeout: 30, step: "A show from Home opens")
+            tour.shot("02b A show from Home")
+            if page == "listing.notfound" { tour.problem("A show from Home is on no source") }
+            tour.goBack()
+        }
 
         // Browse and one listing
         tour.openTab("Browse")
         tour.shot("03 Browse")
-        let popular = tour.app.buttons.matching(NSPredicate(format: "label CONTAINS 'Most Popular'")).firstMatch
+        let popular = tour.app.buttons.matching(NSPredicate(format: "label CONTAINS 'Popular'")).firstMatch
         if popular.waitForExistence(timeout: 5) {
             popular.tap()
-            tour.waitForAny(["poster", "error.state"], timeout: 30, step: "Most Popular loads")
-            tour.shot("04 Most Popular")
+            tour.waitForAny(["poster", "error.state"], timeout: 30, step: "All-Time Popular loads")
+            tour.shot("04 All-Time Popular")
             tour.goBack()
         } else {
-            tour.problem("Browse has no Most Popular")
+            tour.problem("Browse has no All-Time Popular")
         }
 
         // The schedule: this week, then a season
@@ -134,11 +142,20 @@ final class SciRooUITests: XCTestCase {
             tour.log("No other season to open")
         }
 
-        // Library (the show is in history now) and Settings
+        // Library (the show is in history now), and Settings from its gear
         tour.openTab("Library")
         tour.shot("09 Library")
-        tour.openTab("Settings")
-        tour.shot("10 Settings")
+        let settings = tour.app.buttons["library.settings"].firstMatch
+        if settings.waitForExistence(timeout: 5) {
+            settings.tap()
+            if tour.app.navigationBars["Settings"].waitForExistence(timeout: 5) {
+                tour.shot("10 Settings")
+            } else {
+                tour.problem("Settings didn't open")
+            }
+        } else {
+            tour.problem("No Settings in the Library")
+        }
         tour.finish()
     }
 
@@ -398,7 +415,7 @@ struct Tour {
         for _ in 0..<3 {
             dismissChallengeIfShown()
             if poster.isHittable { poster.tap() }
-            let opened = ["detail.loading", "detail.play", "episode.1", "error.state"]
+            let opened = ["listing.finding", "detail.loading", "detail.play", "episode.1", "error.state"]
             let start = Date.now
             while Date.now.timeIntervalSince(start) < 6 {
                 if opened.contains(where: { element($0).exists }) {

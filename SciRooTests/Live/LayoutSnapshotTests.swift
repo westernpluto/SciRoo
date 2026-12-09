@@ -15,15 +15,15 @@ struct LayoutSnapshotTests {
         let downloads = DownloadStore.shared
         await browse.loadHome(force: true)
 
-        // a few shows "in progress", so Continue Watching and the Library have something to show
-        let feed = browse.home
-        for (index, item) in (feed?.trending ?? []).prefix(5).enumerated() {
-            let episode = Episode(id: "snapshot-\(index)", number: String(index + 2), source: item.anime.source)
-            history.record(item.anime, episode: episode, mode: .sub)
-            history.updateProgress(for: item.anime, episode: episode, position: Double(300 + index * 200), duration: 1420)
+        // a few shows "in progress" (as found on a source), so Continue Watching and the Library
+        // have something to show
+        for (index, query) in ["One Piece", "Solo Leveling", "Dandadan", "Kaiju No. 8", "Blue Lock"].enumerated() {
+            guard let found = (try? await Catalog.search(query, in: .hianime))?.first else { continue }
+            let episode = Episode(id: "snapshot-\(index)", number: String(index + 2), source: found.source)
+            history.record(found, episode: episode, mode: .sub)
+            history.updateProgress(for: found, episode: episode, position: Double(300 + index * 200), duration: 1420)
         }
         let show = (try? await Catalog.search(Live.query, in: .hianime)).flatMap { Live.pick(from: $0) }
-            ?? feed?.trending.first?.anime
         if let show { history.record(show, episode: Episode(id: "snapshot-show", number: "4", source: show.source), mode: .sub) }
         // an episode as the guide describes it, for its long-press preview
         var sheetEpisode: Episode?
@@ -58,7 +58,7 @@ struct LayoutSnapshotTests {
                                    size: size, name: "root", settle: settle)
             await Snapshots.render(screen(HomeView()), size: size, name: "home", settle: settle)
             await Snapshots.render(screen(BrowseView()), size: size, name: "browse", settle: settle)
-            await Snapshots.render(screen(CategoryGridView(category: .mostPopular)), size: size, name: "category", settle: settle)
+            await Snapshots.render(screen(CategoryGridView(category: .popular)), size: size, name: "category", settle: settle)
             if let show {
                 await Snapshots.render(screen(AnimeDetailView(anime: show)), size: size, name: "detail", settle: settle + .seconds(2))
                 // a show with many seasons, movies and specials

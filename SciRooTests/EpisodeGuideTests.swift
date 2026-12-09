@@ -40,7 +40,7 @@ struct EpisodeGuideTests {
     /// ani.zip's `images` (TVDB's art): the background and the poster; TVDB's placeholder isn't art.
     @Test func readsTheShowsArt() throws {
         let answer = Data(#"""
-        {"episodes":{"1":{"episodeNumber":1,"title":{"en":"One"},"airDate":"2023-09-29"}},
+        {"episodes":{"1":{"episodeNumber":1,"seasonNumber":1,"title":{"en":"One"},"airDate":"2023-09-29"}},
          "images":[{"coverType":"Banner","url":"https://artworks.thetvdb.com/banners/blank/80472.jpg"},
                    {"coverType":"Poster","url":"https://artworks.thetvdb.com/banners/v4/series/424536/posters/64e6a8b95dfad.jpg"},
                    {"coverType":"Fanart","url":"https://artworks.thetvdb.com/banners/v4/series/424536/backgrounds/64e6cbe29d9c0.jpg"}],
@@ -48,6 +48,7 @@ struct EpisodeGuideTests {
         """#.utf8)
         let guide = try #require(EpisodeGuide.parse(answer, malID: 52991))
         #expect(guide.tvdbID == 424536) // TheTVDB's series: every season's the same
+        #expect(guide.tvdbSeason == 1)
         #expect(guide.art?.fanart?.lastPathComponent == "64e6cbe29d9c0.jpg")
         #expect(guide.art?.poster?.lastPathComponent == "64e6a8b95dfad.jpg")
         #expect(EpisodeGuide.parseArt([["coverType": "Fanart", "url": "https://artworks.thetvdb.com/banners/blank/1.jpg"]]) == nil)

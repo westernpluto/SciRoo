@@ -38,6 +38,8 @@ nonisolated enum EpisodeGuide {
         var art: Art? = nil
         /// TheTVDB's series: the same for every season (and many a movie) of a show.
         var tvdbID: Int? = nil
+        /// Its season there (0: TheTVDB files it among the series' specials).
+        var tvdbSeason: Int? = nil
         var fetched: Date = .now
 
         /// Episodes out by `today` (`YYYY-MM-DD`). An undated entry counts when it's between
@@ -67,7 +69,7 @@ nonisolated enum EpisodeGuide {
     @concurrent
     static func guide(malID: Int) async -> Guide? {
         if let kept = memory.value(for: String(malID)) { return kept }
-        let file = AppFolders.caches.appending(path: "guides/v4/\(malID).json")
+        let file = AppFolders.caches.appending(path: "guides/v5/\(malID).json")
         if let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(Guide.self, from: data),
            Date.now.timeIntervalSince(saved.fetched) < lifetime {
             memory.store(saved, for: String(malID))
@@ -94,8 +96,10 @@ nonisolated enum EpisodeGuide {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         let episodes = root["episodes"] as? [String: Any] ?? [:]
         var entries: [Entry] = []
+        var seasons: [Int: Int] = [:]
         for (key, value) in episodes {
             guard let number = Int(key), number > 0, let episode = value as? [String: Any] else { continue }
+            if let season = episode["seasonNumber"] as? Int { seasons[season, default: 0] += 1 }
             let titles = episode["title"] as? [String: Any]
             let title = [titles?["en"], titles?["x-jat"], titles?["ja"]].lazy
                 .compactMap { ($0 as? String).map { tidied($0.trimmingCharacters(in: .whitespacesAndNewlines)) } }
@@ -121,7 +125,8 @@ nonisolated enum EpisodeGuide {
         let mappings = root["mappings"] as? [String: Any]
         return Guide(malID: malID, anilistID: mappings?["anilist_id"] as? Int,
                      entries: entries.sorted { $0.number < $1.number }, art: art,
-                     tvdbID: mappings?["thetvdb_id"] as? Int)
+                     tvdbID: mappings?["thetvdb_id"] as? Int,
+                     tvdbSeason: seasons.max { $0.value < $1.value }?.key)
     }
 
     /// `images`: `{coverType: "Fanart" | "Poster" | "Banner" | "Clearlogo", url}`. TVDB's

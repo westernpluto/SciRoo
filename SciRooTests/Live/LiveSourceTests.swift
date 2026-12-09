@@ -79,38 +79,58 @@ struct LiveSourceTests {
         }
     }
 
-    @Test("hianime home and listings")
+    /// What to watch comes from AniList, not a site: the home page's lists in one request,
+    /// Browse's lists a page at a time, and a listed show found on the sources when it's opened.
+    @Test("AniList's lists: home and Browse")
     func browse() async throws {
         let area = "Browse"
-        let home = try await step(area, "home feed") {
-            try await HiAnime.shared.home()
-        } detail: { "\($0.spotlight.count) spotlight, \($0.trending.count) trending, \($0.sections.count) rows, top 10 \($0.top10[.day]?.count ?? 0), \($0.genres.count) genres" }
+        let home = try await step(area, "home lists (one AniList request)") {
+            try await Discover.home()
+        } detail: { home in
+            "\(home.spotlight.count) spotlight; " + home.sections.map { "\($0.title) \($0.items.count)" }.joined(separator: ", ")
+        }
         #expect(home.spotlight.count >= 3)
         #expect(home.sections.count >= 3)
-        #expect(!(home.top10[.day] ?? []).isEmpty)
-        #expect(home.genres.count >= 20)
+        #expect(home.spotlight.allSatisfy { $0.banner != nil })
+        #expect(home.sections.contains { $0.isRanked && $0.items.count == 10 })
 
-        let first = try await step(area, "Most Popular page 1") {
-            try await HiAnime.shared.category(.mostPopular, page: 1, fresh: true)
-        } detail: { "\($0.items.count) shows of \($0.lastPage) pages" }
-        #expect(first.items.count >= 20)
-        let second = try await step(area, "Most Popular page 2") {
-            try await HiAnime.shared.category(.mostPopular, page: 2, fresh: true)
+        let first = try await step(area, "All-Time Popular page 1") {
+            try await Discover.page(.popular, page: 1, fresh: true)
+        } detail: { "\($0.items.count) shows; first \($0.items.first?.anime.title ?? "none")" }
+        #expect(first.items.count == Discover.pageSize)
+        #expect(first.hasMore)
+        let second = try await step(area, "All-Time Popular page 2") {
+            try await Discover.page(.popular, page: 2, fresh: true)
         } detail: { "\($0.items.count) shows" }
         let firstIDs = first.items.map(\.id), secondIDs = second.items.map(\.id)
         #expect(Set(firstIDs).isDisjoint(with: secondIDs))
-        let cached = try await step(area, "Most Popular page 1 again (kept)") {
-            try await HiAnime.shared.category(.mostPopular, page: 1)
+        let cached = try await step(area, "All-Time Popular page 1 again (kept)") {
+            try await Discover.page(.popular, page: 1)
         } detail: { "\($0.items.count) shows" }
         let cachedIDs = cached.items.map(\.id)
         #expect(cachedIDs == firstIDs)
-        try await step(area, "genre Action") {
-            try await HiAnime.shared.category(.genre("Action", slug: "action"), page: 1, fresh: true)
+        for category in [BrowseCategory.genre("Action"), .tag("Isekai"), .movies] {
+            let page = try await step(area, category.title) {
+                try await Discover.page(category, page: 1, fresh: true)
+            } detail: { "\($0.items.count) shows" }
+            #expect(page.items.count >= 20)
+        }
+        let tv = try await step(area, "This Season, TV only") {
+            try await Discover.page(.thisSeason, kind: .tv, page: 1, fresh: true)
         } detail: { "\($0.items.count) shows" }
+        #expect(tv.items.allSatisfy { ["TV", "TV Short", "ONA"].contains($0.type ?? "") })
+
+        // a listed show opens: it's found on the sources
+        if let popular = first.items.first, let entry = ShowInfo.Entry(listed: popular.anime) {
+            try await step(area, "\(popular.anime.title), found on the sources") {
+                guard let show = await Catalog.findShow(entry) else { throw LiveFailure("on no source") }
+                return show
+            } detail: { "\($0.title) on \($0.source.name)" }
+        }
 
         #if canImport(UIKit)
         // artwork through the image pipeline (the app's, so iOS only)
-        let posters = home.trending.compactMap(\.anime.poster).prefix(6)
+        let posters = (home.sections.first?.items ?? []).compactMap(\.anime.poster).prefix(6)
         try await step(area, "\(posters.count) posters (downsampled)") {
             var decoded = 0
             for url in posters {
@@ -400,14 +420,14 @@ struct LiveCombinedTests {
             guard a == b, a.series != nil else { throw LiveFailure("\(a) and \(b)") }
             return poster
         } detail: { $0.lastPathComponent }
-        try await step(area, "HiAnime's trending: posters for the page") {
-            let feed = try await HiAnime.shared.home()
-            let items = Array(feed.trending.map(\.anime).prefix(10))
+        try await step(area, "Trending: series posters for the row") {
+            let feed = try await Discover.home()
+            let items = Array((feed.sections.first?.items ?? []).map(\.anime).prefix(10))
             let clock = ContinuousClock(), start = clock.now
-            let found = await SeriesPosters.matches(for: items.map(SeriesPosters.Lookup.init))
             var posters = 0
+            // AniList's lists carry MAL ids: no looking them up by name
             await withTaskGroup(of: URL?.self) { group in
-                for id in found.values.compactMap({ $0?.malID }) { group.addTask { await SeriesPosters.artwork(malID: id).poster } }
+                for id in items.compactMap(\.malID) { group.addTask { await SeriesPosters.artwork(malID: id).poster } }
                 for await poster in group where poster != nil { posters += 1 }
             }
             guard posters > 0 else { throw LiveFailure("none") }

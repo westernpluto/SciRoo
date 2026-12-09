@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// What you've watched and what you've downloaded.
+/// What you've watched and what you've downloaded, and the settings (a gear, not a tab of their
+/// own: they're seldom opened).
 struct LibraryView: View {
     nonisolated enum Pane: String, CaseIterable, Identifiable, Sendable {
         case history = "History", downloads = "Downloads"
@@ -8,6 +9,7 @@ struct LibraryView: View {
     }
 
     @SceneStorage("librarySection") private var section: Pane = .history
+    @State private var showsSettings = false
 
     var body: some View {
         Group {
@@ -17,6 +19,13 @@ struct LibraryView: View {
             }
         }
         .navigationTitle("Library")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Settings", systemImage: "gearshape") { showsSettings = true }
+                    .accessibilityIdentifier("library.settings")
+            }
+        }
+        .sheet(isPresented: $showsSettings) { SettingsView() }
         .safeAreaInset(edge: .top, spacing: 0) {
             Picker("Library", selection: $section) {
                 ForEach(Pane.allCases) { Text($0.rawValue).tag($0) }

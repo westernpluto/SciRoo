@@ -1,6 +1,8 @@
 import Foundation
 
-/// A show as a listing presents it: poster, episode counts and format.
+/// A show as a list presents it: poster, episode counts and format. Lists come from AniList
+/// (its shows' ids are "anilist:N", found on the sources when opened); search results from the
+/// sources.
 nonisolated struct BrowseItem: Identifiable, Hashable, Codable, Sendable {
     var anime: Anime
     var type: String?           // "TV", "Movie", "OVA" …
@@ -15,7 +17,18 @@ nonisolated struct BrowseItem: Identifiable, Hashable, Codable, Sendable {
 
 }
 
-/// The big banner carousel at the top of the home page.
+nonisolated extension BrowseItem {
+    /// "TV · 28 eps · Dub": format, episodes out, and whether there's a dub.
+    var caption: String {
+        var parts: [String] = []
+        if let type { parts.append(type) }
+        if let count = episodes ?? sub { parts.append(count == 1 ? "1 ep" : "\(count) eps") }
+        if dub != nil { parts.append("Dub") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// The banner carousel at the top of the home page.
 nonisolated struct SpotlightItem: Identifiable, Hashable, Codable, Sendable {
     var item: BrowseItem
     var banner: URL?
@@ -24,54 +37,45 @@ nonisolated struct SpotlightItem: Identifiable, Hashable, Codable, Sendable {
     var id: String { item.id }
 }
 
-/// A listing on the site: a fixed category ("Most Popular") or a genre.
+/// A list of shows from AniList (see `Discover`): one of its rankings, or a genre or tag.
 nonisolated struct BrowseCategory: Identifiable, Hashable, Codable, Sendable {
     let title: String
-    /// Path on the site, e.g. `most-popular` or `genres/action`.
+    /// Which list: `trending`, `season`, `next-season`, `popular`, `top`, `movies`,
+    /// `genre/<AniList genre>` or `tag/<AniList tag>`.
     let path: String
     var symbol: String = "square.grid.2x2"
     var id: String { path }
 
-    var isGenre: Bool { path.hasPrefix("genres/") }
+    var isGenre: Bool { path.hasPrefix("genre/") || path.hasPrefix("tag/") }
+    /// A list of one kind already (no TV/Movies filter).
+    var isMovies: Bool { path == "movies" }
 
-    static let topAiring = BrowseCategory(title: "Top Airing", path: "top-airing", symbol: "dot.radiowaves.left.and.right")
-    static let mostPopular = BrowseCategory(title: "Most Popular", path: "most-popular", symbol: "flame")
-    static let mostFavorite = BrowseCategory(title: "Most Favorite", path: "most-favorite", symbol: "heart")
-    static let latestEpisodes = BrowseCategory(title: "Latest Episodes", path: "recently-updated", symbol: "clock.badge")
-    static let newAnime = BrowseCategory(title: "New Anime", path: "new-anime", symbol: "sparkles")
-    static let latestCompleted = BrowseCategory(title: "Latest Completed", path: "latest-completed", symbol: "checkmark.seal")
-    static let topUpcoming = BrowseCategory(title: "Top Upcoming", path: "top-upcoming", symbol: "calendar")
-    static let movies = BrowseCategory(title: "Movies", path: "movie", symbol: "film")
-    static let tvSeries = BrowseCategory(title: "TV Series", path: "tv", symbol: "tv")
-    static let ovas = BrowseCategory(title: "OVAs", path: "ova", symbol: "opticaldisc")
-    static let onas = BrowseCategory(title: "ONAs", path: "ona", symbol: "globe")
-    static let specials = BrowseCategory(title: "Specials", path: "special", symbol: "star")
-    static let subbed = BrowseCategory(title: "Subbed", path: "subbed-anime", symbol: "captions.bubble")
-    static let dubbed = BrowseCategory(title: "Dubbed", path: "dubbed-anime", symbol: "person.wave.2")
+    static let trending = BrowseCategory(title: "Trending Now", path: "trending", symbol: "chart.line.uptrend.xyaxis")
+    static let thisSeason = BrowseCategory(title: "This Season", path: "season", symbol: "leaf")
+    static let nextSeason = BrowseCategory(title: "Next Season", path: "next-season", symbol: "calendar")
+    static let popular = BrowseCategory(title: "All-Time Popular", path: "popular", symbol: "flame")
+    static let topRated = BrowseCategory(title: "Top Rated", path: "top", symbol: "star")
+    static let movies = BrowseCategory(title: "Movies", path: "movies", symbol: "film")
 
-    static let discover: [BrowseCategory] = [.topAiring, .mostPopular, .latestEpisodes, .newAnime,
-                                             .latestCompleted, .topUpcoming, .mostFavorite]
-    static let formats: [BrowseCategory] = [.tvSeries, .movies, .ovas, .onas, .specials]
-    static let audio: [BrowseCategory] = [.subbed, .dubbed]
+    static let discover: [BrowseCategory] = [.trending, .thisSeason, .nextSeason, .popular, .topRated, .movies]
 
-    static func genre(_ title: String, slug: String) -> BrowseCategory {
-        BrowseCategory(title: title, path: "genres/\(slug)", symbol: "tag")
+    static func genre(_ name: String) -> BrowseCategory {
+        BrowseCategory(title: name, path: "genre/\(name)", symbol: "tag")
     }
 
-    /// The site's genre list (2026-12-06), used until the home page has been loaded.
-    static let fallbackGenres: [BrowseCategory] = [
-        ("Action", "action"), ("Adventure", "adventure"), ("Comedy", "comedy"), ("Drama", "drama"),
-        ("Fantasy", "fantasy"), ("Romance", "romance"), ("Sci-Fi", "sci-fi"), ("Slice of Life", "slice-of-life"),
-        ("Mystery", "mystery"), ("Horror", "horror"), ("Psychological", "psychological"), ("Thriller", "thriller"),
-        ("Supernatural", "supernatural"), ("Sports", "sports"), ("Isekai", "isekai"), ("Mecha", "mecha"),
-        ("Music", "music"), ("School", "school"), ("Shounen", "shounen"), ("Seinen", "seinen"),
-        ("Shoujo", "shoujo"), ("Josei", "josei"), ("Martial Arts", "martial-arts"), ("Military", "military"),
-        ("Super Power", "super-power"), ("Magic", "magic"), ("Mythology", "mythology"), ("Space", "space"),
-        ("Time Travel", "time-travel"), ("Vampire", "vampire"), ("Kids", "kids"), ("Parody", "parody"),
-    ].map { genre($0.0, slug: $0.1) }
+    static func tag(_ name: String) -> BrowseCategory {
+        BrowseCategory(title: name, path: "tag/\(name)", symbol: "tag")
+    }
+
+    /// AniList's genres (its adult ones aside), most browsed first, then a few of its tags that
+    /// people browse by like genres.
+    static let genres: [BrowseCategory] = [
+        "Action", "Romance", "Comedy", "Fantasy", "Adventure", "Drama", "Slice of Life", "Sci-Fi", "Mystery",
+        "Supernatural", "Psychological", "Thriller", "Horror", "Sports", "Mecha", "Music", "Mahou Shoujo",
+    ].map(genre) + ["Isekai", "Shounen", "Seinen", "School", "Martial Arts", "Iyashikei"].map(tag)
 }
 
-/// One page of a category listing.
+/// One page of a list.
 nonisolated struct CategoryPage: Sendable {
     var items: [BrowseItem]
     var page: Int
@@ -79,26 +83,20 @@ nonisolated struct CategoryPage: Sendable {
     var hasMore: Bool { page < lastPage }
 }
 
-/// Everything on the site's home page.
+/// The home page's lists, from AniList.
 nonisolated struct HomeFeed: Codable, Sendable {
     nonisolated struct Section: Identifiable, Codable, Sendable {
         let title: String
         let items: [BrowseItem]
-        /// "View more" listing, when the site links one.
+        /// The whole list, when there's more of it to see.
         let category: BrowseCategory?
+        /// A ranking (the Top 10): shown with its numbers.
+        var isRanked = false
         var id: String { title }
     }
 
-    nonisolated enum Period: String, CaseIterable, Identifiable, Codable, Sendable {
-        case day = "Today", week = "Week", month = "Month"
-        var id: String { rawValue }
-    }
-
     var spotlight: [SpotlightItem] = []
-    var trending: [BrowseItem] = []
     var sections: [Section] = []
-    var top10: [Period: [BrowseItem]] = [:]
-    var genres: [BrowseCategory] = []
 
-    var isEmpty: Bool { spotlight.isEmpty && trending.isEmpty && sections.isEmpty }
+    var isEmpty: Bool { spotlight.isEmpty && sections.isEmpty }
 }

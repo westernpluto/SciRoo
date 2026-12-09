@@ -1,13 +1,13 @@
 import SwiftUI
 
-/// The home page: the spotlight, what you were watching, then hianime's rows, the Top 10 and
-/// genres. One column that uses the width it gets: folded, a phone-sized feed; unfolded, a
-/// wider spotlight with its synopsis, bigger posters and a two-column Top 10.
+/// The home page: the spotlight, what you were watching, then a few lists from AniList (what's
+/// trending, this season, the Top 10 airing, what's coming) and the genres, each list a
+/// different shape so the page reads at a glance. One column that uses the width it gets:
+/// folded, a phone-sized feed; unfolded, a wider spotlight with its synopsis and bigger posters.
 struct HomeView: View {
     @Environment(BrowseStore.self) private var store
     @Environment(HistoryStore.self) private var history
     @Environment(\.isWideLayout) private var isWide
-    @State private var period: HomeFeed.Period = .day
     @State private var viewport = CGSize.zero
 
     private var posterWidth: CGFloat { isWide ? 150 : 118 }
@@ -22,7 +22,7 @@ struct HomeView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 32) {
+            LazyVStack(alignment: .leading, spacing: 36) {
                 if let home = store.home, !home.spotlight.isEmpty {
                     spotlight(home.spotlight)
                 }
@@ -31,7 +31,8 @@ struct HomeView: View {
                 }
                 feed
             }
-            .padding(.vertical, 8)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { viewport = $0 }
         .accessibilityIdentifier("home.feed")
@@ -44,25 +45,19 @@ struct HomeView: View {
     @ViewBuilder
     private var feed: some View {
         if let home = store.home {
-            if !home.trending.isEmpty {
-                row("Trending", items: ranked(folded(home.trending)), destination: nil)
-            }
             ForEach(home.sections) { section in
-                row(section.title, items: folded(section.items), destination: section.category.map(BrowseRoute.category))
+                if section.isRanked {
+                    topTen(section)
+                } else {
+                    row(section)
+                }
             }
-            if !home.top10.isEmpty {
-                topTen(home.top10)
-            }
-            if !home.genres.isEmpty {
-                genres(home.genres)
-            }
+            genres
         } else {
             switch store.phase {
             case .failed(let error):
-                ErrorStateView(error: error, source: .hianime) {
-                    Task { await store.loadHome(force: true) }
-                }
-                .frame(minHeight: 360)
+                ListErrorView(error: error) { Task { await store.loadHome(force: true) } }
+                    .frame(minHeight: 360)
             default:
                 ProgressView()
                     .frame(maxWidth: .infinity, minHeight: 360)
@@ -121,14 +116,15 @@ struct HomeView: View {
         return history.recent.filter { seen.insert(art.seriesKey(for: $0.anime)).inserted }
     }
 
-    private func row(_ title: String, items: [BrowseItem], destination: BrowseRoute?) -> some View {
+    /// Posters and their titles: nothing else under them, so a row reads as its art.
+    private func row(_ section: HomeFeed.Section) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionTitle(title: title, destination: destination)
+            SectionTitle(title: section.title, destination: section.category.map(BrowseRoute.category))
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 14) {
-                    ForEach(items) { item in
+                    ForEach(folded(section.items)) { item in
                         NavigationLink(value: BrowseRoute.anime(item.anime)) {
-                            PosterCard(item: item, width: posterWidth)
+                            PosterCard(anime: item.anime, title: item.seriesTitle ?? item.anime.title, caption: nil, width: posterWidth)
                         }
                         .buttonStyle(.plain)
                         .contextMenu { OpenInNewWindowButton(anime: item.anime) }
@@ -172,41 +168,41 @@ struct HomeView: View {
 
     // MARK: Top 10
 
-    private func topTen(_ lists: [HomeFeed.Period: [BrowseItem]]) -> some View {
-        let items = ranked(folded(lists[period] ?? []))
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                SectionTitle(title: "Top 10")
-                Spacer()
-                Picker("Period", selection: $period) {
-                    ForEach(HomeFeed.Period.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .fixedSize()
-                .padding(.trailing, 20)
-            }
-            // unfolded: two columns, so ten rows don't run the length of a tall screen
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 24), count: isWide ? 2 : 1),
-                      alignment: .leading, spacing: 4) {
-                ForEach(items) { item in
-                    NavigationLink(value: BrowseRoute.anime(item.anime)) {
-                        TopTenRow(rank: item.rank ?? (items.firstIndex(of: item) ?? 0) + 1, item: item)
+    /// The Top 10 as one row: each poster behind its big number, no titles.
+    private func topTen(_ section: HomeFeed.Section) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionTitle(title: section.title)
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: 10) {
+                    ForEach(ranked(folded(section.items))) { item in
+                        NavigationLink(value: BrowseRoute.anime(item.anime)) {
+                            RankedCard(rank: item.rank ?? 0, item: item, width: posterWidth)
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu { OpenInNewWindowButton(anime: item.anime) }
                     }
-                    .buttonStyle(.plain)
-                    .contextMenu { OpenInNewWindowButton(anime: item.anime) }
                 }
+                .scrollTargetLayout()
             }
-            .padding(.horizontal, 20)
+            .contentMargins(.horizontal, 20, for: .scrollContent)
+            .scrollTargetBehavior(.viewAligned)
+            .scrollIndicators(.hidden)
         }
     }
 
     // MARK: Genres
 
-    private func genres(_ genres: [BrowseCategory]) -> some View {
+    /// One line of genres to scroll; the title opens them all.
+    private var genres: some View {
         VStack(alignment: .leading, spacing: 12) {
             SectionTitle(title: "Genres", destination: .genres)
-            GenreChips(genres: Array(genres.prefix(isWide ? 18 : 10)))
-                .padding(.horizontal, 20)
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(store.genres) { GenreChip(genre: $0) }
+                }
+            }
+            .contentMargins(.horizontal, 20, for: .scrollContent)
+            .scrollIndicators(.hidden)
         }
     }
 }
@@ -246,32 +242,33 @@ struct ContinueCard: View {
     }
 }
 
-private struct TopTenRow: View {
+/// A Top 10 poster with its number big beside it, the poster over the number's edge.
+private struct RankedCard: View {
     let rank: Int
     let item: BrowseItem
+    let width: CGFloat
+
+    private var title: String { item.seriesTitle ?? item.anime.title }
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(alignment: .bottom, spacing: -width * 0.12) {
             Text("\(rank)")
-                .font(.title.weight(.heavy).monospacedDigit())
+                .font(.system(size: width * 0.8, weight: .heavy, design: .rounded).monospacedDigit())
                 .foregroundStyle(.tertiary)
-                .frame(width: 36, alignment: .center)
-            PosterImage(anime: item.anime, cornerRadius: 8)
-                .frame(width: 46, height: 66)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(item.seriesTitle ?? item.anime.title)
-                    .font(.subheadline.weight(.medium))
-                    .lineLimit(2)
-                Text(item.caption)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
+                .lineLimit(1)
+                .fixedSize()
+                .offset(y: width * 0.1)
+            PosterImage(anime: item.anime, cornerRadius: 12)
+                .frame(width: width, height: width * 1.5)
+                .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
         }
-        .padding(.vertical, 6)
         .contentShape(.rect)
-        .accessibilityElement(children: .combine)
+        .hoverEffect()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue("Number \(rank)")
         .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("poster")
     }
 }
 
@@ -281,17 +278,24 @@ struct GenreChips: View {
 
     var body: some View {
         FlowLayout(spacing: 8) {
-            ForEach(genres) { genre in
-                NavigationLink(value: BrowseRoute.category(genre)) {
-                    Text(genre.title)
-                        .font(.subheadline.weight(.medium))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(.fill.tertiary, in: .capsule)
-                }
-                .buttonStyle(.plain)
-            }
+            ForEach(genres) { GenreChip(genre: $0) }
         }
+    }
+}
+
+/// A genre as a quiet capsule that opens its list.
+struct GenreChip: View {
+    let genre: BrowseCategory
+
+    var body: some View {
+        NavigationLink(value: BrowseRoute.category(genre)) {
+            Text(genre.title)
+                .font(.subheadline.weight(.medium))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.fill.tertiary, in: .capsule)
+        }
+        .buttonStyle(.plain)
     }
 }
 
