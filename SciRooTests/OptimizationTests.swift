@@ -394,3 +394,43 @@ struct SavedFeedDiskTests {
         #expect(stillThere?.trending.count == 1)
     }
 }
+
+@Suite("Filling a source's gaps")
+struct GapFillingTests {
+    /// AnimeHeaven's One Piece (2026-12-09): 1–130 and 1033–1180, nothing between.
+    static func heavenOnePiece() -> [Episode] {
+        (Array(1...130) + Array(1033...1180)).map {
+            Episode(id: "heaven-\($0)", number: $0 < 100 ? String(format: "%02d", $0) : String($0), source: .animeheaven)
+        }
+    }
+
+    @Test func findsHolesInsideTheListOnly() {
+        #expect(Catalog.missingNumbers(in: Self.heavenOnePiece()).count == 1032 - 130)
+        let season = (25...48).map { Episode(id: "\($0)", number: String($0)) }
+        #expect(Catalog.missingNumbers(in: season).isEmpty) // a season numbered 25–48 isn't missing 1–24
+        let small = ["1", "2", "4", "5", "5.5", "7"].map { Episode(id: $0, number: $0) }
+        #expect(Catalog.missingNumbers(in: small) == [3, 6])
+        #expect(Catalog.missingNumbers(in: []).isEmpty)
+    }
+
+    @Test func fillsEachHoleOnceFromTheOtherSource() {
+        let hianime = (1...1180).map { Episode(id: "hi-\($0)", number: String($0), source: .hianime) }
+        let merged = Catalog.filling(Self.heavenOnePiece(), with: hianime + hianime)
+        let numbers = merged.compactMap(\.integerNumber)
+        #expect(merged.count == 1180)
+        #expect(numbers == Array(1...1180))
+        // the source's own episodes stay; only the gap comes from elsewhere
+        #expect(merged[0].source == .animeheaven)
+        #expect(merged[129].source == .animeheaven)
+        #expect(merged[130].source == .hianime)
+        #expect(merged[1031].source == .hianime)
+        #expect(merged[1032].source == .animeheaven)
+        #expect(Catalog.missingNumbers(in: merged).isEmpty)
+    }
+
+    @Test func aCompleteListIsLeftAlone() {
+        let full = (1...28).map { Episode(id: "\($0)", number: String($0), source: .animeheaven) }
+        let other = (1...28).map { Episode(id: "x\($0)", number: String($0), source: .hianime) }
+        #expect(Catalog.filling(full, with: other) == full)
+    }
+}

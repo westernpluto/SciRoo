@@ -131,11 +131,72 @@ nonisolated enum Catalog {
                                                  preferenceGrace: preferring == nil ? preferenceGrace : nil)
         try Task.checkCancellation()
         if let found {
-            episodeLists.store(found, for: key)
-            return found
+            let complete = await fillingGaps(found, from: sources)
+            episodeLists.store(complete, for: key)
+            return complete
         }
         if let first = errors.first(where: { !($0 is CancellationError) }) { throw first }
         return (anime, [])
+    }
+
+    // MARK: Gaps
+
+    /// A source can be missing a stretch of a show (AnimeHeaven has One Piece 1–130 and
+    /// 1033–1180, nothing between): the missing episodes come from the next source that has
+    /// them, each keeping its own source, so it plays from there and next/previous carry on
+    /// across. Only asked when the list has holes, and for a few seconds at most.
+    @concurrent
+    static func fillingGaps(_ found: (anime: Anime, episodes: [Episode]),
+                            from sources: [Source]) async -> (anime: Anime, episodes: [Episode]) {
+        let missing = missingNumbers(in: found.episodes)
+        guard !missing.isEmpty else { return found }
+        let primary = found.episodes.first?.source
+        let attempts: [@Sendable () async throws -> (anime: Anime, episodes: [Episode])?] = sources
+            .filter { $0 != primary }
+            .map { source in
+                { @Sendable in
+                    guard let linked = try await link(found.anime, to: source), let listing = linked.listing(on: source)
+                    else { return nil }
+                    let fills = try await episodes(onSourceOf: listing).filter { $0.integerNumber.map(missing.contains) ?? false }
+                    return fills.isEmpty ? nil : (linked, fills)
+                }
+            }
+        let fill = await withTaskGroup(of: (anime: Anime, episodes: [Episode])?.self) { group in
+            group.addTask { await firstSuccess(attempts, stagger: hedgeDelay, preferenceGrace: preferenceGrace).value }
+            group.addTask {
+                try? await Task.sleep(for: gapFillLimit)
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+        guard let fill else { return found }
+        var anime = found.anime
+        anime.merge(fill.anime)
+        return (anime, filling(found.episodes, with: fill.episodes))
+    }
+
+    /// The longest the gaps are waited for before the list is shown as it is.
+    static let gapFillLimit: Duration = .seconds(6)
+
+    /// Whole episode numbers missing between a list's first and last (not before its first: a
+    /// season numbered 25–48 on one site isn't missing 1–24).
+    static func missingNumbers(in episodes: [Episode]) -> Set<Int> {
+        let numbers = Set(episodes.compactMap(\.integerNumber))
+        guard let first = numbers.min(), let last = numbers.max(), last > first, last - first < 10_000 else { return [] }
+        return Set(first...last).subtracting(numbers)
+    }
+
+    /// `episodes` with each missing number taken from `fill` (once), in order.
+    static func filling(_ episodes: [Episode], with fill: [Episode]) -> [Episode] {
+        let missing = missingNumbers(in: episodes)
+        var taken = Set<Int>()
+        let extra = fill.filter { episode in
+            guard let number = episode.integerNumber, missing.contains(number) else { return false }
+            return taken.insert(number).inserted
+        }
+        return (episodes + extra).sorted { $0.sortKey < $1.sortKey }
     }
 
     /// How long a source gets before the next one is asked as well (see `firstSuccess`).

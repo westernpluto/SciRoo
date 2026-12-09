@@ -159,9 +159,21 @@ struct AnimeDetailView: View {
             }
             .fixedSize()
             .accessibilityLabel("Source: \(activeSource.name)")
+            // episodes the source is missing came from another one
+            if !fillSources.isEmpty {
+                Text("+ " + fillSources.map(\.name).joined(separator: ", "))
+                    .lineLimit(1)
+                    .accessibilityLabel("Some episodes from \(fillSources.map(\.name).formatted())")
+            }
         }
         .font(.subheadline)
         .foregroundStyle(.secondary)
+    }
+
+    /// Sources other than the main one that episodes came from (filling its gaps).
+    private var fillSources: [Source] {
+        let used = Set(episodes.map(\.source))
+        return Source.allCases.filter { used.contains($0) && $0 != activeSource }
     }
 
     private var actions: some View {

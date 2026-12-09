@@ -213,6 +213,25 @@ struct LiveCombinedTests {
         }
     }
 
+    /// A source missing a stretch of a show gets its gaps filled from another: One Piece from
+    /// AnimeHeaven (1–130 and 1033–1180 there) comes out whole.
+    @Test func gapsAreFilled() async throws {
+        let area = "Combined"
+        let results = try await Catalog.search("One Piece", in: .animeheaven)
+        let show = try #require(results.first { Anime.matchKey($0.title) == "one piece" })
+        let list = try await step(area, "One Piece from AnimeHeaven, gaps filled") {
+            let list = try await Catalog.episodes(for: show, preferring: .animeheaven, fresh: true)
+            let missing = Catalog.missingNumbers(in: list.episodes)
+            guard missing.isEmpty else { throw LiveFailure("still missing \(missing.count), e.g. \(missing.sorted().prefix(5))") }
+            return list
+        } detail: { list in
+            let counts = Dictionary(grouping: list.episodes, by: \.source).map { "\($0.value.count) from \($0.key.name)" }
+            return "\(list.episodes.count) episodes: " + counts.sorted().joined(separator: ", ")
+        }
+        #expect(list.episodes.first?.source == .animeheaven)
+        #expect(list.episodes.count >= 1180)
+    }
+
     /// How many requests each flow takes (and how long): fewer requests is the surest speed-up.
     @Test func requestBudgets() async throws {
         let area = "Requests"
