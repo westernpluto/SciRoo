@@ -25,6 +25,12 @@ struct LayoutSnapshotTests {
         let show = (try? await Catalog.search(Live.query, in: .hianime)).flatMap { Live.pick(from: $0) }
             ?? feed?.trending.first?.anime
         if let show { history.record(show, episode: Episode(id: "snapshot-show", number: "4", source: show.source), mode: .sub) }
+        // an episode as the guide describes it, for the episode sheet
+        var sheetEpisode: Episode?
+        if let show, let list = try? await Catalog.episodes(for: show) {
+            sheetEpisode = list.episodes.first(where: { $0.overview != nil }) ?? list.episodes.first
+        }
+        let titan = (try? await Catalog.search("Attack on Titan", in: .hianime))?.first { Anime.matchKey($0.title) == "attack on titan" }
 
         func screen<Content: View>(_ content: Content) -> AnyView {
             AnyView(NavigationStack { content.browseDestinations() }
@@ -47,6 +53,18 @@ struct LayoutSnapshotTests {
             await Snapshots.render(screen(CategoryGridView(category: .mostPopular)), size: size, name: "category", settle: settle)
             if let show {
                 await Snapshots.render(screen(AnimeDetailView(anime: show)), size: size, name: "detail", settle: settle + .seconds(2))
+                // a show with many seasons, movies and specials
+                if let titan = titan {
+                    await Snapshots.render(screen(AnimeDetailView(anime: titan)), size: size, name: "detail-seasons", settle: .seconds(4))
+                }
+                // the sheet an episode opens
+                if let episode = sheetEpisode {
+                    await Snapshots.render(EpisodeSheet(episode: episode, show: show, mode: .sub,
+                                                        progress: EpisodeProgress(position: 600, duration: 1420), download: nil,
+                                                        onPlay: {}, onDownload: {})
+                                               .environment(history).environment(browse).environment(downloads),
+                                           size: size, name: "episode-sheet", settle: .seconds(3))
+                }
             }
             await Snapshots.render(screen(LibraryView()), size: size, name: "library", settle: .seconds(5))
             await Snapshots.render(screen(SearchView()), size: size, name: "search", settle: .seconds(1))

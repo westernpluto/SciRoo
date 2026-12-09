@@ -19,6 +19,11 @@ struct AnimeDetailView: View {
     /// The source the episodes came from, and the one picked by hand (nil: preferred first).
     @State private var episodeSource: Source?
     @State private var chosenSource: Source?
+    /// Synopsis, stats and seasons (AniList).
+    @State private var info: ShowInfo?
+    /// The episode whose sheet is open, and one to play once it has closed.
+    @State private var selected: Episode?
+    @State private var pendingPlay: Episode?
     @AppStorage(Prefs.preferredSource) private var preferredSource: Source = .hianime
     @Environment(\.isWideLayout) private var isWide
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -85,6 +90,25 @@ struct AnimeDetailView: View {
                 else { return }
                 await PreparedAssets.prepare(info)
             }
+            .task(id: anime.id) {
+                if let malID = show.malID, let kept = ShowInfoProvider.cached(malID: malID) { info = kept }
+                if let fetched = await Catalog.showInfo(for: show) { info = fetched }
+            }
+            .sheet(item: $selected, onDismiss: {
+                if let episode = pendingPlay {
+                    pendingPlay = nil
+                    play(episode)
+                }
+            }) { episode in
+                EpisodeSheet(episode: episode, show: show, fallbackArt: info?.banner, mode: mode,
+                             progress: history.progress(for: anime, episode: episode),
+                             download: downloads.item(show, episode, mode),
+                             onPlay: {
+                                 pendingPlay = episode
+                                 selected = nil
+                             },
+                             onDownload: { downloads.download(episode, of: show, mode: mode) })
+            }
             .fullScreenCover(item: $playerRequest) { request in
                 PlayerScreen(request: request, history: history)
             }
@@ -106,33 +130,53 @@ struct AnimeDetailView: View {
             }
         } else {
             FoldAwareEpisodeGrid(anime: show, episodes: orderedEpisodes, lastWatched: entry?.lastEpisode,
-                                 mode: mode, backdrop: show.poster, onSelect: play) {
+                                 mode: mode, backdrop: info?.banner ?? show.poster,
+                                 onSelect: { selected = $0 }, onPlay: play) {
                 header
             }
             .refreshable { await load(fresh: true) }
         }
     }
 
-    /// Poster, title and one line of detail, then Play and the audio choice. Unfolded, a larger
-    /// poster with everything beside it; folded, the same stacked for a narrow screen.
+    /// Poster, title, stats and the source, then Play and the audio choice; then the genres,
+    /// the synopsis and the franchise's seasons, movies and specials. Unfolded, a larger poster
+    /// with everything beside it; folded, the same stacked for a narrow screen.
     private var header: some View {
         let posterWidth: CGFloat = isWide ? 150 : 108
-        return VStack(alignment: .leading, spacing: 18) {
+        return VStack(alignment: .leading, spacing: 20) {
             HStack(alignment: isWide ? .center : .bottom, spacing: isWide ? 24 : 16) {
-                PosterImage(anime: show, cornerRadius: 14)
+                PosterImage(anime: show, url: show.poster ?? info?.cover, cornerRadius: 14)
                     .frame(width: posterWidth, height: posterWidth * 1.5)
-                    .shadow(color: .black.opacity(0.25), radius: 12, y: 6)
+                    .shadow(color: .black.opacity(0.3), radius: 14, y: 8)
                 VStack(alignment: .leading, spacing: 8) {
                     Text(anime.title)
                         .font(isWide ? Font.title.bold() : Font.title2.bold())
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? 6 : 3)
+                    if let info { ShowStatsLine(info: info) }
                     details
                     if let upcoming = Catalog.upcomingEpisode(for: show) { upcomingLine(upcoming) }
                     if isWide { actions.padding(.top, 8) }
                 }
             }
             if !isWide { actions }
+            if let info {
+                VStack(alignment: .leading, spacing: 14) {
+                    if !info.genres.isEmpty { GenreTags(genres: info.genres) }
+                    if let synopsis = info.synopsis { SynopsisText(text: synopsis) }
+                }
+                .frame(maxWidth: 720, alignment: .leading)
+                if info.seasons.count > 1 {
+                    FranchiseRow(title: "Seasons", entries: info.seasons, currentMALID: info.malID, numbered: true)
+                }
+                if !info.related.isEmpty {
+                    FranchiseRow(title: "Movies & Specials", entries: info.related, currentMALID: info.malID)
+                }
+            }
+            Text("Episodes")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
         }
+        .animation(.smooth, value: info?.anilistID)
     }
 
     /// "28 episodes · HiAnime", where the source opens a menu to switch.

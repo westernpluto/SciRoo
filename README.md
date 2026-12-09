@@ -45,6 +45,11 @@ The source lists two apps:
   shows a challenge, "Verify in Browser" clears it once, and the clearance cookie is shared with the scraper.
 - **Resilient to site moves**: hianime.at now redirects to hianime.fm. The app follows such a move
   once and remembers it, and Settings → Connection → Site lets you set the address by hand.
+- **Show pages** with the synopsis and stats near the top (score, format, season, status,
+  studio, genres, from AniList), the franchise's **seasons** in order with the current one
+  marked (tap one to open it, no separate search), and its movies and specials. **Tapping an
+  episode** opens a sheet with its still, a play button, its title, air date, runtime, rating and
+  a short description, and Download.
 - **Episode lists from the anime databases**, not the streaming sites: a show's episodes come
   from its entry in ani.zip (AniDB, TVDB and AniList, by MAL id), with titles, air dates and
   when the next one airs, so a source that's missing a stretch (AnimeHeaven has One Piece 1–130

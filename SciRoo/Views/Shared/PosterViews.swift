@@ -185,6 +185,8 @@ struct SectionTitle: View {
 /// Where a tab's navigation stack can go.
 nonisolated enum BrowseRoute: Hashable, Sendable {
     case anime(Anime)
+    /// Another season (or movie) of a show, from its seasons row.
+    case season(ShowInfo.Entry)
     case category(BrowseCategory)
     case genres
 }
@@ -197,6 +199,9 @@ extension View {
             case .anime(let anime):
                 AnimeDetailView(anime: anime)
                     .id(anime.id)
+            case .season(let entry):
+                SeasonDestination(entry: entry)
+                    .id(entry.id)
             case .category(let category):
                 CategoryGridView(category: category)
                     .id(category.id)

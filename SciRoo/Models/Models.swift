@@ -182,6 +182,12 @@ nonisolated struct Episode: Identifiable, Hashable, Codable, Sendable {
     /// `YYYY-MM-DD`, as the guide gives it.
     var airDate: String? = nil
     var thumbnail: URL? = nil
+    /// A line or two about the episode.
+    var overview: String? = nil
+    /// Minutes.
+    var runtime: Int? = nil
+    /// Out of 10.
+    var rating: Double? = nil
 
     /// Listed by the episode guide but by no source yet: plays by its number (the MAL-keyed
     /// player, or another source's episode with that number).

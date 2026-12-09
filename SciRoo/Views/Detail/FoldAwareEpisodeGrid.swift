@@ -79,7 +79,10 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
     let anime: Anime
     let episodes: [Episode]
     let lastWatched: String?
+    /// A tap: the episode's sheet.
     let onSelect: (Episode) -> Void
+    /// Play from the long-press menu (straight away).
+    var onPlay: ((Episode) -> Void)?
     /// The audio mode episodes play (and download) in.
     var mode: AudioMode = .sub
     /// Art shown blurred behind the top of the page.
@@ -96,7 +99,8 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
     private let foldGap: CGFloat = 12
 
     init(anime: Anime, episodes: [Episode], lastWatched: String?, mode: AudioMode = .sub, backdrop: URL? = nil,
-         onSelect: @escaping (Episode) -> Void, @ViewBuilder header: () -> Header) {
+         onSelect: @escaping (Episode) -> Void, onPlay: ((Episode) -> Void)? = nil, @ViewBuilder header: () -> Header) {
+        self.onPlay = onPlay
         self.anime = anime
         self.episodes = episodes
         self.lastWatched = lastWatched
@@ -127,7 +131,7 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
                         .buttonStyle(.plain)
                         .contextMenu {
                             if let title = episode.title { Text(title) }
-                            Button("Play", systemImage: "play") { onSelect(episode) }
+                            Button("Play", systemImage: "play") { (onPlay ?? onSelect)(episode) }
                             switch download?.state {
                             case nil:
                                 Button("Download", systemImage: "arrow.down.circle") {

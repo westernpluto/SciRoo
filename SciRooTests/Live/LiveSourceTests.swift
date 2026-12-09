@@ -248,6 +248,41 @@ struct LiveCombinedTests {
         try await step(area, "and plays", { try await Playability.verify(info) }, detail: { $0 })
     }
 
+    /// Show info and the franchise's seasons from AniList, and opening another season.
+    @Test func seasonsAndInfo() async throws {
+        let area = "Show info"
+        let titan = try await step(area, "Attack on Titan: info and seasons") {
+            guard let info = await ShowInfoProvider.info(malID: 16498) else { throw LiveFailure("no info") }
+            guard info.seasons.count >= 4 else { throw LiveFailure("only \(info.seasons.count) seasons") }
+            return info
+        } detail: { info in
+            "★\(info.score ?? 0) \(info.formatLabel ?? "") \(info.seasonLabel ?? ""), \(info.studios.first ?? ""), \(info.genres.count) genres; seasons: "
+                + info.seasons.map { "\($0.title) (\($0.year.map(String.init) ?? "?"))" }.joined(separator: " → ")
+                + "; \(info.related.count) movies/specials"
+        }
+        let years = titan.seasons.compactMap(\.year)
+        #expect(years == years.sorted())
+        #expect(titan.synopsis?.isEmpty == false)
+
+        let frieren = try await step(area, "Frieren: seasons") {
+            guard let info = await ShowInfoProvider.info(malID: Live.malID), info.seasons.count >= 2 else { throw LiveFailure("no second season") }
+            return info
+        } detail: { info in info.seasons.map(\.title).joined(separator: " → ") }
+        let second = try #require(frieren.seasons.first { $0.malID != Live.malID })
+        let found = try await step(area, "open \(second.title) from the seasons row") {
+            guard let show = await Catalog.findShow(second) else { throw LiveFailure("not found on any source") }
+            return show
+        } detail: { "\($0.title) on \($0.source.name) [\($0.id)], mal \($0.malID.map(String.init) ?? "–")" }
+        #expect(found.malID == second.malID)
+        try await step(area, "its episodes, with descriptions") {
+            let list = try await Catalog.episodes(for: found, fresh: true)
+            guard !list.episodes.isEmpty else { throw LiveFailure("no episodes") }
+            return list
+        } detail: { list in
+            "\(list.episodes.count) episodes; ep 1 “\(list.episodes.first?.title ?? "")”: \(list.episodes.first?.overview?.prefix(80) ?? "no description")"
+        }
+    }
+
     /// How many requests each flow takes (and how long): fewer requests is the surest speed-up.
     @Test func requestBudgets() async throws {
         let area = "Requests"

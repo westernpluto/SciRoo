@@ -14,6 +14,11 @@ nonisolated enum EpisodeGuide {
         /// `YYYY-MM-DD`.
         var airDate: String?
         var image: URL?
+        var overview: String? = nil
+        /// Minutes.
+        var runtime: Int? = nil
+        /// Out of 10.
+        var rating: Double? = nil
     }
 
     nonisolated struct Guide: Codable, Sendable {
@@ -86,7 +91,19 @@ nonisolated enum EpisodeGuide {
                 .first { !$0.isEmpty }
             let airDate = (episode["airDate"] as? String ?? episode["airdate"] as? String).map { String($0.prefix(10)) }
             let image = (episode["image"] as? String).flatMap { URL(string: $0) }
-            entries.append(Entry(number: number, title: title, airDate: airDate?.isEmpty == false ? airDate : nil, image: image))
+            // "overview", else "summary" without its "Source: Crunchyroll" line
+            let overview = ((episode["overview"] as? String) ?? (episode["summary"] as? String))
+                .map { text in
+                    text.components(separatedBy: "\n").filter { !$0.lowercased().hasPrefix("source:") }
+                        .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                .flatMap { $0.isEmpty ? nil : $0 }
+            let runtime = (episode["runtime"] as? Int) ?? (episode["runtime"] as? String).flatMap { Int($0) }
+                ?? (episode["length"] as? Int) ?? (episode["length"] as? String).flatMap { Int($0) }
+            let rating = (episode["rating"] as? Double) ?? (episode["rating"] as? String).flatMap { Double($0) }
+            entries.append(Entry(number: number, title: title, airDate: airDate?.isEmpty == false ? airDate : nil, image: image,
+                                 overview: overview, runtime: runtime.flatMap { $0 > 0 ? $0 : nil },
+                                 rating: rating.flatMap { $0 > 0 ? $0 : nil }))
         }
         guard !entries.isEmpty else { return nil }
         let mappings = root["mappings"] as? [String: Any]
@@ -128,6 +145,9 @@ nonisolated enum EpisodeGuide {
             episode.title = entry.title
             episode.airDate = entry.airDate
             episode.thumbnail = entry.image
+            episode.overview = entry.overview
+            episode.runtime = entry.runtime
+            episode.rating = entry.rating
             combined.append(episode)
         }
         // a source that's ahead of the guide (an episode out today) keeps it

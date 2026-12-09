@@ -172,6 +172,46 @@ nonisolated enum Catalog {
         return (malID, guide)
     }
 
+    // MARK: Show info and seasons
+
+    /// Synopsis, stats and the franchise's seasons, from AniList by the show's MAL id.
+    @concurrent
+    static func showInfo(for anime: Anime) async -> ShowInfo? {
+        var malID = anime.malID ?? MALIDMemo.shared.malID(for: anime.id)
+        if malID == nil { malID = await MALLookup.malID(for: anime) }
+        guard let malID else { return nil }
+        MALIDMemo.shared.store(malID, for: anime.id)
+        return await ShowInfoProvider.info(malID: malID)
+    }
+
+    /// Another season (or a movie) of a show, as a source lists it: searched by its titles on
+    /// each source in turn and matched exactly (by MAL id where the source gives one, else by
+    /// title), with its MAL id, so its episode guide and the MAL-keyed player work at once.
+    @concurrent
+    static func findShow(_ entry: ShowInfo.Entry) async -> Anime? {
+        let keys = Set(([entry.title] + entry.altTitles).map(Anime.matchKey).filter { !$0.isEmpty })
+        let queries = Array(([entry.title] + entry.altTitles).prefix(2))
+        let attempts: [@Sendable () async throws -> Anime?] = order(for: Anime(id: "", title: entry.title), preferring: preferredSource)
+            .map { source in
+                { @Sendable in
+                    for query in queries {
+                        let results = try await search(query, in: source)
+                        let match = results.first { entry.malID != nil && $0.malID == entry.malID }
+                            ?? results.first { !$0.matchKeys.isDisjoint(with: keys) }
+                        if var match {
+                            if match.malID == nil { match.malID = entry.malID }
+                            if match.poster == nil { match.poster = entry.cover }
+                            return match
+                        }
+                    }
+                    return nil
+                }
+            }
+        let found = await firstSuccess(attempts, stagger: hedgeDelay, preferenceGrace: preferenceGrace).value
+        if let found, let malID = found.malID { MALIDMemo.shared.store(malID, for: found.id) }
+        return found
+    }
+
     /// The next episode to air, from the guide (if it's been fetched for this show).
     static func upcomingEpisode(for anime: Anime) -> EpisodeGuide.Entry? {
         guard let malID = anime.malID ?? MALIDMemo.shared.malID(for: anime.id),
