@@ -16,7 +16,8 @@ nonisolated enum Catalog {
 
     @concurrent
     static func search(_ query: String, in source: Source) async throws -> [Anime] {
-        let key = "\(source.rawValue)|\(query.lowercased())"
+        // "Frieren", "frieren " and "FRIEREN" are the same search
+        let key = "\(source.rawValue)|\(query.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " "))"
         if let kept = searches.value(for: key) { return kept }
         let results = try await searchUncached(query, in: source)
         // an empty answer may be a blocked page read as "no results": ask again next time
