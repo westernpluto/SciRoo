@@ -54,10 +54,13 @@ struct ShowPage: View {
     @Environment(\.isWideLayout) private var isWide
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    /// Links learned while loading, plus whatever history knows (artwork, MAL id, links).
+    /// Links learned while loading, plus whatever history knows (artwork, MAL id, links), shown
+    /// with the series' cover when it's one of its seasons (so history, downloads and the player
+    /// carry it too).
     private var show: Anime {
         var show = learned ?? anime
         if let saved = entry?.anime { show.merge(saved) }
+        if info?.isSeason == true, let cover = info?.showCover { show.poster = cover }
         return show
     }
     private var activeSource: Source { episodeSource ?? chosenSource ?? show.source }
@@ -129,6 +132,8 @@ struct ShowPage: View {
             .task(id: anime.id) {
                 if let malID = show.malID, let kept = ShowInfoProvider.cached(malID: malID) { info = kept }
                 if let fetched = await Catalog.showInfo(for: show) { info = fetched }
+                // listed in Continue Watching and the Library with the series' cover too
+                if let info, info.isSeason, let cover = info.showCover, entry != nil { history.setPoster(cover, for: anime) }
             }
             .sheet(item: $selected, onDismiss: {
                 if let episode = pendingPlay {
@@ -168,7 +173,7 @@ struct ShowPage: View {
                                    description: Text("No source lists any episodes for this title yet."))
         default:
             FoldAwareEpisodeGrid(anime: show, episodes: isFeature ? [] : orderedEpisodes, lastWatched: entry?.lastEpisode,
-                                 mode: mode, backdrop: info?.banner ?? show.poster ?? carried?.banner,
+                                 mode: mode, backdrop: info?.showBanner ?? show.poster ?? carried?.showBanner,
                                  onSelect: { selected = $0 }, onPlay: play) {
                 header
             }
@@ -379,7 +384,9 @@ struct ShowPage: View {
         Task {
             let found = await SeasonFinder.find(entry, in: history)
             opening = nil
-            if let found {
+            if var found {
+                // a season opens with the series' cover at once (its page would switch to it anyway)
+                if entry.isSeason, let cover = (info ?? carried)?.seriesCover { found.poster = cover }
                 onSwitch(found, info ?? carried)
             } else {
                 missing = entry

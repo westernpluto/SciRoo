@@ -18,8 +18,11 @@ nonisolated struct ShowInfo: Codable, Hashable, Sendable {
         var year: Int?
         var month: Int?
         var episodes: Int?
+        /// Its cover, card-sized; `poster` is the same, larger.
         var cover: URL?
         var status: String?
+        var poster: URL?
+        var banner: URL?
         var id: Int { anilistID }
 
         var isSeason: Bool { ["TV", "TV_SHORT", "ONA"].contains(format ?? "") }
@@ -54,9 +57,33 @@ nonisolated struct ShowInfo: Codable, Hashable, Sendable {
     var seasons: [Entry] = []
     /// Its movies, OVAs and specials in order.
     var related: [Entry] = []
+    /// The series' own art: its first season's (see `applySeriesArt`).
+    var seriesCover: URL?
+    var seriesBanner: URL?
     var fetched: Date = .now
 
     var formatLabel: String? { Self.formatLabel(format) }
+
+    /// A TV season (TV, TV short or ONA), not a movie or special.
+    var isSeason: Bool { ["TV", "TV_SHORT", "ONA"].contains(format ?? "") }
+
+    /// The cover the show is shown with: the series' for any of its seasons, so every season looks
+    /// the same in lists and on its page; a movie's or special's own.
+    var showCover: URL? { isSeason ? (seriesCover ?? cover) : cover }
+    var showBanner: URL? { isSeason ? (seriesBanner ?? banner) : banner }
+
+    /// Takes the series' art from its first season (its first TV season, if it has one).
+    static func applySeriesArt(to info: inout ShowInfo) {
+        guard let first = info.seasons.first(where: { $0.format == "TV" }) ?? info.seasons.first,
+              first.anilistID != info.anilistID
+        else {
+            info.seriesCover = info.cover
+            info.seriesBanner = info.banner
+            return
+        }
+        info.seriesCover = first.poster ?? first.cover
+        info.seriesBanner = first.banner
+    }
 
     /// Not out yet: AniList says so and its start date (where known) is still to come. A
     /// source can list a placeholder episode for it; there's nothing to play.
@@ -128,7 +155,7 @@ nonisolated enum ShowInfoProvider {
     @concurrent
     static func info(malID: Int) async -> ShowInfo? {
         if let kept = memory.value(for: String(malID)) { return kept }
-        let file = AppFolders.caches.appending(path: "shows/v2/\(malID).json")
+        let file = AppFolders.caches.appending(path: "shows/v3/\(malID).json")
         if let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(ShowInfo.self, from: data),
            Date.now.timeIntervalSince(saved.fetched) < lifetime {
             memory.store(saved, for: String(malID))
@@ -140,6 +167,7 @@ nonisolated enum ShowInfoProvider {
         let franchise = await franchise(from: data)
         info.seasons = franchise.filter(\.isSeason)
         info.related = franchise.filter { !$0.isSeason && $0.format != "MUSIC" }
+        ShowInfo.applySeriesArt(to: &info)
         memory.store(info, for: String(malID))
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONEncoder().encode(info).write(to: file, options: .atomic)
@@ -231,7 +259,9 @@ nonisolated enum ShowInfoProvider {
                               format: media["format"] as? String, year: start?["year"] as? Int, month: start?["month"] as? Int,
                               episodes: media["episodes"] as? Int,
                               cover: ((cover?["large"] ?? cover?["medium"]) as? String).flatMap { URL(string: $0) },
-                              status: media["status"] as? String)
+                              status: media["status"] as? String,
+                              poster: ((cover?["extraLarge"] ?? cover?["large"]) as? String).flatMap { URL(string: $0) },
+                              banner: (media["bannerImage"] as? String).flatMap { URL(string: $0) })
     }
 
     /// AniList descriptions carry `<br>`, `<i>` and a "(Source: …)" line: plain paragraphs.
@@ -263,7 +293,7 @@ nonisolated enum ShowInfoProvider {
 
     // MARK: Requests
 
-    static let nodeFields = "id idMal type format status episodes title { english romaji } synonyms startDate { year month } coverImage { large } relations { edges { relationType node { id type } } }"
+    static let nodeFields = "id idMal type format status episodes title { english romaji } synonyms startDate { year month } coverImage { extraLarge large } bannerImage relations { edges { relationType node { id type } } }"
     static let detailFields = "id idMal type format status episodes season seasonYear duration averageScore meanScore genres description(asHtml: false) bannerImage title { english romaji } synonyms startDate { year month day } studios(isMain: true) { nodes { name } } coverImage { extraLarge large color } relations { edges { relationType node { id type } } }"
 
     /// One AniList GraphQL request; text from the user (a search) goes in `variables`, never

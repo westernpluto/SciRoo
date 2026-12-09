@@ -55,6 +55,15 @@ final class HistoryStore {
     }
 
     /// Remembers the source you picked for a show you've watched.
+    /// The cover a show is listed with (a series' own, the same for every season).
+    func setPoster(_ poster: URL, for anime: Anime) {
+        guard let index = entries.firstIndex(where: { $0.anime.id == anime.id }),
+              entries[index].anime.poster != poster
+        else { return }
+        entries[index].anime.poster = poster
+        scheduleSave()
+    }
+
     func setChosenSource(_ source: Source?, for anime: Anime) {
         guard let index = entries.firstIndex(where: { $0.anime.id == anime.id }),
               entries[index].chosenSource != source

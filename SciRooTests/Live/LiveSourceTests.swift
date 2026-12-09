@@ -311,6 +311,17 @@ struct LiveCombinedTests {
             hits.map { "\($0.face.title) (\($0.members.count) shows\($0.summary.map { ": " + $0 } ?? ""))" }.joined(separator: "; ")
         }
         #expect(hits.first?.face.title == "The Eminence in Shadow")
+        try await step(area, "one cover for the series") {
+            guard let first = await ShowInfoProvider.info(malID: 48316), let second = await ShowInfoProvider.info(malID: 54595)
+            else { throw LiveFailure("no info") }
+            guard second.showCover == first.showCover, first.showCover != nil else {
+                throw LiveFailure("season 2 shows \(second.showCover?.lastPathComponent ?? "none"), season 1 \(first.showCover?.lastPathComponent ?? "none")")
+            }
+            guard hits.first?.face.poster == first.showCover else {
+                throw LiveFailure("the search result shows \(hits.first?.face.poster?.lastPathComponent ?? "none")")
+            }
+            return first.showCover
+        } detail: { "every season and the search result: \($0?.lastPathComponent ?? "")" }
         try await step(area, "Lost Echoes isn't out: nothing to play") {
             guard let info = await ShowInfoProvider.info(malID: 57584) else { throw LiveFailure("no info") }
             // released by the time this runs: nothing to check

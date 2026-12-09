@@ -8,11 +8,11 @@ struct SeriesGroupingTests {
     /// in one sequel chain, and a shorts series linked to it only as a side story.
     static let anilist = Data(#"""
     {"data":{"Page":{"media":[
-     {"id":130298,"idMal":48316,"format":"TV","title":{"english":"The Eminence in Shadow","romaji":"Kage no Jitsuryokusha ni Naritakute!"},"synonyms":[],"startDate":{"year":2022,"month":10,"day":5},
+     {"id":130298,"idMal":48316,"format":"TV","title":{"english":"The Eminence in Shadow","romaji":"Kage no Jitsuryokusha ni Naritakute!"},"synonyms":[],"startDate":{"year":2022,"month":10,"day":5},"coverImage":{"extraLarge":"https://img.anili.st/s1.jpg","large":"https://img.anili.st/s1-small.jpg"},
       "relations":{"edges":[{"relationType":"ADAPTATION","node":{"id":108428,"type":"MANGA"}},{"relationType":"SIDE_STORY","node":{"id":156001,"type":"ANIME"}},{"relationType":"SEQUEL","node":{"id":161964,"type":"ANIME"}}]}},
-     {"id":161964,"idMal":54595,"format":"TV","title":{"english":"The Eminence in Shadow Season 2","romaji":"Kage no Jitsuryokusha ni Naritakute! 2nd Season"},"synonyms":[],"startDate":{"year":2023,"month":10,"day":4},
+     {"id":161964,"idMal":54595,"format":"TV","title":{"english":"The Eminence in Shadow Season 2","romaji":"Kage no Jitsuryokusha ni Naritakute! 2nd Season"},"synonyms":[],"startDate":{"year":2023,"month":10,"day":4},"coverImage":{"extraLarge":"https://img.anili.st/s2.jpg"},
       "relations":{"edges":[{"relationType":"PREQUEL","node":{"id":130298,"type":"ANIME"}},{"relationType":"SEQUEL","node":{"id":171952,"type":"ANIME"}}]}},
-     {"id":171952,"idMal":57584,"format":"MOVIE","title":{"english":"The Eminence in Shadow: Lost Echoes","romaji":"Kage no Jitsuryokusha ni Naritakute! Movie: Zankyou-hen"},"synonyms":[],"startDate":{"year":2027,"month":5,"day":null},
+     {"id":171952,"idMal":57584,"format":"MOVIE","title":{"english":"The Eminence in Shadow: Lost Echoes","romaji":"Kage no Jitsuryokusha ni Naritakute! Movie: Zankyou-hen"},"synonyms":[],"startDate":{"year":2027,"month":5,"day":null},"coverImage":{"extraLarge":"https://img.anili.st/movie.jpg"},
       "relations":{"edges":[{"relationType":"PREQUEL","node":{"id":161964,"type":"ANIME"}}]}},
      {"id":156001,"idMal":53406,"format":"ONA","title":{"english":"Em-Shade! Shorts","romaji":"Kage no Jitsuryokusha ni Naritakute! Mini"},"synonyms":[],"startDate":{"year":2022,"month":10,"day":26},
       "relations":{"edges":[{"relationType":"PARENT","node":{"id":130298,"type":"ANIME"}},{"relationType":"SEQUEL","node":{"id":169929,"type":"ANIME"}}]}},
@@ -89,6 +89,22 @@ struct SeriesGroupingTests {
         #expect(hits.map(\.face.title) == ["The Eminence in Shadow"])
         let unknown = SeriesGrouping.group(results, index: Self.index, query: "kage jitsuryokusha")
         #expect(unknown.map(\.face.title) == ["The Eminence in Shadow"]) // AniList's romaji names it
+    }
+
+    /// Every season of a series shows the series' cover (its first season's, from AniList), the
+    /// same as its page; a movie keeps its own.
+    @Test func oneCoverForTheSeries() {
+        let s1 = URL(string: "https://img.anili.st/s1.jpg")
+        let watchingS2 = SeriesGrouping.group(Self.results, index: Self.index, query: "eminence in shadow") { anime in
+            anime.id == "the-eminence-in-shadow-season-2-553" ? 0 : nil
+        }
+        #expect(watchingS2.first?.face.poster == s1)
+        #expect(watchingS2.first?.anime.poster == s1) // its page opens with it too
+        let second = SeriesGrouping.group(Self.results, index: Self.index, query: "eminence in shadow season 2")
+        #expect(second.first?.face.poster == s1)
+        let movie = SeriesGrouping.group(Self.results, index: Self.index, query: "lost echoes")
+        #expect(movie.first?.face.poster == nil) // its own (none in this fixture), not the series'
+        #expect(Self.index.cover(of: 130298) == s1)
     }
 
     @Test func seasonLabels() {

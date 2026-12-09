@@ -270,7 +270,7 @@ nonisolated struct StreamInfo: Sendable {
 }
 
 nonisolated struct HistoryEntry: Codable, Identifiable, Hashable, Sendable {
-    let anime: Anime
+    var anime: Anime
     var lastEpisode: String
     var mode: AudioMode
     var updated: Date

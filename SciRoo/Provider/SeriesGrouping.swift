@@ -20,11 +20,19 @@ nonisolated struct SeriesIndex: Sendable, Equatable {
         let start: Int
         /// The series: the same for every show sequels and prequels connect.
         var series: Int
+        var cover: URL? = nil
 
         var isSeason: Bool { ["TV", "TV_SHORT", "ONA"].contains(format ?? "") }
     }
 
     var shows: [Show]
+
+    /// A series' cover: its first season's (its first TV season, if it has one), as on its page.
+    func cover(of series: Int) -> URL? {
+        let seasons = shows.filter { $0.series == series && $0.isSeason }
+        let first = seasons.filter { $0.format == "TV" }.min { $0.start < $1.start } ?? seasons.min { $0.start < $1.start }
+        return first?.cover
+    }
 
     /// The show a search result is: by MAL id when the source gave one, else by a shared title
     /// (its own title before its other names, which can be shared), never one whose MAL id
@@ -81,7 +89,7 @@ nonisolated enum SeriesGrouping {
         return index
     }
 
-    static let searchQuery = "query ($search: String) { Page(perPage: 25) { media(search: $search, type: ANIME, sort: SEARCH_MATCH) { id idMal format title { english romaji } synonyms startDate { year month day } relations { edges { relationType node { id type } } } } } }"
+    static let searchQuery = "query ($search: String) { Page(perPage: 25) { media(search: $search, type: ANIME, sort: SEARCH_MATCH) { id idMal format title { english romaji } synonyms startDate { year month day } coverImage { extraLarge large } relations { edges { relationType node { id type } } } } } }"
 
     private static let cache = TimedCache<SeriesIndex>(lifetime: 600, limit: 40)
 
@@ -113,11 +121,13 @@ nonisolated enum SeriesGrouping {
             let names = [titles?["english"], titles?["romaji"]].compactMap { $0 as? String }
                 + (object["synonyms"] as? [String] ?? [])
             let start = object["startDate"] as? [String: Any]
+            let cover = object["coverImage"] as? [String: Any]
             let ymd = ((start?["year"] as? Int) ?? 9999) * 10000 + ((start?["month"] as? Int) ?? 99) * 100
                 + ((start?["day"] as? Int) ?? 99)
             shows.append(.init(anilistID: id, malID: object["idMal"] as? Int,
                                keys: Set(names.map(Anime.matchKey).filter { !$0.isEmpty }),
-                               format: object["format"] as? String, start: ymd, series: id))
+                               format: object["format"] as? String, start: ymd, series: id,
+                               cover: ((cover?["extraLarge"] ?? cover?["large"]) as? String).flatMap { URL(string: $0) }))
         }
         for index in shows.indices { shows[index].series = find(shows[index].anilistID) }
         return SeriesIndex(shows: shows)
@@ -193,9 +203,22 @@ nonisolated enum SeriesGrouping {
             ["dub", "dubbed", "sub", "subbed"].contains(Anime.matchKey(results[i].title).split(separator: " ").last.map(String.init) ?? "")
         }
 
+        /// The result with its series' cover when it's one of the series' seasons (a movie or
+        /// special keeps its own), the same cover its page and the other seasons show.
+        func dressed(_ i: Int) -> Anime {
+            var anime = results[i]
+            // one AniList doesn't know: a season unless its title says movie
+            let isSeason = shows[i]?.isSeason ?? (withoutMovieWord(Anime.matchKey(anime.title)) == nil)
+            guard let index, isSeason, let series = shows[i]?.series ?? seriesOf[find(i)],
+                  let cover = index.cover(of: series)
+            else { return anime }
+            anime.poster = cover
+            return anime
+        }
+
         return order.map { root in
             let members = groups[root] ?? [root]
-            guard members.count > 1 else { return SeriesHit(face: results[root]) }
+            guard members.count > 1 else { return SeriesHit(face: dressed(root)) }
             // of the shows holding every word searched for: what the search names exactly, else
             // the first season; and to open, the one of those watched last, if any
             let named = members.filter { fit($0) != nil }
@@ -208,7 +231,7 @@ nonisolated enum SeriesGrouping {
             }
             let face = best { _ in nil }
             let opens = best { watched(results[$0]) }
-            return SeriesHit(face: results[face], anime: results[opens], members: members.map { results[$0] },
+            return SeriesHit(face: dressed(face), anime: dressed(opens), members: members.map { results[$0] },
                              summary: summary(members.map { (results[$0], shows[$0]) }),
                              continues: opens == face ? nil : seasonLabel(results[opens], show: shows[opens]))
         }

@@ -98,4 +98,28 @@ struct ShowInfoTests {
         #expect(info.startMonth == 4)
         #expect(info.startDay == nil)
     }
+
+    /// A later season's page (and its listings) show the series' art: its first TV season's.
+    @Test func seasonsShareTheSeriesArt() {
+        let first = ShowInfo.Entry(anilistID: 1, malID: 10, title: "Show", format: "TV", year: 2020,
+                                   cover: URL(string: "https://x/1-small.jpg"), poster: URL(string: "https://x/1.jpg"),
+                                   banner: URL(string: "https://x/1-banner.jpg"))
+        let second = ShowInfo.Entry(anilistID: 2, malID: 20, title: "Show Season 2", format: "TV", year: 2022)
+        var season2 = ShowInfo(malID: 20, anilistID: 2, title: "Show Season 2", format: "TV",
+                               banner: URL(string: "https://x/2-banner.jpg"), cover: URL(string: "https://x/2.jpg"))
+        season2.seasons = [first, second]
+        ShowInfo.applySeriesArt(to: &season2)
+        #expect(season2.showCover == URL(string: "https://x/1.jpg"))
+        #expect(season2.showBanner == URL(string: "https://x/1-banner.jpg"))
+
+        var season1 = ShowInfo(malID: 10, anilistID: 1, title: "Show", format: "TV", cover: URL(string: "https://x/1.jpg"))
+        season1.seasons = [first, second]
+        ShowInfo.applySeriesArt(to: &season1)
+        #expect(season1.showCover == URL(string: "https://x/1.jpg"))
+
+        var movie = ShowInfo(malID: 30, anilistID: 3, title: "Show: The Movie", format: "MOVIE", cover: URL(string: "https://x/3.jpg"))
+        movie.seasons = [first, second]
+        ShowInfo.applySeriesArt(to: &movie)
+        #expect(movie.showCover == URL(string: "https://x/3.jpg")) // a movie keeps its own
+    }
 }
