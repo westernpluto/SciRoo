@@ -127,9 +127,17 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
         return min(max(width * 0.68, 300), 460)
     }
 
+    /// A season's worth of episodes, most with a still, are cards; a long runner's (One Piece's
+    /// thousand) are compact tiles.
+    private var usesCards: Bool {
+        episodes.count <= 60 && episodes.filter { $0.thumbnail != nil }.count * 2 >= episodes.count
+    }
+
     var body: some View {
-        let metrics = FoldGridLayout.make(for: geometry, minCellWidth: minCellWidth, spacing: spacing,
-                                          margin: margin, foldGap: foldGap)
+        let cards = usesCards
+        let metrics = FoldGridLayout.make(for: geometry, minCellWidth: cards ? 190 : minCellWidth,
+                                          spacing: cards ? 14 : spacing, margin: margin, foldGap: foldGap,
+                                          maxColumns: cards ? 6 : 12)
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 header
@@ -137,14 +145,21 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
                     .padding(.horizontal, margin)
                     .padding(.top, hero == nil ? 0 : max(heroHeight - rise - 16 - overlap, 0))
 
-                LazyVGrid(columns: metrics.columns, spacing: spacing) {
+                LazyVGrid(columns: metrics.columns, spacing: cards ? 18 : spacing) {
                     ForEach(episodes, id: \.listID) { episode in
                         let download = downloads.item(anime, episode, mode)
                         Button { onSelect(episode) } label: {
-                            EpisodeCell(episode: episode,
-                                        progress: history.progress(for: anime, episode: episode),
-                                        isLastWatched: episode.number == lastWatched,
-                                        download: download)
+                            if cards {
+                                EpisodeCard(episode: episode,
+                                            progress: history.progress(for: anime, episode: episode),
+                                            isLastWatched: episode.number == lastWatched,
+                                            download: download, fallbackArt: hero ?? backdrop)
+                            } else {
+                                EpisodeCell(episode: episode,
+                                            progress: history.progress(for: anime, episode: episode),
+                                            isLastWatched: episode.number == lastWatched,
+                                            download: download)
+                            }
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
@@ -268,28 +283,7 @@ struct EpisodeCell: View {
                 }
             }
             .overlay(alignment: .topLeading) {
-                switch download?.state {
-                case .finished?:
-                    Image(systemName: "arrow.down.circle.fill")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .padding(5)
-                case .downloading?, .queued?:
-                    Circle()
-                        .trim(from: 0, to: max(download?.progress ?? 0, 0.04))
-                        .stroke(.tint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                        .background(Circle().stroke(.quaternary, lineWidth: 2))
-                        .frame(width: 10, height: 10)
-                        .padding(6)
-                case .failed?:
-                    Image(systemName: "exclamationmark.circle")
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
-                        .padding(5)
-                case nil:
-                    EmptyView()
-                }
+                EpisodeDownloadBadge(download: download)
             }
             .overlay {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -303,5 +297,122 @@ struct EpisodeCell: View {
                                  download?.state == .finished ? "Downloaded" : nil].compactMap { $0 }.joined(separator: ", "))
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("episode.\(episode.number)")
+    }
+}
+
+/// An episode's download, as a corner badge: done, how far along, or failed.
+struct EpisodeDownloadBadge: View {
+    var download: DownloadItem?
+    var onArt = false
+
+    var body: some View {
+        switch download?.state {
+        case .finished?:
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.caption2)
+                .foregroundStyle(onArt ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+                .padding(5)
+        case .downloading?, .queued?:
+            Circle()
+                .trim(from: 0, to: max(download?.progress ?? 0, 0.04))
+                .stroke(.tint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .background(Circle().stroke(.quaternary, lineWidth: 2))
+                .frame(width: 10, height: 10)
+                .padding(6)
+        case .failed?:
+            Image(systemName: "exclamationmark.circle")
+                .font(.caption2)
+                .foregroundStyle(.orange)
+                .padding(5)
+        case nil:
+            EmptyView()
+        }
+    }
+}
+
+/// An episode as a card: its still (with how far you've got), its number and title. For a
+/// season's worth of episodes; a long runner's are `EpisodeCell` tiles.
+struct EpisodeCard: View {
+    let episode: Episode
+    let progress: EpisodeProgress?
+    let isLastWatched: Bool
+    var download: DownloadItem?
+    /// Art for an episode without a still of its own (the show's background).
+    var fallbackArt: URL?
+
+    private var isFinished: Bool { progress?.isFinished ?? false }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            RemoteImage(url: episode.thumbnail ?? fallbackArt) {
+                Rectangle().fill(.fill.tertiary)
+            } failure: {
+                Rectangle().fill(.fill.tertiary)
+            }
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .overlay {
+                // no still of its own: the number, large, over the show's art
+                if episode.thumbnail == nil {
+                    ZStack {
+                        Color.black.opacity(0.35)
+                        Text(episode.number)
+                            .font(.title2.weight(.bold).monospacedDigit())
+                            .foregroundStyle(.white)
+                    }
+                } else if isFinished {
+                    Color.black.opacity(0.3) // watched: a little dimmer
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if let progress, progress.fraction > 0.02, !isFinished {
+                    GeometryReader { proxy in
+                        Capsule().fill(.white.opacity(0.35))
+                            .overlay(alignment: .leading) {
+                                Capsule().fill(.tint).frame(width: max(proxy.size.width * progress.fraction, 4))
+                            }
+                    }
+                    .frame(height: 3)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 7)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if isFinished {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.footnote)
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, .tint)
+                        .padding(6)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                EpisodeDownloadBadge(download: download, onArt: true)
+            }
+            .clipShape(.rect(cornerRadius: 10, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(isLastWatched ? Color.accentColor : .clear, lineWidth: 2.5)
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(episode.number)
+                    .font(.caption.weight(.heavy).monospacedDigit())
+                    .foregroundStyle(isLastWatched ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                Text(episode.title ?? "Episode \(episode.number)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(isFinished ? .secondary : .primary)
+                    .lineLimit(2, reservesSpace: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .contentShape(.rect)
+        .hoverEffect()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Episode \(episode.number)" + (episode.title.map { ", \($0)" } ?? ""))
+        .accessibilityValue([isFinished ? "Watched" : progress.map { "\(Int($0.fraction * 100)) percent watched" },
+                             download?.state == .finished ? "Downloaded" : nil].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("episode.\(episode.number)")
     }
 }
