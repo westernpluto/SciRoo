@@ -6,7 +6,7 @@ import Testing
 /// trimmed. If the site changes its markup, these show exactly which step broke.
 @Suite("live site shapes (captured 2026-12-06)")
 struct LiveShapeTests {
-    static let searchPage = #"""
+    nonisolated static let searchPage = #"""
 <div class="film_list-wrap">
     <div class="flw-item">
     <div class="film-poster">
@@ -45,7 +45,7 @@ struct LiveShapeTests {
 </div>
 """#
 
-    static let episodeList = #"""
+    nonisolated static let episodeList = #"""
 {"status":true,"totalItems":1,"html":"<div class=\"ss-list\">\n                                                            <a title=\"The Journey&#039;s End\"\n                       class=\"ssl-item ep-item\"\n                       data-number=\"1\"\n                       data-id=\"9227\"\n                       href=\"https:\/\/hianime.fm\/watch\/frieren-beyond-journeys-end-481?ep=9227\">\n                        <div class=\"ssli-order\">1<\/div>\n                        <div class=\"ssli-detail\">\n                            <div class=\"ep-name dynamic-name\"\n                                 data-jname=\"B\u014dken no Owari\"\n                                 title=\"The Journey&#039;s End\">\n                                The Journey&#039;s End\n                            <\/div>\n                        <\/div>\n                        <div class=\"ssli-btn\"><div class=\"btn btn-circle\"><i class=\"fas fa-play\"><\/i><\/div><\/div>\n                                                <div class=\"clearfix\"><\/div>\n                    <\/a>\n                                                            <a title=\"It Didn&#039;t Have to Be Magic...\"\n                       class=\"ssl-item ep-item\"\n                       data-number=\"2\"\n                       data-id=\"9228\"\n                       href=\"https:\/\/hianime.fm\/watch\/frieren-beyond-journeys-end-481?ep=9228\">\n                        <div class=\"ssli-order\">2<\/div>\n                        <div class=\"ssli-detail\">\n                            <div class=\"ep-name dynamic-name\"\n                                 data-jname=\"Betsuni Mah\u014d Janakutatte...\"\n                                 title=\"It Didn&#039;t Have to Be Magic...\">\n                                It Didn&#039;t Have to Be Magic...\n                            <\/div>\n                        <\/div>\n                        <div class=\"ssli-btn\"><div class=\"btn btn-circle\"><i class=\"fas fa-play\"><\/i><\/div><\/div>\n                                                <div class=\"clearfix\"><\/div>\n                    <\/a>\n                                                            <a title=\"Killing Magic\"\n                       class=\"ssl-item ep-item\"\n                       data-number=\"3\"\n                       data-id=\"9229\"\n                       href=\"https:\/\/hianime.fm\/watch\/frieren-beyond-journeys-end-481?ep=9229\">\n                        <div class=\"ssli-order\">3<\/div>\n                        <div class=\"ssli-detail\">\n                            <div class=\"ep-name dynamic-name\"\n                                 data-jname=\"Hito o Korosu Mah\u014d\"\n                                 title=\"Killing Magic\">\n                                Killing Magic\n                            <\/div>\n                        <\/div>\n                        <div class=\"ssli-btn\"><div class=\"btn btn-circle\"><i class=\"fas fa-play\"><\/i><\/div><\/div>\n                                                <div class=\"clearfix\"><\/div>\n                    <\/a><\/div>"}
 """#
 
@@ -173,20 +173,21 @@ struct SiteAddressTests {
     @Test func followsAMoveFromTheCurrentHostOnly() throws {
         for source in Source.allCases { SiteAddress.reset(source) }
         defer { for source in Source.allCases { SiteAddress.reset(source) } }
-        #expect(SiteAddress.currentHost(for: .hianime) == "hianime.at")
+        #expect(SiteAddress.currentHost(for: .hianime) == "hianime.fm")
         #expect(SiteAddress.currentHost(for: .miruro) == "miruro.cx")
 
         // a CDN redirect elsewhere doesn't move any source
         let cdn = try #require(URL(string: "https://cdn.example.com/a"))
         let otherCDN = try #require(URL(string: "https://cdn2.example.com/a"))
         SiteAddress.follow(from: cdn, to: otherCDN)
-        #expect(SiteAddress.currentHost(for: .hianime) == "hianime.at")
+        #expect(SiteAddress.currentHost(for: .hianime) == "hianime.fm")
 
-        let old = try #require(URL(string: "https://hianime.at/search?keyword=x"))
-        let moved = try #require(URL(string: "https://hianime.fm/search?keyword=x"))
+        // the site moving on again (as hianime.at did to hianime.fm)
+        let old = try #require(URL(string: "https://hianime.fm/search?keyword=x"))
+        let moved = try #require(URL(string: "https://hianime.example/search?keyword=x"))
         SiteAddress.follow(from: old, to: moved)
-        #expect(SiteAddress.current(for: .hianime).absoluteString == "https://hianime.fm")
-        #expect(HiAnime.base.host() == "hianime.fm")
+        #expect(SiteAddress.current(for: .hianime).absoluteString == "https://hianime.example")
+        #expect(HiAnime.base.host() == "hianime.example")
         // only the source that moved
         #expect(SiteAddress.currentHost(for: .miruro) == "miruro.cx")
 

@@ -1,0 +1,85 @@
+import Foundation
+
+/// One downloaded (or downloading) episode.
+nonisolated struct DownloadItem: Codable, Identifiable, Hashable, Sendable {
+    nonisolated enum Kind: String, Codable, Sendable { case hls, file }
+    nonisolated enum State: String, Codable, Sendable { case queued, downloading, finished, failed }
+
+    let id: String
+    var anime: Anime
+    var episode: Episode
+    var mode: AudioMode
+    var source: Source
+    var kind: Kind = .file
+    var state: State = .queued
+    var progress: Double = 0
+    var message: String?
+    /// HLS: the .movpkg's path relative to the home directory (the container moves between
+    /// installs, so absolute paths go stale); files: the name in the downloads folder.
+    var location: String?
+    var subtitleFile: String?
+    var skips: [AniSkip.Interval] = []
+    var bytes: Int64 = 0
+    var added: Date = .now
+
+    static func id(_ anime: Anime, _ number: String, _ mode: AudioMode) -> String {
+        "\(anime.id)#\(number)#\(mode.rawValue)"
+    }
+
+    var fileURL: URL? {
+        guard let location else { return nil }
+        switch kind {
+        case .hls: return URL(fileURLWithPath: NSHomeDirectory()).appending(path: location)
+        case .file: return DownloadPaths.folder.appending(path: location)
+        }
+    }
+
+    var subtitleURL: URL? { subtitleFile.map { DownloadPaths.folder.appending(path: $0) } }
+}
+
+nonisolated struct DownloadedShow: Identifiable, Sendable {
+    let anime: Anime
+    let items: [DownloadItem]
+    var id: String { anime.id }
+}
+
+nonisolated enum DownloadPaths {
+    /// Application Support/Downloads (backed up? no: excluded below; it's re-downloadable).
+    static var folder: URL { AppFolders.applicationSupport.appending(path: "Downloads") }
+    static var catalog: URL { AppFolders.applicationSupport.appending(path: "downloads.json") }
+
+    /// A file name for an item id ("frieren-481#3#sub" → "frieren-481_3_sub.mp4").
+    static func fileName(for id: String, extension ext: String) -> String {
+        let safe = String(id.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || $0 == "-" ? Character($0) : "_" })
+        return "\(safe).\(ext)"
+    }
+
+    /// Bytes in a file or a folder (an HLS download is a .movpkg folder).
+    static func size(of url: URL) -> Int64 {
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .isDirectoryKey]
+        if (try? url.resourceValues(forKeys: keys))?.isDirectory != true {
+            return Int64((try? url.resourceValues(forKeys: keys))?.fileSize ?? 0)
+        }
+        guard let files = FileManager.default.enumerator(at: url, includingPropertiesForKeys: Array(keys)) else { return 0 }
+        var total: Int64 = 0
+        for case let file as URL in files {
+            total += Int64((try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+        }
+        return total
+    }
+}
+
+/// How a download is made, decided from the stream (pure, covered by unit tests).
+nonisolated enum DownloadPlan {
+    /// The quality to download: the best at or under `preferred` (0: the best), else the lowest.
+    static func variant(_ variants: [StreamVariant], preferred: Int) -> StreamVariant? {
+        let sorted = variants.sorted { $0.height > $1.height }
+        guard preferred > 0 else { return sorted.first }
+        return sorted.first { $0.height > 0 && $0.height <= preferred } ?? sorted.last
+    }
+
+    static func isHLS(_ info: StreamInfo) -> Bool {
+        info.master.pathExtension.lowercased() == "m3u8" || info.master.absoluteString.contains(".m3u8")
+            || info.variants.contains { $0.url.pathExtension.lowercased() == "m3u8" }
+    }
+}

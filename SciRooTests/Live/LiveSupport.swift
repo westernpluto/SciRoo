@@ -1,6 +1,8 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking // URLSession on Linux
+#endif
 import Testing
-import UIKit
 @testable import SciRoo
 
 /// Live tests talk to the real sites and play real streams. They only run when `SCIROO_LIVE=1`
@@ -9,6 +11,16 @@ import UIKit
 nonisolated enum Live {
     static var environment: [String: String] { ProcessInfo.processInfo.environment }
     static var isEnabled: Bool { environment["SCIROO_LIVE"] == "1" }
+
+    /// Running behind an HTTPS proxy that only passes the usual ports (this repo's local Linux
+    /// runs; a phone or CI's simulator connect directly).
+    static var behindRestrictedProxy: Bool {
+        #if os(Linux)
+        return environment["HTTPS_PROXY"] != nil || environment["https_proxy"] != nil
+        #else
+        return false
+        #endif
+    }
 
     static var reportDirectory: URL? {
         guard let path = environment["SCIROO_REPORT_DIR"], !path.isEmpty else { return nil }
@@ -29,6 +41,11 @@ nonisolated enum Live {
                 return key.contains("frieren") && !key.contains("season") && !key.contains("mahou") && !key.contains("mini")
             }
     }
+}
+
+/// Something this machine can't check (not a failure of the app): recorded as ⚠️.
+nonisolated struct LiveKnownLimit: Error, CustomStringConvertible {
+    let description: String
 }
 
 nonisolated struct LiveFailure: Error, CustomStringConvertible {
@@ -115,6 +132,10 @@ func step<T>(_ area: String, _ name: String, cloudflareExpected: Bool = false, _
         LiveReport.shared.record(.init(area: area, step: name, ok: true, seconds: (clock.now - start).inSeconds,
                                        detail: "⚠️ Cloudflare's check from CI's address: can't be judged here"))
         throw ProviderError.cloudflare
+    } catch let limit as LiveKnownLimit {
+        LiveReport.shared.record(.init(area: area, step: name, ok: true, seconds: (clock.now - start).inSeconds,
+                                       detail: "⚠️ \(limit.description)"))
+        throw limit
     } catch {
         LiveReport.shared.record(.init(area: area, step: name, ok: false, seconds: (clock.now - start).inSeconds,
                                        detail: String(describing: error)))
@@ -144,7 +165,14 @@ nonisolated enum Playability {
     static func verify(_ info: StreamInfo) async throws -> String {
         let headers = info.httpHeaders
         if !info.master.absoluteString.lowercased().contains(".m3u8") {
-            let (bytes, status, type) = try await firstBytes(of: info.master, headers: headers)
+            let bytes: Int, status: Int, type: String
+            do {
+                (bytes, status, type) = try await firstBytes(of: info.master, headers: headers)
+            } catch where Live.behindRestrictedProxy && info.source == .animegg {
+                // AnimeGG's /play redirects to a video host on port 8161, which a proxy that
+                // only passes HTTPS on 443 (like the one these tests run behind locally) refuses
+                throw LiveKnownLimit(description: "AnimeGG's video host (port 8161) isn't reachable through this machine's proxy: \(error.localizedDescription)")
+            }
             guard (200..<300).contains(status), bytes >= 1024 else {
                 throw LiveFailure("file: HTTP \(status), \(bytes) bytes")
             }

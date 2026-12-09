@@ -1,6 +1,8 @@
 import Foundation
 import Testing
+#if canImport(UIKit)
 import UIKit
+#endif
 @testable import SciRoo
 
 @Suite("Timed cache")
@@ -40,7 +42,7 @@ struct TimedCacheTests {
 }
 
 @Suite("Parallel fallback")
-struct FirstSuccessTests {
+nonisolated struct FirstSuccessTests {
     struct Failure: Error {}
 
     @Test func earlierAttemptWinsEvenWhenSlower() async {
@@ -123,6 +125,7 @@ struct FastMergeTests {
     }
 }
 
+#if canImport(UIKit)
 @Suite("Image sizes")
 struct ImageBucketTests {
     @Test func sizesSnapToSteps() {
@@ -145,6 +148,7 @@ struct ImageBucketTests {
         #expect(ImagePipeline.downsample(Data("not an image".utf8), maxPixels: 160) == nil)
     }
 }
+#endif
 
 /// Records which attempts started, and when.
 private actor StartLog {
@@ -159,8 +163,9 @@ private actor StartLog {
     }
 }
 
+// timing-sensitive: off the main actor, which other tests may keep busy
 @Suite("Hedged fallback")
-struct HedgedFallbackTests {
+nonisolated struct HedgedFallbackTests {
     struct Failure: Error {}
 
     @Test func aQuickAnswerIsNeverDoubledUp() async {
@@ -270,6 +275,30 @@ struct HedgedFallbackTests {
         #expect(result.value == nil)
         #expect(result.errors.count == 2)
         #expect(clock.now - start < .seconds(5))
+    }
+
+    @Test func streamStepsInOrder() {
+        let show = Anime(id: "frieren-481", title: "Frieren", source: .hianime, path: "/frieren-481", malID: 52991)
+        let episode = Episode(id: "9227", number: "1", source: .hianime)
+        let others = Source.allCases.filter { $0 != .hianime }.map(\.name)
+        // MAL id known: the player hianime's server list points at goes first (one request fewer)
+        let known = Catalog.streamPlan(for: episode, of: show, mode: .sub).map(\.name)
+        #expect(known == ["MAL player", "HiAnime"] + others)
+        // not known yet (a show's first play): the server list first, which reveals it
+        var first = show
+        first.malID = nil
+        let unknown = Catalog.streamPlan(for: episode, of: first, mode: .sub).map(\.name)
+        #expect(unknown == ["HiAnime"] + others)
+        // a stream of the show revealed it this session: later ones skip the server list too
+        let fresh = Anime(id: "memo-test-\(UUID().uuidString)", title: "Frieren", source: .hianime, path: "/frieren-481")
+        #expect(Catalog.streamPlan(for: episode, of: fresh, mode: .sub).first?.name == "HiAnime")
+        MALIDMemo.shared.store(52991, for: fresh.id)
+        #expect(Catalog.streamPlan(for: episode, of: fresh, mode: .sub).first?.name == "MAL player")
+        // another source's episode keeps its own source first
+        let heaven = Anime(id: "animeheaven:ak2gr", title: "Frieren", source: .animeheaven, path: "ak2gr", malID: 52991)
+        let heavenEpisode = Episode(id: "key", number: "1", source: .animeheaven)
+        let fromHeaven = Catalog.streamPlan(for: heavenEpisode, of: heaven, mode: .sub).map(\.name)
+        #expect(fromHeaven.prefix(2) == ["AnimeHeaven", "MAL player"])
     }
 
     @Test func streamFallbackOrder() {

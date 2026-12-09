@@ -50,7 +50,11 @@ The source lists two apps:
   episode: the app checks them in parallel, plays the best quality, and moves to the next server
   if playback fails (or on "Try Another Server").
 
-- **Fast**: artwork is decoded off the main thread at the size it's shown (not the full banner)
+- **Fast**: the scrapers read pages with literal scans where they used to run regexes over
+  hundreds of kilobytes (One Piece's 1,180-episode list parses in 4 ms instead of 104, the home
+  page in 9 ms instead of 36), and once a show's MAL id is known (from its first play) its
+  hianime episodes go straight to the player it embeds, skipping a request each time.
+  Artwork is decoded off the main thread at the size it's shown (not the full banner)
   and kept in memory, so grids scroll smoothly and scrolling back shows art at once. Searches,
   episode lists and listings are kept for five minutes (pull to refresh asks again), so going
   back is instant and the sites see fewer requests. If the preferred source can't list a show,
@@ -117,7 +121,21 @@ CI is quick: the IPA and the unit tests build in parallel, tests run on the simu
 
 ### Testing
 
-Two layers, both on the iPhone Duo simulator:
+**Locally, in seconds, without Xcode or CI.** The core (models, the scrapers, combining
+sources, caches, parsers) is also a Swift package (`Package.swift`), so it builds and tests
+anywhere Swift runs, Linux included:
+
+```
+scripts/test-local.sh                 # unit tests, offline (about a second)
+scripts/test-local.sh --live          # plus the live suites against the real sites (~30 s)
+scripts/test-local.sh --equivalence   # fast parsers vs. the regex versions they replaced
+scripts/test-local.sh --bench         # parser timings on full-size pages (optimized build)
+```
+
+The live suites count requests per flow too (a show's first play takes 3, later plays 2, a
+kept stream none), and the last two modes save real pages from each site to `.build/pages`.
+
+**In CI**, two layers, both on the iPhone Duo simulator:
 
 - **Unit tests** (`SciRooTests`, scheme `SciRoo`): parsers against saved pages, combining and
   caching, the hedged fallback's timing, history, downloads planning. Offline and quick; every

@@ -17,7 +17,7 @@ final class HistoryStore {
     }
 
     static var defaultFileURL: URL {
-        URL.applicationSupportDirectory.appending(path: "history.json")
+        AppFolders.applicationSupport.appending(path: "history.json")
     }
 
     init(fileURL: URL = HistoryStore.defaultFileURL) {

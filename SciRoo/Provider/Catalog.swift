@@ -263,9 +263,11 @@ nonisolated enum Catalog {
     @concurrent
     static func stream(for episode: Episode, of anime: Anime, mode: AudioMode, fresh: Bool = false) async throws -> StreamInfo {
         let key = streamKey(episode, anime, mode)
-        return try await StreamStore.shared.stream(key: key, fresh: fresh) {
+        let info = try await StreamStore.shared.stream(key: key, fresh: fresh) {
             try await resolveStream(for: episode, of: anime, mode: mode)
         }
+        if anime.malID == nil, let malID = info.malID { MALIDMemo.shared.store(malID, for: anime.id) }
+        return info
     }
 
     /// The source is part of the key: after switching source, the other source's stream from a
@@ -323,16 +325,38 @@ nonisolated enum Catalog {
     /// the same episode number on every other source (that has dubs, for a dub).
     static func streamAttempts(for episode: Episode, of anime: Anime,
                                mode: AudioMode) -> [@Sendable () async throws -> StreamInfo?] {
-        var attempts: [@Sendable () async throws -> StreamInfo?] = []
+        streamPlan(for: episode, of: anime, mode: mode).map(\.attempt)
+    }
+
+    /// `streamAttempts` with a name for each step (what the tests check the order by).
+    ///
+    /// hianime's server list only ever points at the MAL-keyed player (the same
+    /// `…/stream/mal/<id>/<episode>` it lists), so for a hianime episode whose show's MAL id is
+    /// known (learned on its first play) that player goes first: one request fewer for every
+    /// later play, resume and next episode. The server list stays next, for a show whose
+    /// numbering differs.
+    static func streamPlan(for episode: Episode, of anime: Anime,
+                           mode: AudioMode) -> [(name: String, attempt: @Sendable () async throws -> StreamInfo?)] {
+        var plan: [(name: String, attempt: @Sendable () async throws -> StreamInfo?)] = []
+        var own: (@Sendable () async throws -> StreamInfo?)?
         if let listing = anime.listing(on: episode.source) {
-            attempts.append { try await stream(episode, on: listing, mode: mode) }
+            own = { @Sendable in try await stream(episode, on: listing, mode: mode) }
         }
-        if let malID = anime.malID, let number = episode.integerNumber {
-            attempts.append { try await HiAnime.shared.stream(malID: malID, episode: number, mode: mode) }
+        var malPlayer: (@Sendable () async throws -> StreamInfo?)?
+        // the show's MAL id, or the one an earlier stream of it revealed this session
+        if let malID = anime.malID ?? MALIDMemo.shared.malID(for: anime.id), let number = episode.integerNumber {
+            malPlayer = { @Sendable in try await HiAnime.shared.stream(malID: malID, episode: number, mode: mode) }
+        }
+        if episode.source == .hianime, let malPlayer {
+            plan.append(("MAL player", malPlayer))
+            if let own { plan.append((episode.source.name, own)) }
+        } else {
+            if let own { plan.append((episode.source.name, own)) }
+            if let malPlayer { plan.append(("MAL player", malPlayer)) }
         }
         for source in order(for: anime, preferring: preferredSource)
         where source != episode.source && (mode == .sub || source.hasDub) {
-            attempts.append {
+            plan.append((source.name, {
                 guard let linked = try await link(anime, to: source), let listing = linked.listing(on: source) else { return nil }
                 let match: Episode?
                 switch source {
@@ -343,9 +367,9 @@ nonisolated enum Catalog {
                 }
                 guard let match else { return nil }
                 return try await stream(match, on: listing, mode: mode)
-            }
+            }))
         }
-        return attempts
+        return plan
     }
 
     @concurrent
@@ -392,6 +416,27 @@ actor StreamStore {
         let info = try await task.value
         kept[key] = (info, .now)
         return info
+    }
+}
+
+/// MAL ids revealed by streams (hianime's player URLs carry them), by show, for this run: the
+/// next stream of the show goes straight to the MAL-keyed player, before the id has reached the
+/// show itself through history.
+nonisolated final class MALIDMemo: @unchecked Sendable {
+    static let shared = MALIDMemo()
+    private let lock = NSLock()
+    private var ids: [String: Int] = [:]
+
+    func malID(for showID: String) -> Int? {
+        lock.withLock { ids[showID] }
+    }
+
+    func store(_ malID: Int, for showID: String) {
+        lock.withLock { ids[showID] = malID }
+    }
+
+    func forget(_ showID: String) {
+        lock.withLock { ids[showID] = nil }
     }
 }
 

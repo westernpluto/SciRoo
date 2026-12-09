@@ -32,28 +32,35 @@ nonisolated extension HiAnime {
 
     static func parseHome(_ html: String) -> HomeFeed {
         var feed = HomeFeed()
+        let scanner = ByteScanner(html)
 
-        // Section headings, in page order: "Trending", "Top Airing", "Latest Episode", …
-        let headingPattern = #"<h2 class="cat-heading">\s*([^<]+?)\s*</h2>|class="anif-block-header">\s*([^<]+?)\s*<"#
-        let matches = html.regexMatches(headingPattern)
-        let headings: [(title: String, start: String.Index, end: String.Index)] = matches.compactMap { match in
-            guard let range = Range(match.range, in: html) else { return nil }
-            let group = match.range(at: 1).location != NSNotFound ? 1 : 2
-            guard let titleRange = Range(match.range(at: group), in: html) else { return nil }
-            return (String(html[titleRange]).htmlDecoded, range.lowerBound, range.upperBound)
+        // Section headings, in page order: "Trending", "Top Airing", "Latest Episode", … (byte
+        // offsets: where each starts, and where its markup ends)
+        var headings: [(title: String, start: Int, end: Int)] = []
+        for (marker, closing) in [(#"<h2 class="cat-heading">"#, "</h2>"), (#"class="anif-block-header">"#, "<")] {
+            for start in scanner.all(Array(marker.utf8)) {
+                let from = start + marker.utf8.count
+                guard let tag = scanner.find("<", in: from..<scanner.count), scanner.starts(with: closing, at: tag) else { continue }
+                let title = scanner.string(from..<tag).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !title.isEmpty else { continue }
+                headings.append((title.htmlDecoded, start, tag + closing.utf8.count))
+            }
         }
+        headings.sort { $0.start < $1.start }
 
         // Spotlight: the slider above the first heading.
-        if let slider = html.range(of: "id=\"slider\"") {
-            let end = headings.first(where: { $0.start > slider.upperBound })?.start ?? html.endIndex
-            feed.spotlight = String(html[slider.upperBound..<end])
+        let slider = #"id="slider""#
+        if let found = scanner.find(slider, in: 0..<scanner.count) {
+            let from = found + slider.utf8.count
+            let end = headings.first(where: { $0.start > from })?.start ?? scanner.count
+            feed.spotlight = scanner.string(from..<end)
                 .components(separatedBy: "class=\"deslide-item\"").dropFirst()
                 .compactMap(parseSpotlight)
         }
 
         for (index, heading) in headings.enumerated() {
-            let end = index + 1 < headings.count ? headings[index + 1].start : html.endIndex
-            let chunk = String(html[heading.end..<end])
+            let end = index + 1 < headings.count ? headings[index + 1].start : scanner.count
+            let chunk = scanner.string(heading.end..<max(end, heading.end))
             switch heading.title.lowercased() {
             case "trending":
                 feed.trending = parseItems(chunk)
@@ -92,35 +99,61 @@ nonisolated extension HiAnime {
 
     /// Every show in a block of listing markup, in order, without repeats.
     static func parseItems(_ html: String) -> [BrowseItem] {
-        let starts = #"(?=<div class="flw-item|<li(?: class="[^"]*")?>|<div class="item">)"#
-        let positions = html.regexMatches(starts).compactMap { Range($0.range, in: html)?.lowerBound }
+        let scanner = ByteScanner(html)
+        let positions = itemStarts(scanner)
         var seen = Set<String>()
         var items: [BrowseItem] = []
         for (index, start) in positions.enumerated() {
-            let end = index + 1 < positions.count ? positions[index + 1] : html.endIndex
-            guard let item = parseItem(String(html[start..<end])), seen.insert(item.id).inserted else { continue }
+            let end = index + 1 < positions.count ? positions[index + 1] : scanner.count
+            guard let item = parseItem(scanner.string(start..<end)), seen.insert(item.id).inserted else { continue }
             items.append(item)
         }
         return items
     }
 
-    /// One show from its listing markup (grid card, sidebar row, trending slide or top-10 row).
-    static func parseItem(_ chunk: String) -> BrowseItem? {
-        let link = chunk.captures(#"<h3 class="film-name">\s*<a\s+href="([^"]*)"\s+title="([^"]*)""#)
-            ?? chunk.captures(#"<a\s+href="([^"]*)"\s+class="film-poster"\s+title="([^"]*)""#)
-        guard let link, let slug = slug(fromLink: link[0]), !link[1].isEmpty else { return nil }
+    /// Where each card starts: `<div class="flw-item…`, `<li>`, `<li class="…">` or
+    /// `<div class="item">`. A literal scan: a lookahead regex retried at every position of a
+    /// 400 KB page cost most of the home page's parse.
+    static func itemStarts(_ scanner: ByteScanner) -> [Int] {
+        var starts = scanner.all(Array(#"<div class="flw-item"#.utf8)) + scanner.all(Array(#"<div class="item">"#.utf8))
+        let quote = UInt8(ascii: "\""), close = UInt8(ascii: ">")
+        let liClass = Array(#" class=""#.utf8)
+        for li in scanner.all(Array("<li".utf8)) {
+            let after = li + 3
+            guard after < scanner.count else { continue }
+            if scanner.bytes[after] == close {
+                starts.append(li) // <li>
+            } else if scanner.bytes[after...].starts(with: liClass) {
+                // <li class="…"> with nothing after the class
+                let valueStart = after + liClass.count
+                if let end = scanner.find([quote], in: valueStart..<scanner.count),
+                   end + 1 < scanner.count, scanner.bytes[end + 1] == close {
+                    starts.append(li)
+                }
+            }
+        }
+        return starts.sorted()
+    }
 
-        let title = link[1].htmlDecoded
+    /// One show from its listing markup (grid card, sidebar row, trending slide or top-10 row).
+    /// Most chunks on a page aren't cards (menus, pagination), so those are turned away with a
+    /// literal check before any regex runs; the simple fields are read literally too.
+    static func parseItem(_ chunk: String) -> BrowseItem? {
+        let scanner = ByteScanner(chunk)
+        guard let link = linkAndTitle(in: scanner), let slug = slug(fromLink: link.href), !link.title.isEmpty else { return nil }
+
+        let title = link.title.htmlDecoded
         var item = BrowseItem(anime: Anime(id: slug, title: title, source: .hianime,
-                                           poster: posterURL(in: chunk), altTitles: japaneseName(in: chunk, besides: title)))
-        // "TV (? eps)" on upcoming shows: the count isn't known yet
-        item.type = chunk.captures(#"class="fdi-item">\s*([^<]+?)\s*<"#)?.first?
-            .replacingOccurrences(of: #"\s*\(\?\s*eps\)"#, with: "", options: .regularExpression)
-        item.sub = number(after: "tick-sub", in: chunk)
-        item.dub = number(after: "tick-dub", in: chunk)
-        item.episodes = chunk.captures(#"tick-eps">\s*(\d+)"#)?.first.flatMap { Int($0) }
-        item.isAdult = chunk.contains("tick-rate\">18+")
-        item.rank = chunk.captures(#"(?:class="number"|class="film-number")>\s*<span>\s*(\d+)"#)?.first.flatMap { Int($0) }
+                                           poster: posterURL(in: scanner), altTitles: japaneseName(in: scanner, besides: title)))
+        item.type = text(after: #"class="fdi-item">"#, in: scanner).map { type in
+            // "TV (? eps)" on upcoming shows: the count isn't known yet
+            type.contains("(?") ? type.replacingOccurrences(of: #"\s*\(\?\s*eps\)"#, with: "", options: .regularExpression) : type
+        }
+        item.sub = number(after: "tick-sub", in: scanner)
+        item.dub = number(after: "tick-dub", in: scanner)
+        item.episodes = number(after: "tick-eps", in: scanner)
+        item.isAdult = scanner.contains("tick-rate\">18+")
+        item.rank = rank(in: scanner)
         return item
     }
 
@@ -164,14 +197,62 @@ nonisolated extension HiAnime {
     }
 
     private static func posterURL(in chunk: String) -> URL? {
-        guard let tag = chunk.captures(#"(<img[^>]*film-poster-img[^>]*>)"#)?.first else { return nil }
-        let source = tag.captures(#"data-src="([^"]+)""#)?.first ?? tag.captures(#"\ssrc="([^"]+)""#)?.first
-        return source.flatMap { URL(string: $0.htmlDecoded, relativeTo: base)?.absoluteURL }
+        posterURL(in: ByteScanner(chunk))
+    }
+
+    /// The card's link and title: `<h3 class="film-name"> <a href="…" title="…"`, else
+    /// `<a href="…" class="film-poster" title="…"` (top-10 rows).
+    static func linkAndTitle(in scanner: ByteScanner) -> (href: String, title: String)? {
+        // after `<a`, one or more spaces, then each attribute with spaces between
+        func attributes(after anchor: Int, _ names: [String]) -> [String]? {
+            var index = anchor
+            var values: [String] = []
+            for name in names {
+                let spaced = scanner.skipSpaces(from: index)
+                guard spaced > index, let value = scanner.attribute(named: name, at: spaced) else { return nil }
+                values.append(value.value)
+                index = value.end
+            }
+            return values
+        }
+        let heading = #"<h3 class="film-name">"#
+        for start in scanner.all(Array(heading.utf8)) {
+            let anchor = scanner.skipSpaces(from: start + heading.utf8.count)
+            guard scanner.starts(with: "<a", at: anchor),
+                  let values = attributes(after: anchor + 2, ["href", "title"])
+            else { continue }
+            return (values[0], values[1])
+        }
+        guard scanner.contains("film-poster") else { return nil }
+        for anchor in scanner.all(Array("<a".utf8)) {
+            guard let values = attributes(after: anchor + 2, ["href", "class", "title"]), values[1] == "film-poster" else { continue }
+            return (values[0], values[2])
+        }
+        return nil
+    }
+
+    /// The `<img … film-poster-img …>` tag's `data-src` (or `src`).
+    private static func posterURL(in scanner: ByteScanner) -> URL? {
+        guard let marker = scanner.find("film-poster-img", in: 0..<scanner.count) else { return nil }
+        let open = Array("<img".utf8)
+        var start = marker
+        while start >= 0, !scanner.bytes[start...].starts(with: open) {
+            if scanner.bytes[start] == UInt8(ascii: ">") { return nil } // not inside an <img> tag
+            start -= 1
+        }
+        guard start >= 0, let end = scanner.find(">", in: marker..<scanner.count) else { return nil }
+        let tag = start..<(end + 1)
+        let source = scanner.attribute("data-src", in: tag)?.value ?? scanner.attribute(" src", in: tag)?.value
+        return source.flatMap { $0.isEmpty ? nil : URL(string: $0.htmlDecoded, relativeTo: base)?.absoluteURL }
     }
 
     /// `data-jname`: the romanized Japanese title, which helps match the show on other sources.
     private static func japaneseName(in chunk: String, besides title: String) -> [String] {
-        guard let name = chunk.captures(#"data-jname="([^"]*)""#)?.first?.htmlDecoded
+        japaneseName(in: ByteScanner(chunk), besides: title)
+    }
+
+    private static func japaneseName(in scanner: ByteScanner, besides title: String) -> [String] {
+        guard let name = scanner.attribute("data-jname", in: 0..<scanner.count)?.value.htmlDecoded
                 .trimmingCharacters(in: .whitespacesAndNewlines),
               !name.isEmpty, name != title
         else { return [] }
@@ -179,7 +260,50 @@ nonisolated extension HiAnime {
     }
 
     private static func number(after marker: String, in chunk: String) -> Int? {
-        chunk.captures(marker + #"">\s*(?:<i[^>]*>\s*</i>)?\s*(\d+)"#)?.first.flatMap { Int($0) }
+        number(after: marker, in: ByteScanner(chunk))
+    }
+
+    /// `tick-sub"> <i class="…"></i> 12`: the count after a badge, past an optional icon.
+    private static func number(after marker: String, in scanner: ByteScanner) -> Int? {
+        for start in scanner.all(Array((marker + "\">").utf8)) {
+            var index = scanner.skipSpaces(from: start + marker.utf8.count + 2)
+            if scanner.starts(with: "<i", at: index) {
+                guard let close = scanner.find(">", in: index..<scanner.count) else { continue }
+                index = scanner.skipSpaces(from: close + 1)
+                guard scanner.starts(with: "</i>", at: index) else { continue }
+                index = scanner.skipSpaces(from: index + 4)
+            }
+            if let number = scanner.digits(at: index) { return number.value }
+        }
+        return nil
+    }
+
+    /// The text right after `marker`, up to the next tag, trimmed (nil when there's none).
+    private static func text(after marker: String, in scanner: ByteScanner) -> String? {
+        for start in scanner.all(Array(marker.utf8)) {
+            let from = start + marker.utf8.count
+            let end = scanner.find("<", in: from..<scanner.count) ?? scanner.count
+            let text = scanner.string(from..<end).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { return text }
+        }
+        return nil
+    }
+
+    /// A Top 10 or trending position: `class="number"><span>3` (or `film-number`).
+    private static func rank(in scanner: ByteScanner) -> Int? {
+        for marker in [#"class="number">"#, #"class="film-number">"#] {
+            for start in scanner.all(Array(marker.utf8)) {
+                var index = scanner.skipSpaces(from: start + marker.utf8.count)
+                guard scanner.starts(with: "<span>", at: index) else { continue }
+                index = scanner.skipSpaces(from: index + 6)
+                if let number = scanner.digits(at: index) { return number.value }
+            }
+        }
+        return nil
+    }
+
+    static func viewMoreForTests(in chunk: String, title: String) -> BrowseCategory? {
+        viewMore(in: chunk, title: title)
     }
 
     /// The section's "View more" link, matched to a known category where possible.

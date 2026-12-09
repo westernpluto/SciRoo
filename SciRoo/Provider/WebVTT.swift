@@ -9,42 +9,91 @@ nonisolated enum WebVTT {
         let text: String
     }
 
+    /// One pass over the lines: a cue is its timing line and the text lines after it, up to a
+    /// blank line; lines before the timing (cue ids, headers) are skipped.
     static func parse(_ source: String) -> [Cue] {
-        let normalized = source
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
-            .replacingOccurrences(of: "\u{FEFF}", with: "")
         var cues: [Cue] = []
+        var timing: (start: Double, end: Double)?
+        var skipping = false // a block whose timing line didn't parse
+        var text: [String] = []
 
-        for block in normalized.components(separatedBy: "\n\n") {
-            let lines = block.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
-            guard let timingIndex = lines.firstIndex(where: { $0.contains("-->") }) else { continue }
-            let timing = lines[timingIndex].components(separatedBy: "-->")
-            guard timing.count == 2,
-                  let start = timestamp(timing[0]),
-                  let end = timestamp(timing[1].trimmingCharacters(in: .whitespaces).components(separatedBy: " ").first ?? ""),
-                  end > start
-            else { continue }
-
-            let text = lines[(timingIndex + 1)...]
-                .map(cleanLine)
-                .filter { !$0.isEmpty }
-                .joined(separator: "\n")
-            guard !text.isEmpty else { continue }
-            cues.append(Cue(start: start, end: end, text: text))
+        func finish() {
+            if let timing, !text.isEmpty {
+                cues.append(Cue(start: timing.start, end: timing.end, text: text.joined(separator: "\n")))
+            }
+            timing = nil
+            skipping = false
+            text.removeAll(keepingCapacity: true)
         }
+
+        for line in lines(of: source) {
+            if line.isEmpty {
+                finish()
+            } else if skipping {
+                continue
+            } else if timing == nil {
+                guard line.contains("-->") else { continue }
+                if let parsed = timingRange(line) { timing = parsed } else { skipping = true }
+            } else {
+                let cleaned = cleanLine(line)
+                if !cleaned.isEmpty { text.append(cleaned) }
+            }
+        }
+        finish()
         return cues.sorted { $0.start < $1.start }
+    }
+
+    /// The lines, with `\r\n`, `\r` and `\n` all ending one, and any byte-order mark dropped.
+    private static func lines(of source: String) -> [String] {
+        var lines: [String] = []
+        var current: [UInt8] = []
+        var previousWasCR = false
+        let bom: [UInt8] = [0xEF, 0xBB, 0xBF]
+        let bytes = Array(source.utf8)
+        var index = 0
+        while index < bytes.count {
+            let byte = bytes[index]
+            if byte == 0xEF, index + 2 < bytes.count, bytes[(index)...(index + 2)].elementsEqual(bom) {
+                index += 3
+                continue
+            }
+            if byte == 0x0A {
+                if !previousWasCR { lines.append(String(decoding: current, as: UTF8.self)); current.removeAll(keepingCapacity: true) }
+                previousWasCR = false
+            } else if byte == 0x0D {
+                lines.append(String(decoding: current, as: UTF8.self))
+                current.removeAll(keepingCapacity: true)
+                previousWasCR = true
+            } else {
+                current.append(byte)
+                previousWasCR = false
+            }
+            index += 1
+        }
+        if !current.isEmpty { lines.append(String(decoding: current, as: UTF8.self)) }
+        return lines
+    }
+
+    /// `00:01:02.500 --> 00:01:04.000 align:start` → (62.5, 64); nil unless it runs forwards.
+    private static func timingRange(_ line: String) -> (start: Double, end: Double)? {
+        let parts = line.components(separatedBy: "-->")
+        guard parts.count == 2,
+              let start = timestamp(parts[0]),
+              let end = timestamp(String(parts[1].drop(while: \.isWhitespace).prefix(while: { $0 != " " }))),
+              end > start
+        else { return nil }
+        return (start, end)
     }
 
     /// `hh:mm:ss.ttt` or `mm:ss.ttt` (a comma is accepted as the decimal separator, as in SRT).
     static func timestamp(_ raw: String) -> Double? {
-        let parts = raw.trimmingCharacters(in: .whitespaces)
-            .replacingOccurrences(of: ",", with: ".")
-            .split(separator: ":")
+        let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        let parts = trimmed.split(separator: ":")
         guard (2...3).contains(parts.count) else { return nil }
         var seconds = 0.0
         for part in parts {
-            guard let value = Double(part) else { return nil }
+            let value = part.contains(",") ? Double(part.replacingOccurrences(of: ",", with: ".")) : Double(part)
+            guard let value else { return nil }
             seconds = seconds * 60 + value
         }
         return seconds
@@ -52,14 +101,14 @@ nonisolated enum WebVTT {
 
     /// Strips cue markup (`<i>`, `<c.yellow>`, `<v Speaker>`, `<00:01.000>`) and decodes entities.
     private static func cleanLine(_ line: String) -> String {
-        var output = ""
+        var output = String.UnicodeScalarView()
         var insideTag = false
-        for character in line {
-            if character == "<" { insideTag = true; continue }
-            if character == ">" && insideTag { insideTag = false; continue }
-            if !insideTag { output.append(character) }
+        for scalar in line.unicodeScalars {
+            if scalar == "<" { insideTag = true; continue }
+            if scalar == ">" && insideTag { insideTag = false; continue }
+            if !insideTag { output.append(scalar) }
         }
-        return output.htmlDecoded.trimmingCharacters(in: .whitespaces)
+        return String(output).htmlDecoded.trimmingCharacters(in: .whitespaces)
     }
 
     /// Text of every cue visible at `time` (cues are sorted by start).

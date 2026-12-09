@@ -19,3 +19,15 @@ nonisolated enum QualityOption: Int, CaseIterable, Identifiable, Sendable {
     var id: Int { rawValue }
     var label: String { self == .best ? "Best (Adaptive)" : "\(rawValue)p" }
 }
+
+/// The app's folders, the same way on every platform (`URL.applicationSupportDirectory` and its
+/// friends are Apple-only).
+nonisolated enum AppFolders {
+    static var applicationSupport: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? URL.temporaryDirectory
+    }
+
+    static var caches: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first ?? URL.temporaryDirectory
+    }
+}

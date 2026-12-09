@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking // URLSession on Linux
+#endif
 
 /// Finds a show's MyAnimeList id on AniList when the source didn't give one (AnimeHeaven and
 /// AnimeGG don't), so AniSkip works for every source. Only an exact title match counts (English,

@@ -189,17 +189,27 @@ nonisolated struct HiAnime: Sendable {
         }
     }
 
+    /// Each `ep-item`'s `data-number` and `data-id`, in order; ids from older providers have the
+    /// same shape, so the episode's link must also name this show. A literal scan, not a regex:
+    /// One Piece's list is over a megabyte (a backtracking regex took ~100 ms on it).
     static func parseEpisodes(_ page: String, slug: String) -> [Episode] {
-        let escapedSlug = NSRegularExpression.escapedPattern(for: slug)
-        // ids from older providers have the same shape, so check the slug in the episode links too
-        let pattern = #"data-number="([^"]*)".*data-id="([0-9]+)".*/watch/"# + escapedSlug + #"[?]ep="#
+        // the list comes as JSON-escaped HTML: dropping the backslashes is all this scan needs
+        let scanner = ByteScanner(bytes: page.utf8.filter { $0 != UInt8(ascii: "\\") })
+        let starts = scanner.all(Array("ep-item".utf8))
+        let link = Array("/watch/\(slug)?ep=".utf8)
         var seen = Set<String>()
-        let episodes: [Episode] = page.replacingOccurrences(of: "\\", with: "")
-            .components(separatedBy: "ep-item")
-            .compactMap { chunk in
-                guard let c = chunk.captures(pattern), seen.insert(c[1]).inserted else { return nil }
-                return Episode(id: c[1], number: c[0])
-            }
+        var episodes: [Episode] = []
+        episodes.reserveCapacity(starts.count)
+        for (index, start) in starts.enumerated() {
+            let chunk = start..<(index + 1 < starts.count ? starts[index + 1] : scanner.count)
+            guard let number = scanner.attribute("data-number", in: chunk),
+                  let id = scanner.attribute("data-id", in: number.end..<chunk.upperBound),
+                  !id.value.isEmpty, id.value.utf8.allSatisfy({ (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) }),
+                  scanner.find(link, in: id.end..<chunk.upperBound) != nil,
+                  seen.insert(id.value).inserted
+            else { continue }
+            episodes.append(Episode(id: id.value, number: number.value))
+        }
         return episodes.sorted { $0.sortKey < $1.sortKey }
     }
 

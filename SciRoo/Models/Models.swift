@@ -21,7 +21,7 @@ nonisolated enum Source: String, Codable, CaseIterable, Identifiable, Sendable {
     }
     var defaultHost: String {
         switch self {
-        case .hianime: "hianime.at"
+        case .hianime: "hianime.fm" // hianime.at redirects here; starting here saves new installs that round trip
         case .miruro: "miruro.cx"
         case .animeheaven: "animeheaven.me"
         case .animegg: "www.animegg.org"
@@ -115,14 +115,60 @@ nonisolated struct Anime: Identifiable, Hashable, Codable, Sendable {
         Set(([title] + altTitles).map(Anime.matchKey).filter { !$0.isEmpty })
     }
 
+    /// Lowercased, without accents, letters and numbers only, single-spaced; "&" reads "and"
+    /// and "2nd Season" reads "season 2". One pass over the scalars (it runs for every title in
+    /// every search answer).
     static func matchKey(_ name: String) -> String {
-        var text = name.folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive], locale: nil)
-            .replacingOccurrences(of: "&", with: " and ")
+        let folded = name.folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive], locale: nil)
+        var words: [String] = []
+        var word = String.UnicodeScalarView()
+        func endWord() {
+            if !word.isEmpty { words.append(String(word)) }
+            word = String.UnicodeScalarView()
+        }
+        for scalar in folded.unicodeScalars {
+            if scalar == "&" {
+                endWord()
+                words.append("and")
+            } else if isLetterOrNumber(scalar) {
+                word.append(scalar)
+            } else {
+                endWord()
+            }
+        }
+        endWord()
         // "2nd Season" and "Season 2" are the same season
-        text = text.replacingOccurrences(of: #"\b(\d+)(?:st|nd|rd|th)\s+season\b"#, with: "season $1",
-                                         options: .regularExpression)
-        return text.replacingOccurrences(of: #"[^\p{L}\p{N}]+"#, with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespaces)
+        var index = 0
+        while index + 1 < words.count {
+            if words[index + 1] == "season", let number = ordinalNumber(words[index]) {
+                words[index] = "season"
+                words[index + 1] = number
+                index += 2
+            } else {
+                index += 1
+            }
+        }
+        return words.joined(separator: " ")
+    }
+
+    private static func isLetterOrNumber(_ scalar: Unicode.Scalar) -> Bool {
+        if scalar.isASCII {
+            return (scalar >= "a" && scalar <= "z") || (scalar >= "A" && scalar <= "Z") || (scalar >= "0" && scalar <= "9")
+        }
+        switch scalar.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+             .decimalNumber, .letterNumber, .otherNumber:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// "2nd" → "2" (also "1st", "3rd", "4th"); nil for anything else.
+    private static func ordinalNumber(_ word: String) -> String? {
+        guard word.count > 2, ["st", "nd", "rd", "th"].contains(String(word.suffix(2))) else { return nil }
+        let digits = word.dropLast(2)
+        return digits.allSatisfy(\.isASCII) && digits.allSatisfy(\.isNumber) ? String(digits) : nil
     }
 }
 
@@ -228,5 +274,27 @@ nonisolated struct PlayerRequest: Identifiable, Hashable, Sendable {
     var id: String {
         let episode = episodes.indices.contains(startIndex) ? episodes[startIndex].id : ""
         return "\(anime.id)#\(episode)#\(mode.rawValue)"
+    }
+}
+
+nonisolated enum LoadPhase: Equatable, Sendable {
+    case idle, loading, loaded, failed(ProviderError)
+}
+
+nonisolated extension ProviderError {
+    init(_ error: any Error) {
+        self = (error as? ProviderError) ?? .network(error.localizedDescription)
+    }
+}
+
+/// "1:02:03" or "2:03" for a position in seconds.
+nonisolated enum TimeFormat {
+    static func string(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds >= 0 else { return "--:--" }
+        let total = Int(seconds.rounded(.down))
+        let hours = total / 3600, minutes = (total % 3600) / 60, secs = total % 60
+        return hours > 0
+            ? String(format: "%d:%02d:%02d", hours, minutes, secs)
+            : String(format: "%d:%02d", minutes, secs)
     }
 }

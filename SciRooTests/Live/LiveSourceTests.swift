@@ -1,6 +1,8 @@
 import Foundation
 import Testing
+#if canImport(UIKit)
 import UIKit
+#endif
 @testable import SciRoo
 
 /// Every source on its own, the way the app uses it: search, the episode list, sub and dub
@@ -33,7 +35,11 @@ struct LiveSourceTests {
         let sub = try await step(area, "stream ep \(first.number) sub") {
             try await Direct.stream(first, of: show, mode: .sub)
         } detail: { describe($0) }
-        try await step(area, "sub plays") { try await Playability.verify(sub) } detail: { $0 }
+        do {
+            try await step(area, "sub plays") { try await Playability.verify(sub) } detail: { $0 }
+        } catch is LiveKnownLimit {
+            return // recorded as a known limit
+        }
         for (index, fallback) in sub.fallbacks.prefix(2).enumerated() {
             await softStep(area, "fallback server \(index + 1) plays") { try await Playability.verify(fallback) } detail: { $0 }
         }
@@ -102,7 +108,8 @@ struct LiveSourceTests {
             try await HiAnime.shared.category(.genre("Action", slug: "action"), page: 1, fresh: true)
         } detail: { "\($0.items.count) shows" }
 
-        // artwork through the image pipeline
+        #if canImport(UIKit)
+        // artwork through the image pipeline (the app's, so iOS only)
         let posters = home.trending.compactMap(\.anime.poster).prefix(6)
         try await step(area, "\(posters.count) posters (downsampled)") {
             var decoded = 0
@@ -118,8 +125,10 @@ struct LiveSourceTests {
                 return CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
             } detail: { "\(Int($0.width))×\(Int($0.height)) px" }
         }
+        #endif
     }
 
+    #if canImport(UIKit)
     /// The test host is the app itself, launched without XCUITest's automation: how long its
     /// own start-up took to show the home feed (fetched, on CI's fresh simulator).
     @Test("app start-up in the test host")
@@ -132,6 +141,7 @@ struct LiveSourceTests {
                                        detail: "first screen at \(screen), feed \(LaunchClock.feedWasSaved ? "saved" : "fetched") at \(String(format: "%.2f s", feed))"))
         #expect(ready)
     }
+    #endif
 
     @Test("AniSkip and the MAL id lookup")
     func skipTimes() async throws {
@@ -201,6 +211,49 @@ struct LiveCombinedTests {
                 try await Catalog.stream(on: target, for: episode, of: cold.anime, mode: .sub)
             } detail: { "\($0.info.source.name), \($0.episodes.count) episodes, \($0.info.server ?? "")" }
         }
+    }
+
+    /// How many requests each flow takes (and how long): fewer requests is the surest speed-up.
+    @Test func requestBudgets() async throws {
+        let area = "Requests"
+        func counted<T>(_ name: String, budget: Int, _ body: () async throws -> T) async throws -> T {
+            let flow = "budget-\(UUID().uuidString)"
+            RequestLog.shared.start(flow)
+            let clock = ContinuousClock()
+            let start = clock.now
+            let value: T
+            do {
+                value = try await RequestLog.$flow.withValue(flow) { try await body() }
+            } catch {
+                _ = RequestLog.shared.stop()
+                throw error
+            }
+            let urls = RequestLog.shared.stop()
+            let paths = urls.map { "\($0.host() ?? "")\($0.path().prefix(28))" }.joined(separator: " → ")
+            LiveReport.shared.record(.init(area: area, step: "\(name) (budget \(budget))", ok: urls.count <= budget,
+                                           seconds: (clock.now - start).inSeconds, detail: "\(urls.count) requests: \(paths)"))
+            #expect(urls.count <= budget, "\(name): \(urls.count) requests")
+            return value
+        }
+        let results = try await counted("hianime search", budget: 1) { try await HiAnime.shared.search(Live.query) }
+        let show = try #require(Live.pick(from: results))
+        let list = try await counted("hianime episodes", budget: 1) { try await Catalog.episodes(for: show, preferring: .hianime, fresh: true) }
+        let episode = try #require(list.episodes.first)
+        MALIDMemo.shared.forget(list.anime.id) // as if no stream of it had been seen yet
+        // a show's first play: the server list, the embed page, the playlist
+        let first = try await counted("first play (MAL id unknown)", budget: 3) {
+            try await Catalog.stream(for: episode, of: list.anime, mode: .sub, fresh: true)
+        }
+        // later plays: the MAL id came with the first stream, so the server list is skipped
+        var known = list.anime
+        known.malID = first.malID ?? Live.malID
+        _ = try await counted("later play (MAL id known)", budget: 2) {
+            try await Catalog.stream(for: list.episodes[1], of: known, mode: .sub, fresh: true)
+        }
+        _ = try await counted("kept stream", budget: 0) {
+            try await Catalog.stream(for: list.episodes[1], of: known, mode: .sub)
+        }
+        _ = try await counted("AnimeHeaven search", budget: 1) { try await AnimeHeaven.shared.search(Live.query) }
     }
 
     /// The hedged fallback, live: with the first step forced to fail slowly, the next answers

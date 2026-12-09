@@ -1,15 +1,5 @@
 import SwiftUI
 
-nonisolated enum LoadPhase: Equatable, Sendable {
-    case idle, loading, loaded, failed(ProviderError)
-}
-
-nonisolated extension ProviderError {
-    init(_ error: any Error) {
-        self = (error as? ProviderError) ?? .network(error.localizedDescription)
-    }
-}
-
 /// Counts solved Cloudflare checks. A check blocks every request to its site (episodes, the home
 /// page, listings, search), so every screen that failed behind one retries when one is solved.
 @Observable

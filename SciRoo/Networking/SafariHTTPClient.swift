@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking // URLSession on Linux
+#endif
 
 /// The desktop ani-cli shells out to curl-impersonate so Cloudflare sees a browser's TLS and
 /// HTTP/2 fingerprint. On iOS that is unnecessary: URLSession runs on the same network stack
@@ -20,7 +23,9 @@ nonisolated final class SafariHTTPClient: Sendable {
         configuration.httpCookieAcceptPolicy = .always
         configuration.timeoutIntervalForRequest = 15
         configuration.timeoutIntervalForResource = 30
+        #if canImport(Darwin)
         configuration.waitsForConnectivity = false
+        #endif
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.urlCache = nil
         configuration.httpMaximumConnectionsPerHost = 6
@@ -54,6 +59,7 @@ nonisolated final class SafariHTTPClient: Sendable {
         if let referer, !referer.isEmpty { request.setValue(referer, forHTTPHeaderField: "Referer") }
         if let accept { request.setValue(accept, forHTTPHeaderField: "Accept") }
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        RequestLog.shared.record(url)
         do {
             let (data, response) = try await session.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -70,6 +76,40 @@ nonisolated final class SafariHTTPClient: Sendable {
         let storage = HTTPCookieStorage.shared
         for cookie in storage.cookies ?? [] where host.hasSuffix(cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))) {
             storage.deleteCookie(cookie)
+        }
+    }
+}
+
+/// The requests the scrapers make, when a test asks (off otherwise): how many a flow takes is
+/// part of how fast it is.
+nonisolated final class RequestLog: @unchecked Sendable {
+    static let shared = RequestLog()
+    /// Which flow a request belongs to (set with `RequestLog.$flow.withValue`), so a test counts
+    /// its own requests and not those of tests running alongside.
+    @TaskLocal static var flow: String?
+    private let lock = NSLock()
+    private var recording: String?
+    private var urls: [URL] = []
+
+    func record(_ url: URL) {
+        let flow = Self.flow
+        lock.withLock { if let recording, recording == flow { urls.append(url) } }
+    }
+
+    /// Starts a fresh log of `flow`'s requests.
+    func start(_ flow: String) {
+        lock.withLock {
+            urls.removeAll()
+            recording = flow
+        }
+    }
+
+    /// The requests since `start()`, and stops recording.
+    func stop() -> [URL] {
+        lock.withLock {
+            recording = nil
+            defer { urls.removeAll() }
+            return urls
         }
     }
 }

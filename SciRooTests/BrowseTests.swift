@@ -6,7 +6,7 @@ import Testing
 /// items per section (markup unchanged).
 @Suite("hianime home and categories")
 struct BrowseTests {
-    static let homePage = #"""
+    nonisolated static let homePage = #"""
 <html><head><title>HiAnime</title></head><body>
 <div id="slider" class="swiper-container"><div class="swiper-wrapper">
 <div class="swiper-slide"><div class="deslide-item">
@@ -671,7 +671,7 @@ struct BrowseTests {
 </body></html>
 """#
 
-    static let actionPage = #"""
+    nonisolated static let actionPage = #"""
 <html><body><h2 class="cat-heading">Action Anime</h2><div class="film_list-wrap">
 <div class="flw-item flw-item-big">
     <div class="film-poster">

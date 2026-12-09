@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking // URLSession on Linux
+#endif
 
 /// Opening/ending timestamps from the AniSkip community database (what `ani-skip` uses with mpv).
 nonisolated enum AniSkip {

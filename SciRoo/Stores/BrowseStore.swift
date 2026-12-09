@@ -48,7 +48,7 @@ final class BrowseStore {
         var feed: HomeFeed
     }
 
-    nonisolated static let savedFeedURL = URL.cachesDirectory.appending(path: "home-feed.json")
+    nonisolated static let savedFeedURL = AppFolders.caches.appending(path: "home-feed.json")
 
     /// The feed from an earlier launch, if it's less than three days old.
     @concurrent
