@@ -283,6 +283,45 @@ struct LiveCombinedTests {
         }
     }
 
+    /// A series is one search result (its seasons, movie and dub listings folded together), and
+    /// a movie that isn't out has nothing to play even where a source lists an episode for it.
+    @Test func seriesInSearch() async throws {
+        let area = "Search"
+        let query = "eminence in shadow"
+        let index = try await step(area, "AniList: which results are one series") {
+            guard let index = await SeriesGrouping.index(for: query), !index.shows.isEmpty else { throw LiveFailure("no answer") }
+            return index
+        } detail: { index in
+            "\(index.shows.count) shows in \(Set(index.shows.map(\.series)).count) series"
+        }
+        let hits = try await step(area, "“\(query)” lists the series once") {
+            var lists: [[Anime]] = []
+            for source in [Source.hianime, .animeheaven] {
+                if let list = try? await Catalog.search(query, in: source) { lists.append(list) }
+            }
+            let results = Catalog.merge(lists)
+            guard results.count > 1 else { throw LiveFailure("only \(results.count) results to fold") }
+            let hits = SeriesGrouping.group(results, index: index, query: query)
+            let series = hits.filter { $0.anime.title.localizedCaseInsensitiveContains("eminence") }
+            guard series.count == 1 else {
+                throw LiveFailure("\(series.count) results for the series: \(series.map(\.anime.title).joined(separator: ", "))")
+            }
+            return hits
+        } detail: { hits in
+            hits.map { "\($0.anime.title) (\($0.members.count) shows\($0.summary.map { ": " + $0 } ?? ""))" }.joined(separator: "; ")
+        }
+        #expect(hits.first?.anime.title == "The Eminence in Shadow")
+        try await step(area, "Lost Echoes isn't out: nothing to play") {
+            guard let info = await ShowInfoProvider.info(malID: 57584) else { throw LiveFailure("no info") }
+            // released by the time this runs: nothing to check
+            guard info.status == "NOT_YET_RELEASED" else { return info }
+            guard info.isUnreleased(today: EpisodeGuide.today) else { throw LiveFailure("listed as out") }
+            return info
+        } detail: { info in
+            "\(info.formatLabel ?? "?"), \(info.statusLabel ?? "?"), \(info.premiereLabel)"
+        }
+    }
+
     /// How many requests each flow takes (and how long): fewer requests is the surest speed-up.
     @Test func requestBudgets() async throws {
         let area = "Requests"

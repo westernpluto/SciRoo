@@ -38,8 +38,12 @@ nonisolated struct ShowInfo: Codable, Hashable, Sendable {
     /// WINTER, SPRING, SUMMER, FALL.
     var season: String?
     var seasonYear: Int?
-    /// Minutes per episode.
+    /// Minutes per episode (a movie's running time).
     var duration: Int?
+    /// When it starts (or started) airing, as far as it's known.
+    var startYear: Int?
+    var startMonth: Int?
+    var startDay: Int?
     var studios: [String] = []
     var genres: [String] = []
     var banner: URL?
@@ -53,6 +57,37 @@ nonisolated struct ShowInfo: Codable, Hashable, Sendable {
     var fetched: Date = .now
 
     var formatLabel: String? { Self.formatLabel(format) }
+
+    /// Not out yet: AniList says so and its start date (where known) is still to come. A
+    /// source can list a placeholder episode for it; there's nothing to play.
+    func isUnreleased(today: String) -> Bool {
+        guard status == "NOT_YET_RELEASED" else { return false }
+        guard let startYear else { return true }
+        // an unknown month or day as late as it could be: "May 2027" is out by June
+        let start = String(format: "%04d-%02d-%02d", startYear, startMonth ?? 12, startDay ?? 31)
+        return start > today
+    }
+
+    /// "Premieres May 14, 2027", "Premieres May 2027" or "Premieres 2027".
+    var premiereLabel: String {
+        guard let startYear else { return "Not out yet" }
+        guard let startMonth else { return "Premieres \(startYear)" }
+        var parts = DateComponents()
+        parts.year = startYear
+        parts.month = startMonth
+        parts.day = startDay ?? 1
+        guard let date = Calendar(identifier: .gregorian).date(from: parts) else { return "Premieres \(startYear)" }
+        return "Premieres " + (startDay == nil
+            ? date.formatted(.dateTime.month(.wide).year())
+            : date.formatted(.dateTime.month(.abbreviated).day().year()))
+    }
+
+    /// A movie's running time: "1 h 47 min", "47 min".
+    var runtimeLabel: String? {
+        guard let duration, duration > 0 else { return nil }
+        guard duration >= 60 else { return "\(duration) min" }
+        return duration % 60 == 0 ? "\(duration / 60) h" : "\(duration / 60) h \(duration % 60) min"
+    }
 
     var statusLabel: String? {
         switch status {
@@ -93,7 +128,7 @@ nonisolated enum ShowInfoProvider {
     @concurrent
     static func info(malID: Int) async -> ShowInfo? {
         if let kept = memory.value(for: String(malID)) { return kept }
-        let file = AppFolders.caches.appending(path: "shows/\(malID).json")
+        let file = AppFolders.caches.appending(path: "shows/v2/\(malID).json")
         if let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(ShowInfo.self, from: data),
            Date.now.timeIntervalSince(saved.fetched) < lifetime {
             memory.store(saved, for: String(malID))
@@ -170,12 +205,14 @@ nonisolated enum ShowInfoProvider {
         let title = (titles?["english"] as? String) ?? (titles?["romaji"] as? String) ?? ""
         let cover = media["coverImage"] as? [String: Any]
         let studios = ((media["studios"] as? [String: Any])?["nodes"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+        let start = media["startDate"] as? [String: Any]
         return ShowInfo(
             malID: malID, anilistID: id, title: title,
             synopsis: (media["description"] as? String).map(cleanSynopsis).flatMap { $0.isEmpty ? nil : $0 },
             score: media["averageScore"] as? Int ?? media["meanScore"] as? Int,
             format: media["format"] as? String, episodes: media["episodes"] as? Int, status: media["status"] as? String,
             season: media["season"] as? String, seasonYear: media["seasonYear"] as? Int, duration: media["duration"] as? Int,
+            startYear: start?["year"] as? Int, startMonth: start?["month"] as? Int, startDay: start?["day"] as? Int,
             studios: Array(studios.prefix(2)), genres: media["genres"] as? [String] ?? [],
             banner: (media["bannerImage"] as? String).flatMap { URL(string: $0) },
             cover: ((cover?["extraLarge"] ?? cover?["large"]) as? String).flatMap { URL(string: $0) },
@@ -227,15 +264,20 @@ nonisolated enum ShowInfoProvider {
     // MARK: Requests
 
     static let nodeFields = "id idMal type format status episodes title { english romaji } synonyms startDate { year month } coverImage { large } relations { edges { relationType node { id type } } }"
-    static let detailFields = "id idMal type format status episodes season seasonYear duration averageScore meanScore genres description(asHtml: false) bannerImage title { english romaji } synonyms startDate { year month } studios(isMain: true) { nodes { name } } coverImage { extraLarge large color } relations { edges { relationType node { id type } } }"
+    static let detailFields = "id idMal type format status episodes season seasonYear duration averageScore meanScore genres description(asHtml: false) bannerImage title { english romaji } synonyms startDate { year month day } studios(isMain: true) { nodes { name } } coverImage { extraLarge large color } relations { edges { relationType node { id type } } }"
 
+    /// One AniList GraphQL request; text from the user (a search) goes in `variables`, never
+    /// into the query itself.
     @concurrent
-    private static func query(_ graphQL: String) async throws -> Data {
-        var request = URLRequest(url: URL(string: "https://graphql.anilist.co")!, timeoutInterval: 10)
+    static func query(_ graphQL: String, variables: [String: String] = [:],
+                      timeout: TimeInterval = 10) async throws -> Data {
+        var request = URLRequest(url: URL(string: "https://graphql.anilist.co")!, timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["query": graphQL])
+        var body: [String: Any] = ["query": graphQL]
+        if !variables.isEmpty { body["variables"] = variables }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await SafariHTTPClient.shared.session.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw ProviderError.badResponse("AniList") }
         return data

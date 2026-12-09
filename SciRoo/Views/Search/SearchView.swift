@@ -14,8 +14,9 @@ nonisolated struct SourceFailure: Identifiable, Sendable {
 }
 
 /// Searches every source at once and shows one combined grid: a show on several sources is
-/// listed once and plays from whichever answers. A source that's slow or failing says so in a
-/// line above the results instead of holding them up.
+/// listed once and plays from whichever answers, and a series (its seasons, movies and dub
+/// listings) is one result, its other shows in its page's seasons row. A source that's slow or
+/// failing says so in a line above the results instead of holding them up.
 struct SearchView: View {
     @Environment(HistoryStore.self) private var history
     @State private var query = ""
@@ -24,7 +25,12 @@ struct SearchView: View {
     /// The combined list, merged once each time a source answers rather than on every redraw,
     /// and in the same update as the answer (see `record`), so it's never a frame behind.
     @State private var results: [Anime] = []
+    /// AniList's view of the search (which results are one series), asked alongside the sources.
+    @State private var series: SeriesIndex?
+    /// `results` folded to one per series: what the grid shows.
+    @State private var hits: [SeriesHit] = []
     @State private var searchTask: Task<Void, Never>?
+    @State private var seriesTask: Task<Void, Never>?
     @State private var geometry = FoldGeometry()
     @AppStorage(Prefs.recentSearches) private var recentStorage = ""
     @AppStorage(Prefs.preferredSource) private var preferredSource: Source = .hianime
@@ -73,7 +79,7 @@ struct SearchView: View {
                     submit(test)
                 }
             }
-            .onChange(of: preferredSource) { results = merged() }
+            .onChange(of: preferredSource) { regroup() }
     }
 
     @ViewBuilder
@@ -91,12 +97,12 @@ struct SearchView: View {
                     status
                         .padding(.horizontal, 20)
                     LazyVGrid(columns: layout.columns, alignment: .leading, spacing: 20) {
-                        ForEach(results) { anime in
-                            NavigationLink(value: BrowseRoute.anime(anime)) {
-                                PosterCard(anime: anime, caption: caption(for: anime))
+                        ForEach(hits) { hit in
+                            NavigationLink(value: BrowseRoute.anime(hit.anime)) {
+                                PosterCard(anime: hit.anime, caption: caption(for: hit))
                             }
                             .buttonStyle(.plain)
-                            .contextMenu { OpenInNewWindowButton(anime: anime) }
+                            .contextMenu { OpenInNewWindowButton(anime: hit.anime) }
                         }
                     }
                     .padding(.leading, layout.leadingInset)
@@ -154,10 +160,24 @@ struct SearchView: View {
         }
     }
 
-    /// Where it's available, or how far you've got.
-    private func caption(for anime: Anime) -> String {
-        if let entry = history.entry(for: anime) { return "Episode \(entry.lastEpisode)" }
-        return anime.sources.map(\.name).joined(separator: " · ")
+    /// How far you've got; else what the series holds; else where it's available.
+    private func caption(for hit: SeriesHit) -> String {
+        if let entry = history.entry(for: hit.anime) { return "Episode \(entry.lastEpisode)" }
+        if let summary = hit.summary { return summary }
+        return hit.anime.sources.map(\.name).joined(separator: " · ")
+    }
+
+    /// Merges the sources' answers and folds each series into one result.
+    private func regroup() {
+        results = merged()
+        // shows in history by every id they're known by, most recent first
+        var watched: [String: Int] = [:]
+        for (rank, entry) in history.entries.enumerated() {
+            for id in [entry.anime.id] + entry.anime.links.map(\.id) where watched[id] == nil { watched[id] = rank }
+        }
+        hits = SeriesGrouping.group(results, index: series, query: submittedQuery) { anime in
+            ([anime.id] + anime.links.map(\.id)).compactMap { watched[$0] }.min()
+        }
     }
 
     /// Searches every source at once; the grid fills in as each answers.
@@ -167,8 +187,19 @@ struct SearchView: View {
         submittedQuery = trimmed
         remember(trimmed)
         searchTask?.cancel()
+        seriesTask?.cancel()
         outcomes = Dictionary(uniqueKeysWithValues: Source.allCases.map { ($0, SourceOutcome.loading) })
         results = []
+        hits = []
+        series = nil
+        // usually in before the sources; until then (or if AniList is down) results aren't folded
+        // by series, only dub listings are
+        seriesTask = Task {
+            let index = await SeriesGrouping.index(for: trimmed)
+            guard !Task.isCancelled, trimmed == submittedQuery else { return }
+            series = index
+            regroup()
+        }
         searchTask = Task {
             await withTaskGroup(of: (Source, SourceOutcome).self) { group in
                 for source in Source.allCases {
@@ -195,7 +226,7 @@ struct SearchView: View {
 
     private func record(_ outcome: SourceOutcome, for source: Source) {
         outcomes[source] = outcome
-        results = merged()
+        regroup()
     }
 
     @concurrent

@@ -91,6 +91,31 @@ final class SciRooUITests: XCTestCase {
             tour.shot("07 After play")
         }
 
+        // Another season opens in the show page's place, not on top of it: one Back is search
+        let season = tour.element("franchise.card")
+        if season.waitForExistence(timeout: 15) {
+            if !season.isHittable { tour.app.swipeUp() }
+            let name = season.label
+            season.tap()
+            let current = tour.element("franchise.current")
+            let start = Date.now
+            while Date.now.timeIntervalSince(start) < 30, !(current.exists && current.label == name) { usleep(300_000) }
+            if current.exists, current.label == name {
+                tour.log("✅ Opened \(name) in the page's place")
+                tour.shot("06c Another season")
+                tour.app.navigationBars.buttons.element(boundBy: 0).tap()
+                if tour.element("poster").waitForExistence(timeout: 8) {
+                    tour.log("✅ One Back returns to the search")
+                } else {
+                    tour.problem("Back after switching seasons didn't return to the search")
+                }
+            } else {
+                tour.problem("\(name) didn't open from the seasons row")
+            }
+        } else {
+            tour.log("No other season to open")
+        }
+
         // Library (the show is in history now) and Settings
         tour.openTab("Library")
         tour.shot("09 Library")

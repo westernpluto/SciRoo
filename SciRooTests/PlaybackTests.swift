@@ -21,6 +21,27 @@ struct MALLookupTests {
         #expect(MALLookup.match(in: Self.response, keys: romaji.matchKeys) == 52991)
     }
 
+    /// HiAnime's "Jujutsu Kaisen 0 Movie" is AniList's movie "Jujutsu Kaisen 0"; the word only
+    /// gives way for a movie, never for the TV series whose name it shares.
+    @Test func aMovieMatchesWithoutTheWord() {
+        let answer = Data(#"""
+        {"data":{"Page":{"media":[
+         {"idMal":40748,"format":"TV","title":{"romaji":"Jujutsu Kaisen","english":"JUJUTSU KAISEN"},"synonyms":[]},
+         {"idMal":48561,"format":"MOVIE","title":{"romaji":"Gekijouban Jujutsu Kaisen 0","english":"JUJUTSU KAISEN 0"},"synonyms":["Jujutsu Kaisen 0"]}]}}}
+        """#.utf8)
+        func keys(_ title: String) -> (Set<String>, Set<String>) {
+            let keys = Anime(id: "x", title: title).matchKeys
+            return (keys.union(keys.map { SeriesGrouping.seriesKey($0, seasons: false) }),
+                    Set(keys.compactMap(SeriesGrouping.withoutMovieWord)))
+        }
+        let movie = keys("Jujutsu Kaisen 0 Movie")
+        #expect(MALLookup.match(in: answer, keys: movie.0, movieKeys: movie.1) == 48561)
+        let tv = keys("Jujutsu Kaisen (TV)")
+        #expect(MALLookup.match(in: answer, keys: tv.0, movieKeys: tv.1) == 40748)
+        let notAMovie = keys("Jujutsu Kaisen Movie") // "Jujutsu Kaisen" is the TV series: no
+        #expect(MALLookup.match(in: answer, keys: notAMovie.0, movieKeys: notAMovie.1) == nil)
+    }
+
     @Test func noExactMatchNoID() {
         let other = Anime(id: "z", title: "Frieren", source: .animegg)
         #expect(MALLookup.match(in: Self.response, keys: other.matchKeys) == nil)

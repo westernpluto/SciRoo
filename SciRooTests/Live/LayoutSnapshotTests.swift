@@ -31,6 +31,14 @@ struct LayoutSnapshotTests {
             sheetEpisode = list.episodes.first(where: { $0.overview != nil }) ?? list.episodes.first
         }
         let titan = (try? await Catalog.search("Attack on Titan", in: .hianime))?.first { Anime.matchKey($0.title) == "attack on titan" }
+        // a movie, part watched (Play is Resume, with the time left), and one not out yet
+        let movie = (try? await Catalog.search("Suzume", in: .hianime))?.first
+        if let movie, let film = try? await Catalog.episodes(for: movie).episodes.first {
+            history.record(movie, episode: film, mode: .sub)
+            history.updateProgress(for: movie, episode: film, position: 2900, duration: 7260)
+        }
+        let upcoming = (try? await Catalog.search("Eminence in Shadow Lost Echoes", in: .hianime))?
+            .first { $0.title.localizedCaseInsensitiveContains("lost echoes") }
 
         func screen<Content: View>(_ content: Content) -> AnyView {
             AnyView(NavigationStack { content.browseDestinations() }
@@ -56,6 +64,12 @@ struct LayoutSnapshotTests {
                 // a show with many seasons, movies and specials
                 if let titan = titan {
                     await Snapshots.render(screen(AnimeDetailView(anime: titan)), size: size, name: "detail-seasons", settle: .seconds(4))
+                }
+                if let movie {
+                    await Snapshots.render(screen(AnimeDetailView(anime: movie)), size: size, name: "detail-movie", settle: .seconds(4))
+                }
+                if let upcoming {
+                    await Snapshots.render(screen(AnimeDetailView(anime: upcoming)), size: size, name: "detail-upcoming", settle: .seconds(4))
                 }
                 // the sheet an episode opens
                 if let episode = sheetEpisode {

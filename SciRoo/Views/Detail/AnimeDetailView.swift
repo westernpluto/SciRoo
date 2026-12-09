@@ -1,14 +1,37 @@
 import SwiftUI
 
+/// A show's page. Another season (or movie) picked from its seasons row takes this page's place
+/// rather than opening on top of it, so Back always leads to where the show was opened from.
 struct AnimeDetailView: View {
+    let anime: Anime
+    @State private var current: Anime?
+    /// The franchise, shown on the next season's page while its own info loads.
+    @State private var carried: ShowInfo?
+
+    var body: some View {
+        let shown = current ?? anime
+        ShowPage(anime: shown, carried: carried) { next, franchise in
+            carried = franchise
+            current = next
+        }
+        .id(shown.id)
+    }
+}
+
+struct ShowPage: View {
     /// The show as it was opened; `show` adds what's learned (links to other sources, history).
     let anime: Anime
+    /// The previous season's info: its seasons rows stand in until this one's info is in.
+    var carried: ShowInfo?
+    /// Opens another season of the franchise in this page's place.
+    let onSwitch: (Anime, ShowInfo?) -> Void
 
     @Environment(HistoryStore.self) private var history
     @Environment(DownloadStore.self) private var downloads
     @AppStorage(Prefs.defaultMode) private var defaultMode: AudioMode = .sub
     @State private var modeOverride: AudioMode?
-    @State private var episodes: [Episode] = []
+    /// The episodes as the sources list them; `episodes` is what the page offers.
+    @State private var loaded: [Episode] = []
     @State private var phase: LoadPhase = .idle
     @State private var newestFirst = false
     @State private var playerRequest: PlayerRequest?
@@ -24,6 +47,9 @@ struct AnimeDetailView: View {
     /// The episode whose sheet is open, and one to play once it has closed.
     @State private var selected: Episode?
     @State private var pendingPlay: Episode?
+    /// The season being looked up on the sources, and one none of them has.
+    @State private var opening: Int?
+    @State private var missing: ShowInfo.Entry?
     @AppStorage(Prefs.preferredSource) private var preferredSource: Source = .hianime
     @Environment(\.isWideLayout) private var isWide
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -41,6 +67,16 @@ struct AnimeDetailView: View {
     private var modeBinding: Binding<AudioMode> {
         Binding(get: { mode }, set: { modeOverride = $0 })
     }
+    /// Nothing for a show that isn't out yet: a source may list a placeholder episode for it.
+    private var episodes: [Episode] { unreleased ? [] : loaded }
+    private var unreleased: Bool { info?.isUnreleased(today: EpisodeGuide.today) == true }
+    /// A movie (or a one-off special): Play, without an episode list.
+    private var isFeature: Bool {
+        guard episodes.count == 1, let info else { return false }
+        return info.format == "MOVIE" || (info.episodes == 1 && !["TV", "TV_SHORT"].contains(info.format ?? ""))
+    }
+    /// Still waiting on the sources (and nothing to show instead).
+    private var loadingEpisodes: Bool { episodes.isEmpty && !unreleased }
     private var orderedEpisodes: [Episode] { newestFirst ? episodes.reversed() : episodes }
     private var prefetchKey: String {
         "\(episodes.first?.source.rawValue ?? "")|\(episodes.count)|\(primaryIndex ?? -1)|\(mode.rawValue)"
@@ -60,7 +96,7 @@ struct AnimeDetailView: View {
         guard let index = primaryIndex else { return "Play" }
         let episode = episodes[index]
         if history.progress(for: anime, episode: episode)?.isResumable == true {
-            return "Resume \(episode.number)"
+            return isFeature ? "Resume" : "Resume \(episode.number)"
         }
         return episodes.count == 1 ? "Play" : "Play \(episode.number)"
     }
@@ -71,14 +107,14 @@ struct AnimeDetailView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbarContent }
             .task(id: reloadToken) {
-                guard loadedToken != reloadToken || episodes.isEmpty else { return }
+                guard loadedToken != reloadToken || loaded.isEmpty else { return }
                 await load()
             }
             // a source switched to in the player sticks: reload from it for the next Resume
             .onChange(of: entry?.chosenSource) { _, chosen in
                 guard let chosen, chosen != chosenSource, chosen != episodeSource else { return }
                 chosenSource = chosen
-                episodes = []
+                loaded = []
                 phase = .loading
                 reloadToken += 1
             }
@@ -112,25 +148,27 @@ struct AnimeDetailView: View {
             .fullScreenCover(item: $playerRequest) { request in
                 PlayerScreen(request: request, history: history)
             }
+            .alert("Not Found", isPresented: Binding(get: { missing != nil }, set: { if !$0 { missing = nil } }),
+                   presenting: missing) { _ in
+                Button("OK", role: .cancel) {}
+            } message: { entry in
+                Text("No source lists \(entry.title) yet.")
+            }
     }
 
+    /// The page, its header there at once (what's known of the show) and the episodes below
+    /// as they come; a source error or an empty list in its place when there's nothing else.
     @ViewBuilder
     private var content: some View {
-        if episodes.isEmpty {
-            switch phase {
-            case .failed(let error):
-                ErrorStateView(error: error, source: chosenSource ?? preferredSource) { reloadToken += 1 }
-            case .loaded:
-                ContentUnavailableView("No Episodes", systemImage: "film.stack",
-                                       description: Text("No source lists any episodes for this title yet."))
-            case .idle, .loading:
-                ProgressView("Loading episodes…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityIdentifier("detail.loading")
-            }
-        } else {
-            FoldAwareEpisodeGrid(anime: show, episodes: orderedEpisodes, lastWatched: entry?.lastEpisode,
-                                 mode: mode, backdrop: info?.banner ?? show.poster,
+        switch (loadingEpisodes, phase) {
+        case (true, .failed(let error)):
+            ErrorStateView(error: error, source: chosenSource ?? preferredSource) { reloadToken += 1 }
+        case (true, .loaded):
+            ContentUnavailableView("No Episodes", systemImage: "film.stack",
+                                   description: Text("No source lists any episodes for this title yet."))
+        default:
+            FoldAwareEpisodeGrid(anime: show, episodes: isFeature ? [] : orderedEpisodes, lastWatched: entry?.lastEpisode,
+                                 mode: mode, backdrop: info?.banner ?? show.poster ?? carried?.banner,
                                  onSelect: { selected = $0 }, onPlay: play) {
                 header
             }
@@ -154,7 +192,7 @@ struct AnimeDetailView: View {
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? 6 : 3)
                     if let info { ShowStatsLine(info: info) }
                     details
-                    if let upcoming = Catalog.upcomingEpisode(for: show) { upcomingLine(upcoming) }
+                    if !unreleased, let upcoming = Catalog.upcomingEpisode(for: show) { upcomingLine(upcoming) }
                     if isWide { actions.padding(.top, 8) }
                 }
             }
@@ -165,18 +203,36 @@ struct AnimeDetailView: View {
                     if let synopsis = info.synopsis { SynopsisText(text: synopsis) }
                 }
                 .frame(maxWidth: 720, alignment: .leading)
-                if info.seasons.count > 1 {
-                    FranchiseRow(title: "Seasons", entries: info.seasons, currentMALID: info.malID, numbered: true)
+            }
+            if let franchise = info ?? carried {
+                let current = info?.malID ?? show.malID
+                if franchise.seasons.count > 1 {
+                    FranchiseRow(title: "Seasons", entries: franchise.seasons, currentMALID: current, numbered: true,
+                                 opening: opening, onSelect: openSeason)
                 }
-                if !info.related.isEmpty {
-                    FranchiseRow(title: "Movies & Specials", entries: info.related, currentMALID: info.malID)
+                if !franchise.related.isEmpty {
+                    FranchiseRow(title: "Movies & Specials", entries: franchise.related, currentMALID: current,
+                                 opening: opening, onSelect: openSeason)
                 }
             }
-            Text("Episodes")
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
+            if loadingEpisodes {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Loading episodes…")
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 28)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("detail.loading")
+            } else if !episodes.isEmpty, !isFeature {
+                Text("Episodes")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+            }
         }
         .animation(.smooth, value: info?.anilistID)
+        .animation(.smooth, value: isFeature)
     }
 
     /// "28 episodes · HiAnime", where the source opens a menu to switch.
@@ -186,24 +242,12 @@ struct AnimeDetailView: View {
         let stacked = dynamicTypeSize.isAccessibilitySize
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))
         return layout {
-            Text(episodes.count == 1 ? "1 episode" : "\(episodes.count) episodes")
-                .lineLimit(1)
-            if !stacked { Text("·") }
-            Menu {
-                Picker("Source", selection: Binding(get: { activeSource }, set: { pick($0) })) {
-                    ForEach(Source.allCases) { source in
-                        Text(source.name).tag(source)
-                    }
-                }
-            } label: {
-                HStack(spacing: 3) {
-                    Text(activeSource.name)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.up.chevron.down").imageScale(.small)
-                }
+            if let count = countLabel {
+                Text(count)
+                    .lineLimit(1)
+                if !stacked, !unreleased { Text("·") }
             }
-            .fixedSize()
-            .accessibilityLabel("Source: \(activeSource.name)")
+            if !unreleased { sourceMenu }
             // episodes the source is missing came from another one
             if !fillSources.isEmpty {
                 Text("+ " + fillSources.map(\.name).joined(separator: ", "))
@@ -213,6 +257,33 @@ struct AnimeDetailView: View {
         }
         .font(.subheadline)
         .foregroundStyle(.secondary)
+    }
+
+    /// "28 episodes"; a movie's running time; nothing until the episodes are in.
+    private var countLabel: String? {
+        if isFeature || (unreleased && info?.format == "MOVIE") { return info?.runtimeLabel }
+        if unreleased { return info?.episodes.map { $0 == 1 ? "1 episode" : "\($0) episodes" } }
+        guard !episodes.isEmpty else { return nil }
+        return episodes.count == 1 ? "1 episode" : "\(episodes.count) episodes"
+    }
+
+    /// The source the episodes come from, as a menu to switch.
+    private var sourceMenu: some View {
+        Menu {
+            Picker("Source", selection: Binding(get: { activeSource }, set: { pick($0) })) {
+                ForEach(Source.allCases) { source in
+                    Text(source.name).tag(source)
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text(activeSource.name)
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down").imageScale(.small)
+            }
+        }
+        .fixedSize()
+        .accessibilityLabel("Source: \(activeSource.name)")
     }
 
     /// "Episode 1185 airs Sun, Dec 14", from the episode guide.
@@ -231,24 +302,88 @@ struct AnimeDetailView: View {
         return Source.allCases.filter { used.contains($0) && $0 != activeSource }
     }
 
+    /// Play (or Resume) and the audio choice, with Download and how far you've got for a
+    /// movie; for a show that isn't out yet, when it premieres.
+    @ViewBuilder
     private var actions: some View {
-        HStack(spacing: 12) {
-            Button(action: playPrimary) {
-                Label(primaryTitle, systemImage: "play.fill")
-                    .font(.headline)
-                    .frame(maxWidth: isWide ? nil : .infinity)
-                    .padding(.horizontal, isWide ? 12 : 0)
-            }
-            .buttonStyle(.glassProminent)
-            .controlSize(.large)
-            .disabled(primaryIndex == nil)
-            .accessibilityIdentifier("detail.play")
+        if unreleased, let info {
+            Label(info.premiereLabel, systemImage: "calendar")
+                .font(.headline)
+                .padding(.horizontal, 18)
+                .frame(minHeight: 50)
+                .glassEffect(.regular, in: .capsule)
+                .accessibilityIdentifier("detail.premiere")
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    Button(action: playPrimary) {
+                        Label(primaryTitle, systemImage: "play.fill")
+                            .font(.headline)
+                            .frame(maxWidth: isWide ? nil : .infinity)
+                            .padding(.horizontal, isWide ? 12 : 0)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .controlSize(.large)
+                    .disabled(primaryIndex == nil)
+                    .accessibilityIdentifier("detail.play")
 
-            Picker("Audio", selection: modeBinding) {
-                ForEach(AudioMode.allCases) { Text($0.label).tag($0) }
+                    Picker("Audio", selection: modeBinding) {
+                        ForEach(AudioMode.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 120)
+
+                    if isFeature, let movie = episodes.first { downloadButton(movie) }
+                }
+                if isFeature, let movie = episodes.first,
+                   let progress = history.progress(for: anime, episode: movie), progress.isResumable {
+                    HStack(spacing: 10) {
+                        ProgressView(value: progress.fraction)
+                            .frame(maxWidth: 200)
+                        Text("\(max(Int((progress.duration - progress.position) / 60), 1)) min left")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
             }
-            .pickerStyle(.segmented)
-            .frame(width: 120)
+        }
+    }
+
+    /// A movie's Download, showing how it's going.
+    private func downloadButton(_ episode: Episode) -> some View {
+        let item = downloads.item(show, episode, mode)
+        return Button {
+            downloads.download(episode, of: show, mode: mode)
+        } label: {
+            switch item?.state {
+            case .finished?:
+                Label("Downloaded", systemImage: "checkmark.circle.fill")
+            case .downloading?, .queued?:
+                Label("Downloading \(Int((item?.progress ?? 0) * 100))%", systemImage: "arrow.down.circle.dotted")
+            default:
+                Label("Download", systemImage: "arrow.down.circle")
+            }
+        }
+        .labelStyle(.iconOnly)
+        .font(.headline)
+        .buttonStyle(.glass)
+        .controlSize(.large)
+        .disabled(item != nil && item?.state != .failed)
+    }
+
+    /// Looks the season up on the sources and opens it in this page's place.
+    private func openSeason(_ entry: ShowInfo.Entry) {
+        guard opening == nil else { return }
+        opening = entry.anilistID
+        Task {
+            let found = await SeasonFinder.find(entry, in: history)
+            opening = nil
+            if let found {
+                onSwitch(found, info ?? carried)
+            } else {
+                missing = entry
+            }
         }
     }
 
@@ -256,7 +391,7 @@ struct AnimeDetailView: View {
         guard source != activeSource else { return }
         chosenSource = source
         history.setChosenSource(source, for: anime)
-        episodes = []
+        loaded = []
         phase = .loading
         reloadToken += 1
     }
@@ -274,10 +409,12 @@ struct AnimeDetailView: View {
         .visibilityPriority(.high)
 
         ToolbarOverflowMenu {
-            Button(newestFirst ? "Oldest First" : "Newest First", systemImage: "arrow.up.arrow.down") {
-                newestFirst.toggle()
+            if !isFeature, episodes.count > 1 {
+                Button(newestFirst ? "Oldest First" : "Newest First", systemImage: "arrow.up.arrow.down") {
+                    newestFirst.toggle()
+                }
             }
-            if let index = primaryIndex {
+            if !isFeature, let index = primaryIndex {
                 Button("Download Next 5", systemImage: "arrow.down.circle") {
                     for episode in episodes[index...].prefix(5) {
                         downloads.download(episode, of: show, mode: mode)
@@ -301,7 +438,7 @@ struct AnimeDetailView: View {
     }
 
     private func load(fresh: Bool = false) async {
-        if episodes.isEmpty { phase = .loading }
+        if loaded.isEmpty { phase = .loading }
         do {
             // the source you picked (here, or earlier in the player) first; kept five minutes,
             // pull to refresh to look again
@@ -310,8 +447,7 @@ struct AnimeDetailView: View {
             loadedToken = reloadToken
             learned = result.anime
             episodeSource = result.episodes.first?.source
-            let list = result.episodes
-            episodes = list
+            loaded = result.episodes
             phase = .loaded
         } catch is CancellationError {
             // view went away

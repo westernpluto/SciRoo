@@ -1,0 +1,147 @@
+import Foundation
+import Testing
+@testable import SciRoo
+
+@Suite("Search: one result per series")
+struct SeriesGroupingTests {
+    /// AniList's answer for "eminence in shadow" (2026-12-09), trimmed: two seasons and a movie
+    /// in one sequel chain, and a shorts series linked to it only as a side story.
+    static let anilist = Data(#"""
+    {"data":{"Page":{"media":[
+     {"id":130298,"idMal":48316,"format":"TV","title":{"english":"The Eminence in Shadow","romaji":"Kage no Jitsuryokusha ni Naritakute!"},"synonyms":[],"startDate":{"year":2022,"month":10,"day":5},
+      "relations":{"edges":[{"relationType":"ADAPTATION","node":{"id":108428,"type":"MANGA"}},{"relationType":"SIDE_STORY","node":{"id":156001,"type":"ANIME"}},{"relationType":"SEQUEL","node":{"id":161964,"type":"ANIME"}}]}},
+     {"id":161964,"idMal":54595,"format":"TV","title":{"english":"The Eminence in Shadow Season 2","romaji":"Kage no Jitsuryokusha ni Naritakute! 2nd Season"},"synonyms":[],"startDate":{"year":2023,"month":10,"day":4},
+      "relations":{"edges":[{"relationType":"PREQUEL","node":{"id":130298,"type":"ANIME"}},{"relationType":"SEQUEL","node":{"id":171952,"type":"ANIME"}}]}},
+     {"id":171952,"idMal":57584,"format":"MOVIE","title":{"english":"The Eminence in Shadow: Lost Echoes","romaji":"Kage no Jitsuryokusha ni Naritakute! Movie: Zankyou-hen"},"synonyms":[],"startDate":{"year":2027,"month":5,"day":null},
+      "relations":{"edges":[{"relationType":"PREQUEL","node":{"id":161964,"type":"ANIME"}}]}},
+     {"id":156001,"idMal":53406,"format":"ONA","title":{"english":"Em-Shade! Shorts","romaji":"Kage no Jitsuryokusha ni Naritakute! Mini"},"synonyms":[],"startDate":{"year":2022,"month":10,"day":26},
+      "relations":{"edges":[{"relationType":"PARENT","node":{"id":130298,"type":"ANIME"}},{"relationType":"SEQUEL","node":{"id":169929,"type":"ANIME"}}]}},
+     {"id":169929,"idMal":56842,"format":"TV_SHORT","title":{"english":"Em-Shade! Shorts Season 2","romaji":"Kage no Jitsuryokusha ni Naritakute! Mini 2nd Season"},"synonyms":[],"startDate":{"year":2023,"month":10,"day":5},
+      "relations":{"edges":[{"relationType":"PREQUEL","node":{"id":156001,"type":"ANIME"}}]}}
+    ]}}}
+    """#.utf8)
+
+    /// The combined search, as the sources answered it the same day: both seasons on three
+    /// sources, the movie on HiAnime only, and AnimeGG's separate dub listing.
+    static let results: [Anime] = [
+        Anime(id: "the-eminence-in-shadow-417", title: "The Eminence in Shadow",
+              altTitles: ["Kage no Jitsuryokusha ni Naritakute!"]),
+        Anime(id: "the-eminence-in-shadow-season-2-553", title: "The Eminence in Shadow Season 2",
+              altTitles: ["Kage no Jitsuryokusha ni Naritakute! 2nd Season"]),
+        Anime(id: "the-eminence-in-shadow-lost-echoes-691", title: "The Eminence in Shadow: Lost Echoes",
+              altTitles: ["Kage no Jitsuryokusha ni Naritakute! Movie: Zankyou-hen"]),
+        Anime(id: "animegg:kage-no-jitsuryokusha-ni-naritakute-dub", title: "Kage no Jitsuryokusha ni Naritakute! (Dub)",
+              source: .animegg, altTitles: ["The Eminence in Shadow, 陰の実力者になりたくて！"]),
+    ]
+
+    static var index: SeriesIndex { SeriesGrouping.parseIndex(anilist)! }
+
+    @Test func sequelsAndPrequelsAreOneSeries() throws {
+        let index = try #require(SeriesGrouping.parseIndex(Self.anilist))
+        let series = Dictionary(uniqueKeysWithValues: index.shows.map { ($0.anilistID, $0.series) })
+        #expect(series[130298] == series[161964])
+        #expect(series[161964] == series[171952])
+        #expect(series[156001] == series[169929])
+        #expect(series[156001] != series[130298]) // a side story is its own series, as on the show page
+        #expect(SeriesGrouping.parseIndex(Data("{}".utf8)) == nil)
+    }
+
+    @Test func aSeriesIsListedOnce() {
+        let hits = SeriesGrouping.group(Self.results, index: Self.index, query: "eminence in shadow")
+        #expect(hits.count == 1)
+        #expect(hits.first?.anime.id == "the-eminence-in-shadow-417") // the first season
+        #expect(hits.first?.members.count == 4)
+        #expect(hits.first?.summary == "2 seasons · Movie")
+    }
+
+    @Test func theResultIsWhatTheSearchNames() {
+        let second = SeriesGrouping.group(Self.results, index: Self.index, query: "Eminence in Shadow 2nd Season")
+        #expect(second.map(\.anime.id) == ["the-eminence-in-shadow-season-2-553"])
+        let movie = SeriesGrouping.group(Self.results, index: Self.index, query: "lost echoes")
+        #expect(movie.map(\.anime.id) == ["the-eminence-in-shadow-lost-echoes-691"])
+        let romaji = SeriesGrouping.group(Self.results, index: Self.index, query: "kage no jitsuryokusha")
+        #expect(romaji.map(\.anime.id) == ["the-eminence-in-shadow-417"])
+    }
+
+    @Test func theSeasonBeingWatchedComesFirst() {
+        let hits = SeriesGrouping.group(Self.results, index: Self.index, query: "eminence in shadow") { anime in
+            anime.id == "the-eminence-in-shadow-season-2-553" ? 0 : nil
+        }
+        #expect(hits.map(\.anime.id) == ["the-eminence-in-shadow-season-2-553"])
+    }
+
+    @Test func withoutAniListOnlyDubListingsFold() {
+        let hits = SeriesGrouping.group(Self.results, index: nil, query: "eminence in shadow")
+        #expect(hits.map(\.anime.id) == ["the-eminence-in-shadow-417", "the-eminence-in-shadow-season-2-553",
+                                          "the-eminence-in-shadow-lost-echoes-691"])
+        #expect(hits.first?.members.count == 2) // the first season and AnimeGG's dub
+    }
+
+    @Test func seriesAniListTellsApartStayApart() {
+        let index = SeriesIndex(shows: [
+            .init(anilistID: 1, malID: 10, keys: ["fullmetal alchemist"], format: "TV", start: 20031004, series: 1),
+            .init(anilistID: 2, malID: 20, keys: ["fullmetal alchemist season 2"], format: "TV", start: 20090405, series: 2),
+        ])
+        let results = [
+            Anime(id: "a", title: "Fullmetal Alchemist"),
+            Anime(id: "b", title: "Fullmetal Alchemist Season 2"),
+            Anime(id: "c", title: "Fullmetal Alchemist (Dub)", source: .animegg),
+        ]
+        let hits = SeriesGrouping.group(results, index: index, query: "fullmetal")
+        #expect(hits.map(\.anime.id) == ["a", "b"])
+        #expect(hits.first?.members.map(\.id) == ["a", "c"])
+    }
+
+    @Test func eachSeriesKeepsItsBestPlace() {
+        let index = SeriesIndex(shows: [
+            .init(anilistID: 1, malID: nil, keys: ["show a"], format: "TV", start: 2020_01_01, series: 1),
+            .init(anilistID: 2, malID: nil, keys: ["show a season 2"], format: "TV", start: 2021_01_01, series: 1),
+            .init(anilistID: 3, malID: nil, keys: ["show b"], format: "TV", start: 2020_01_01, series: 3),
+        ])
+        let results = [Anime(id: "a2", title: "Show A Season 2"), Anime(id: "b", title: "Show B"), Anime(id: "a", title: "Show A")]
+        let hits = SeriesGrouping.group(results, index: index, query: "show")
+        #expect(hits.map(\.anime.id) == ["a", "b"]) // series A where its season 2 was, opening its first season
+    }
+
+    /// HiAnime's "Jujutsu Kaisen (TV)" is AniList's "Jujutsu Kaisen"; AnimeHeaven lists it by
+    /// its English name only; and "Jujutsu Kaisen 0 Movie" is AniList's movie "Jujutsu Kaisen 0".
+    @Test func markersAndOtherNamesStillMatch() {
+        let index = SeriesIndex(shows: [
+            .init(anilistID: 1, malID: 40748, keys: ["jujutsu kaisen", "sorcery fight"], format: "TV", start: 2020_10_03, series: 1),
+            .init(anilistID: 2, malID: 51009, keys: ["jujutsu kaisen season 2"], format: "TV", start: 2023_07_06, series: 1),
+            .init(anilistID: 3, malID: 48561, keys: ["jujutsu kaisen 0"], format: "MOVIE", start: 2021_12_24, series: 1),
+        ])
+        let results = [
+            Anime(id: "s2", title: "Jujutsu Kaisen 2nd Season"),
+            Anime(id: "tv", title: "Jujutsu Kaisen (TV)"),
+            Anime(id: "movie", title: "Jujutsu Kaisen 0 Movie"),
+            Anime(id: "animeheaven:sf", title: "Sorcery Fight", source: .animeheaven),
+        ]
+        let hits = SeriesGrouping.group(results, index: index, query: "jujutsu kaisen")
+        #expect(hits.map(\.anime.id) == ["tv"]) // the first season, by the title that names it
+        #expect(hits.first?.members.count == 4)
+        #expect(hits.first?.summary == "2 seasons · Movie")
+    }
+
+    @Test func seriesKeys() {
+        let cases: [(String, String)] = [
+            ("The Eminence in Shadow Season 2", "the eminence in shadow"),
+            ("Kage no Jitsuryokusha ni Naritakute! 2nd Season", "kage no jitsuryokusha ni naritakute"),
+            ("Attack on Titan: The Final Season Part 2", "attack on titan"),
+            ("Mob Psycho 100 II", "mob psycho 100"),
+            ("Mob Psycho 100", "mob psycho 100"),
+            ("Jujutsu Kaisen 0: The Movie", "jujutsu kaisen 0"),
+            ("Kaguya-sama (Dub)", "kaguya sama"),
+            ("86", "86"),
+            ("Season 2", "season 2"),
+            ("Attack on Titan 3rd Season: Part II", "attack on titan"),
+            ("Attack on Titan The Final Season: Part II", "attack on titan"),
+            ("Mobile Suit Gundam 00: Second Season", "mobile suit gundam 00"),
+            ("Jujutsu Kaisen (TV)", "jujutsu kaisen"),
+        ]
+        for (title, key) in cases {
+            #expect(SeriesGrouping.seriesKey(Anime.matchKey(title)) == key, "\(title)")
+        }
+        #expect(SeriesGrouping.seriesKey(Anime.matchKey("Show Season 2 (Dub)"), seasons: false) == "show season 2")
+    }
+}

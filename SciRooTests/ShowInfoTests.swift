@@ -64,4 +64,38 @@ struct ShowInfoTests {
         #expect(entries[1].malID == 25777)
         #expect(entries[1].episodes == 12)
     }
+
+    @Test func aShowNotOutYetHasNothingToPlay() {
+        // The Eminence in Shadow: Lost Echoes, as AniList had it on 2026-12-09
+        var movie = ShowInfo(malID: 57584, anilistID: 171952, title: "The Eminence in Shadow: Lost Echoes",
+                             format: "MOVIE", episodes: 1, status: "NOT_YET_RELEASED", startYear: 2027, startMonth: 5)
+        #expect(movie.isUnreleased(today: "2026-12-09"))
+        #expect(movie.isUnreleased(today: "2027-05-20")) // "May 2027": could still be later in May
+        #expect(!movie.isUnreleased(today: "2027-06-01")) // AniList behind: trust the date
+        movie.startDay = 14
+        #expect(!movie.isUnreleased(today: "2027-05-14"))
+        movie.startYear = nil
+        #expect(movie.isUnreleased(today: "2027-05-14")) // no date at all: AniList's word
+        #expect(movie.premiereLabel == "Not out yet")
+        movie.status = "FINISHED"
+        #expect(!movie.isUnreleased(today: "2000-01-01"))
+        let year = ShowInfo(malID: 1, anilistID: 1, title: "", status: "NOT_YET_RELEASED", startYear: 2028)
+        #expect(year.premiereLabel == "Premieres 2028")
+    }
+
+    @Test func runtimes() {
+        func runtime(_ minutes: Int?) -> String? { ShowInfo(malID: 1, anilistID: 1, title: "", duration: minutes).runtimeLabel }
+        #expect(runtime(107) == "1 h 47 min")
+        #expect(runtime(120) == "2 h")
+        #expect(runtime(24) == "24 min")
+        #expect(runtime(nil) == nil)
+        #expect(runtime(0) == nil)
+    }
+
+    @Test func readsTheStartDate() throws {
+        let info = try #require(ShowInfoProvider.parseInfo(Self.detail, malID: 16498))
+        #expect(info.startYear == 2013)
+        #expect(info.startMonth == 4)
+        #expect(info.startDay == nil)
+    }
 }

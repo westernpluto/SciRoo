@@ -93,13 +93,17 @@ struct SynopsisText: View {
     }
 }
 
-/// The franchise's seasons (or its movies and specials) as cards, oldest first, this one marked.
+/// The franchise's seasons (or its movies and specials) as cards, oldest first, this one marked;
+/// tapping another opens it in the page's place.
 struct FranchiseRow: View {
     let title: String
     let entries: [ShowInfo.Entry]
-    /// This show's MAL id: its card isn't a link.
+    /// This show's MAL id: its card isn't a button.
     let currentMALID: Int?
     var numbered = false
+    /// The entry being looked up (AniList id): its card shows a spinner, the others wait.
+    var opening: Int?
+    let onSelect: (ShowInfo.Entry) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -112,11 +116,16 @@ struct FranchiseRow: View {
                         let isCurrent = entry.malID != nil && entry.malID == currentMALID
                         if isCurrent {
                             FranchiseCard(entry: entry, number: numbered ? index + 1 : nil, isCurrent: true)
+                                .accessibilityIdentifier("franchise.current")
                         } else {
-                            NavigationLink(value: BrowseRoute.season(entry)) {
-                                FranchiseCard(entry: entry, number: numbered ? index + 1 : nil, isCurrent: false)
+                            Button { onSelect(entry) } label: {
+                                FranchiseCard(entry: entry, number: numbered ? index + 1 : nil, isCurrent: false,
+                                              isOpening: opening == entry.id)
                             }
                             .buttonStyle(.plain)
+                            .disabled(opening != nil && opening != entry.id)
+                            .accessibilityLabel(entry.title)
+                            .accessibilityIdentifier("franchise.card")
                         }
                     }
                 }
@@ -133,6 +142,7 @@ struct FranchiseCard: View {
     let entry: ShowInfo.Entry
     let number: Int?
     let isCurrent: Bool
+    var isOpening = false
 
     private var caption: String {
         var parts: [String] = []
@@ -156,6 +166,16 @@ struct FranchiseCard: View {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(isCurrent ? Color.accentColor : .clear, lineWidth: 3)
             }
+            .overlay {
+                if isOpening {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.black.opacity(0.45))
+                        ProgressView().tint(.white)
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .animation(.smooth, value: isOpening)
             .overlay(alignment: .topLeading) {
                 if let number {
                     Text("\(number)")
@@ -170,7 +190,7 @@ struct FranchiseCard: View {
                 .font(.caption.weight(.semibold))
                 .lineLimit(2, reservesSpace: true)
                 .frame(width: 96, alignment: .leading)
-            Text(isCurrent ? "Watching" : caption)
+            Text(isCurrent ? "Viewing" : caption)
                 .font(.caption2)
                 .foregroundStyle(isCurrent ? Color.accentColor : Color.secondary)
                 .lineLimit(1)
@@ -185,45 +205,17 @@ struct FranchiseCard: View {
     }
 }
 
-/// Another season, opened from the seasons row: found on the sources (or in history, so its
-/// progress carries over), then shown like any show.
-struct SeasonDestination: View {
-    let entry: ShowInfo.Entry
-    @Environment(HistoryStore.self) private var history
-    @State private var found: Anime?
-    @State private var searched = false
-
-    var body: some View {
-        Group {
-            if let found {
-                AnimeDetailView(anime: found)
-                    .id(found.id)
-            } else if searched {
-                ContentUnavailableView("Not Found", systemImage: "magnifyingglass",
-                                       description: Text("No source lists \(entry.title) yet."))
-                    .navigationTitle(entry.title)
-            } else {
-                ProgressView("Finding \(entry.title)…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .navigationTitle(entry.title)
-                    .navigationBarTitleDisplayMode(.inline)
-            }
+/// Finds another season (or movie) of a show on the sources: in history first (so its
+/// progress carries over), else by its titles, else (when AniList gives its MAL id) as its
+/// episode guide lists it, playable by MAL id.
+enum SeasonFinder {
+    static func find(_ entry: ShowInfo.Entry, in history: HistoryStore) async -> Anime? {
+        if let malID = entry.malID, let watched = history.entries.first(where: { $0.anime.malID == malID }) {
+            return watched.anime
         }
-        .task {
-            guard found == nil else { return }
-            if let malID = entry.malID, let watched = history.entries.first(where: { $0.anime.malID == malID }) {
-                found = watched.anime
-                return
-            }
-            if let show = await Catalog.findShow(entry) {
-                found = show
-            } else if let malID = entry.malID {
-                // on no source by name: its episode guide still lists it, and it plays by MAL id
-                found = Anime(id: "mal:\(malID)", title: entry.title, malID: malID, poster: entry.cover,
-                              altTitles: entry.altTitles)
-            }
-            searched = true
-        }
+        if let show = await Catalog.findShow(entry) { return show }
+        guard let malID = entry.malID else { return nil }
+        return Anime(id: "mal:\(malID)", title: entry.title, malID: malID, poster: entry.cover, altTitles: entry.altTitles)
     }
 }
 

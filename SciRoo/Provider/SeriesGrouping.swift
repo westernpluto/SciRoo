@@ -1,0 +1,290 @@
+import Foundation
+
+// Search lists a series once. The sources list every season, movie and dub as a show of its
+// own; AniList knows which belong together (sequels and prequels, the chain a show page's
+// seasons row follows), so a search asks it once, alongside the sources, and folds each series
+// into one result. That result opens the season you've been watching, else the one the search
+// names, else the first; the others are a tap away in its page's seasons row.
+
+/// What AniList finds for a search: its shows, and the series each belongs to.
+nonisolated struct SeriesIndex: Sendable, Equatable {
+    nonisolated struct Show: Sendable, Equatable {
+        let anilistID: Int
+        let malID: Int?
+        /// `Anime.matchKey` of its English and romaji titles and synonyms.
+        let keys: Set<String>
+        /// AniList's format: TV, TV_SHORT, ONA, MOVIE, OVA, SPECIAL, MUSIC.
+        let format: String?
+        /// yyyymmdd, unknown parts high so they sort last.
+        let start: Int
+        /// The series: the same for every show sequels and prequels connect.
+        var series: Int
+
+        var isSeason: Bool { ["TV", "TV_SHORT", "ONA"].contains(format ?? "") }
+    }
+
+    var shows: [Show]
+
+    /// The show a search result is: by MAL id when the source gave one, else by a shared title
+    /// (its own title before its other names, which can be shared), never one whose MAL id
+    /// differs from the result's.
+    func show(for anime: Anime, keys: Set<String>) -> Show? {
+        if let mal = anime.malID, let match = shows.first(where: { $0.malID == mal }) { return match }
+        let matches = shows.filter { show in
+            !show.keys.isDisjoint(with: keys) && (anime.malID == nil || show.malID == nil || show.malID == anime.malID)
+        }
+        let own = Anime.matchKey(anime.title)
+        return matches.first { $0.keys.contains(own) } ?? matches.first
+    }
+}
+
+/// One search result: a show, or a series of them shown as one.
+nonisolated struct SeriesHit: Identifiable, Sendable, Equatable {
+    /// The show the result shows and opens.
+    var anime: Anime
+    /// Every result that's part of the same series, `anime` included, in search order.
+    var members: [Anime]
+    /// "3 seasons · Movie", when the series is more than one show.
+    var summary: String?
+
+    var id: String { anime.id }
+}
+
+nonisolated enum SeriesGrouping {
+    // MARK: AniList
+
+    /// AniList's answer for a search, kept ten minutes; nil when it can't be reached (then
+    /// only a source's separate dub listings are folded, see `group`).
+    @concurrent
+    static func index(for query: String) async -> SeriesIndex? {
+        let key = Anime.matchKey(query)
+        guard !key.isEmpty else { return nil }
+        if let kept = cache.value(for: key) { return kept }
+        guard let data = try? await ShowInfoProvider.query(searchQuery, variables: ["search": query], timeout: 6),
+              let index = parseIndex(data)
+        else { return nil }
+        cache.store(index, for: key)
+        return index
+    }
+
+    static let searchQuery = "query ($search: String) { Page(perPage: 25) { media(search: $search, type: ANIME, sort: SEARCH_MATCH) { id idMal format title { english romaji } synonyms startDate { year month day } relations { edges { relationType node { id type } } } } } }"
+
+    private static let cache = TimedCache<SeriesIndex>(lifetime: 600, limit: 40)
+
+    /// `Page.media` → shows, each with its series: shows linked by sequel or prequel edges,
+    /// directly or through a show the page doesn't list, are one series.
+    static func parseIndex(_ data: Data) -> SeriesIndex? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let page = (root["data"] as? [String: Any])?["Page"] as? [String: Any],
+              let media = page["media"] as? [[String: Any]]
+        else { return nil }
+        var parent: [Int: Int] = [:]
+        func find(_ id: Int) -> Int {
+            var id = id
+            while let up = parent[id], up != id { id = up }
+            return id
+        }
+        func join(_ a: Int, _ b: Int) {
+            if parent[a] == nil { parent[a] = a }
+            if parent[b] == nil { parent[b] = b }
+            let ra = find(a), rb = find(b)
+            if ra != rb { parent[max(ra, rb)] = min(ra, rb) }
+        }
+        var shows: [SeriesIndex.Show] = []
+        for object in media {
+            guard let id = object["id"] as? Int else { continue }
+            join(id, id)
+            for neighbour in ShowInfoProvider.chainNeighbours(of: object) { join(id, neighbour) }
+            let titles = object["title"] as? [String: Any]
+            let names = [titles?["english"], titles?["romaji"]].compactMap { $0 as? String }
+                + (object["synonyms"] as? [String] ?? [])
+            let start = object["startDate"] as? [String: Any]
+            let ymd = ((start?["year"] as? Int) ?? 9999) * 10000 + ((start?["month"] as? Int) ?? 99) * 100
+                + ((start?["day"] as? Int) ?? 99)
+            shows.append(.init(anilistID: id, malID: object["idMal"] as? Int,
+                               keys: Set(names.map(Anime.matchKey).filter { !$0.isEmpty }),
+                               format: object["format"] as? String, start: ymd, series: id))
+        }
+        for index in shows.indices { shows[index].series = find(shows[index].anilistID) }
+        return SeriesIndex(shows: shows)
+    }
+
+    // MARK: Grouping (pure, covered by unit tests)
+
+    /// Folds `results` (the combined search, best first) into one hit per series, each where
+    /// its best-placed show was. Results are one series when AniList says so; a result AniList
+    /// doesn't know joins the one whose title it shares once "Season 2", "Part 2", "Movie" or
+    /// "(Dub)" is set aside (without AniList, only "(Dub)": a season with no page listing its
+    /// seasons would be lost). `watched` ranks shows in history, most recent 0.
+    static func group(_ results: [Anime], index: SeriesIndex?, query: String,
+                      watched: (Anime) -> Int? = { _ in nil }) -> [SeriesHit] {
+        let count = results.count
+        guard count > 1 else { return results.map { SeriesHit(anime: $0, members: [$0]) } }
+        let keys = results.map(\.matchKeys)
+        let shows = results.indices.map { show(for: results[$0], keys: keys[$0], in: index) }
+        let bases = keys.map { Set($0.map { seriesKey($0, seasons: index != nil) }) }
+        // a result's names and, when AniList knows it, AniList's (its romaji, English, synonyms)
+        let names = results.indices.map { keys[$0].union(shows[$0]?.keys ?? []) }
+
+        var parent = Array(0..<count)
+        var seriesOf: [Int: Int] = [:] // group root → AniList series
+        for i in 0..<count { if let series = shows[i]?.series { seriesOf[i] = series } }
+        func find(_ i: Int) -> Int {
+            var i = i
+            while parent[i] != i { i = parent[i] }
+            return i
+        }
+        func join(_ a: Int, _ b: Int) {
+            let ra = find(a), rb = find(b)
+            guard ra != rb else { return }
+            // never two series AniList tells apart, whatever their titles share
+            if let sa = seriesOf[ra], let sb = seriesOf[rb], sa != sb { return }
+            let (root, child) = (min(ra, rb), max(ra, rb))
+            parent[child] = root
+            seriesOf[root] = seriesOf[root] ?? seriesOf[child]
+        }
+        for i in 0..<count {
+            for j in (i + 1)..<count {
+                if let a = shows[i], let b = shows[j] {
+                    if a.series == b.series { join(i, j) }
+                } else if !bases[i].isDisjoint(with: bases[j]) {
+                    join(i, j)
+                }
+            }
+        }
+
+        var order: [Int] = []
+        var groups: [Int: [Int]] = [:]
+        for i in 0..<count {
+            let root = find(i)
+            if groups[root] == nil { order.append(root) }
+            groups[root, default: []].append(i)
+        }
+
+        let queryWords = Set(Anime.matchKey(query).split(separator: " ").map(String.init))
+        /// Extra words in the closest of the show's names holding every word searched for;
+        /// nil when none holds them all.
+        func fit(_ i: Int) -> Int? {
+            names[i].compactMap { key -> Int? in
+                let words = key.split(separator: " ").map(String.init)
+                return queryWords.isSubset(of: words) ? words.count - queryWords.count : nil
+            }.min()
+        }
+        /// Whether the result's own title holds every word searched for (it's what the card shows).
+        func titled(_ i: Int) -> Bool {
+            queryWords.isSubset(of: Anime.matchKey(results[i].title).split(separator: " ").map(String.init))
+        }
+        /// A source's separate dub (or sub) listing: never the one a series opens on.
+        func dubbed(_ i: Int) -> Bool {
+            ["dub", "dubbed", "sub", "subbed"].contains(Anime.matchKey(results[i].title).split(separator: " ").last.map(String.init) ?? "")
+        }
+
+        return order.map { root in
+            let members = groups[root] ?? [root]
+            guard members.count > 1 else { return SeriesHit(anime: results[root], members: [results[root]]) }
+            // the season last watched; else what the search names exactly; else, of the shows
+            // holding every word searched for, the first season
+            let named = members.filter { fit($0) != nil }
+            let candidates = named.isEmpty ? members : named
+            let chosen = candidates.min { a, b in
+                rank(a, watched(results[a]), fit(a), dubbed(a), titled(a), shows[a])
+                    .lexicographicallyPrecedes(rank(b, watched(results[b]), fit(b), dubbed(b), titled(b), shows[b]))
+            } ?? root
+            return SeriesHit(anime: results[chosen], members: members.map { results[$0] },
+                             summary: summary(members.map { (results[$0], shows[$0]) }))
+        }
+    }
+
+    /// In order: watched most recently; named exactly by the search; a season (before a movie,
+    /// before a show AniList doesn't know); the earliest; the closest name; not a dub listing;
+    /// titled with what was searched for; placed first.
+    private static func rank(_ i: Int, _ watched: Int?, _ fit: Int?, _ dubbed: Bool, _ titled: Bool,
+                             _ show: SeriesIndex.Show?) -> [Int] {
+        [watched ?? Int.max,
+         fit == 0 ? 0 : 1,
+         show.map { $0.isSeason ? 0 : 1 } ?? 2,
+         show?.start ?? Int.max,
+         fit ?? Int.max,
+         dubbed ? 1 : 0,
+         titled ? 0 : 1,
+         i]
+    }
+
+    /// The AniList show a result is: by its names; else by them without "(TV)" or "(Dub)";
+    /// else, for a "… Movie", a movie AniList names without the word.
+    static func show(for anime: Anime, keys: Set<String>, in index: SeriesIndex?) -> SeriesIndex.Show? {
+        guard let index else { return nil }
+        if let show = index.show(for: anime, keys: keys) { return show }
+        let bare = Set(keys.map { seriesKey($0, seasons: false) })
+        if bare != keys, let show = index.show(for: anime, keys: bare) { return show }
+        let movie = Set(keys.compactMap(withoutMovieWord))
+        if !movie.isEmpty, let show = index.show(for: anime, keys: movie), show.format == "MOVIE" { return show }
+        return nil
+    }
+
+    /// "3 seasons · Movie · 2 specials": AniList's shows by kind. Only when AniList knows none
+    /// of them, a result counts as a season when its title names one (two sources can name the
+    /// same season differently, and a dub listing counts as nothing).
+    static func summary(_ members: [(anime: Anime, show: SeriesIndex.Show?)]) -> String? {
+        var seen = Set<Int>()
+        var seasons = 0, movies = 0, specials = 0
+        let known = members.contains { $0.show != nil }
+        for (anime, show) in members where (show != nil) == known {
+            if let show {
+                guard seen.insert(show.anilistID).inserted else { continue }
+                if show.isSeason { seasons += 1 } else if show.format == "MOVIE" { movies += 1 } else { specials += 1 }
+            } else {
+                let key = Anime.matchKey(anime.title)
+                if seriesKey(key) != seriesKey(key, seasons: false) { seasons += 1 }
+            }
+        }
+        guard seasons + movies + specials > 1 else { return nil }
+        var parts: [String] = []
+        if seasons > 0 { parts.append(seasons == 1 ? "1 season" : "\(seasons) seasons") }
+        if movies > 0 { parts.append(movies == 1 ? "Movie" : "\(movies) movies") }
+        if specials > 0 { parts.append(specials == 1 ? "Special" : "\(specials) specials") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// "jujutsu kaisen 0 movie" → "jujutsu kaisen 0" (and "… the movie" likewise); nil when the
+    /// key doesn't end that way. Only for matching a show AniList lists as a movie.
+    static func withoutMovieWord(_ key: String) -> String? {
+        var words = key.split(separator: " ").map(String.init)
+        guard words.count > 1, let last = words.last, ["movie", "film"].contains(last) else { return nil }
+        words.removeLast()
+        if words.count > 1, words.last == "the" { words.removeLast() }
+        return words.joined(separator: " ")
+    }
+
+    /// A title key without what tells one show of a series from another: "season 2" ("2nd
+    /// Season" reads that way already), "second season", "part 2" or "part II", "cour 2",
+    /// "final season", a trailing "2" or "II", "movie", and a "(TV)", dub or sub marker; only
+    /// the markers when `seasons` is false. Never strips a title down to nothing.
+    static func seriesKey(_ key: String, seasons: Bool = true) -> String {
+        var words = key.split(separator: " ").map(String.init)
+        func dropThe() { if words.count > 1, words.last == "the" { words.removeLast() } }
+        let romans: Set<String> = ["i", "ii", "iii", "iv", "v", "vi"]
+        let ordinals: Set<String> = ["first", "second", "third", "fourth", "fifth", "sixth", "final"]
+        while words.count > 1, let last = words.last {
+            let previous = words[words.count - 2]
+            if ["dub", "dubbed", "sub", "subbed", "uncensored", "tv"].contains(last) {
+                words.removeLast()
+            } else if !seasons {
+                break
+            } else if words.count > 2, ["season", "part", "cour"].contains(previous), Int(last) != nil || romans.contains(last) {
+                words.removeLast(2)
+            } else if words.count > 2, last == "season", ordinals.contains(previous) {
+                words.removeLast(2)
+                dropThe()
+            } else if ["movie", "film"].contains(last) {
+                words.removeLast()
+                dropThe()
+            } else if ["ii", "iii", "iv"].contains(last) || (words.count > 2 && ["2", "3", "4", "5", "6", "7", "8", "9"].contains(last)) {
+                words.removeLast()
+            } else {
+                break
+            }
+        }
+        return words.joined(separator: " ")
+    }
+}
