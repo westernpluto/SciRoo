@@ -4,8 +4,8 @@ import Foundation
 // own; AniList knows which belong together (sequels and prequels, the chain a show page's
 // seasons row follows), so a search asks it once, alongside the sources, and folds each series
 // into one result. That result shows the series as the search names it (its first season, or
-// the season or movie searched for) with the series' cover, and opens where you left off; the
-// others are a tap away in its page's seasons row, each with its own cover.
+// the season or movie searched for), with that listing's own poster, and opens where you left
+// off; the others are a tap away in its page's seasons row.
 
 /// What AniList finds for a search: its shows, and the series each belongs to.
 nonisolated struct SeriesIndex: Sendable, Equatable {
@@ -20,19 +20,13 @@ nonisolated struct SeriesIndex: Sendable, Equatable {
         let start: Int
         /// The series: the same for every show sequels and prequels connect.
         var series: Int
+        /// Its AniList cover: for a listing that has no poster of its own.
         var cover: URL? = nil
 
         var isSeason: Bool { ["TV", "TV_SHORT", "ONA"].contains(format ?? "") }
     }
 
     var shows: [Show]
-
-    /// A series' cover: its first season's (its first TV season, if it has one), as on its page.
-    func cover(of series: Int) -> URL? {
-        let seasons = shows.filter { $0.series == series && $0.isSeason }
-        let first = seasons.filter { $0.format == "TV" }.min { $0.start < $1.start } ?? seasons.min { $0.start < $1.start }
-        return first?.cover
-    }
 
     /// The show a search result is: by MAL id when the source gave one, else by a shared title
     /// (its own title before its other names, which can be shared), never one whose MAL id
@@ -60,17 +54,13 @@ nonisolated struct SeriesHit: Identifiable, Sendable, Equatable {
     var summary: String?
     /// "Season 2", when it opens on a later season than its face shows.
     var continues: String?
-    /// The series' cover (the face's poster) when AniList gave it.
-    var seriesCover: URL?
 
-    init(face: Anime, anime: Anime? = nil, members: [Anime]? = nil, summary: String? = nil, continues: String? = nil,
-         seriesCover: URL? = nil) {
+    init(face: Anime, anime: Anime? = nil, members: [Anime]? = nil, summary: String? = nil, continues: String? = nil) {
         self.face = face
         self.anime = anime ?? face
         self.members = members ?? [face]
         self.summary = summary
         self.continues = continues
-        self.seriesCover = seriesCover
     }
 
     var id: String { face.id }
@@ -149,13 +139,9 @@ nonisolated enum SeriesGrouping {
         let count = results.count
         guard count > 1 else {
             return results.map { anime in
-                // one result: the series' cover on its card when AniList knows its series
-                let show = show(for: anime, keys: anime.matchKeys, in: index)
-                var face = anime, opens = anime
-                if let show, let cover = show.cover { opens.poster = cover }
-                let series = show.flatMap { index?.cover(of: $0.series) }
-                if let cover = series ?? show?.cover { face.poster = cover }
-                return SeriesHit(face: face, anime: opens, seriesCover: series)
+                var anime = anime
+                if anime.poster == nil { anime.poster = show(for: anime, keys: anime.matchKeys, in: index)?.cover }
+                return SeriesHit(face: anime)
             }
         }
         let keys = results.map(\.matchKeys)
@@ -217,28 +203,17 @@ nonisolated enum SeriesGrouping {
             ["dub", "dubbed", "sub", "subbed"].contains(Anime.matchKey(results[i].title).split(separator: " ").last.map(String.init) ?? "")
         }
 
-        /// What a result opens, with its own cover from AniList (the one its page shows).
-        func own(_ i: Int) -> Anime {
+        /// A result with the site's own poster (its title-card art); AniList's cover only when
+        /// the listing has none.
+        func listed(_ i: Int) -> Anime {
             var anime = results[i]
-            if let cover = shows[i]?.cover { anime.poster = cover }
-            return anime
-        }
-        /// The cover of a result's series (its first season's), when AniList gave it.
-        func seriesCover(_ i: Int) -> URL? {
-            guard let index, let series = shows[i]?.series ?? seriesOf[find(i)] else { return nil }
-            return index.cover(of: series)
-        }
-        /// A result's card: with its series' cover, so a series looks like itself in search
-        /// whichever season or movie the card is.
-        func dressed(_ i: Int) -> Anime {
-            var anime = own(i)
-            if let cover = seriesCover(i) { anime.poster = cover }
+            if anime.poster == nil { anime.poster = shows[i]?.cover }
             return anime
         }
 
         return order.map { root in
             let members = groups[root] ?? [root]
-            guard members.count > 1 else { return SeriesHit(face: dressed(root), anime: own(root)) }
+            guard members.count > 1 else { return SeriesHit(face: listed(root)) }
             // of the shows holding every word searched for: what the search names exactly, else
             // the first season; and to open, the one of those watched last, if any
             let named = members.filter { fit($0) != nil }
@@ -251,10 +226,9 @@ nonisolated enum SeriesGrouping {
             }
             let face = best { _ in nil }
             let opens = best { watched(results[$0]) }
-            return SeriesHit(face: dressed(face), anime: own(opens), members: members.map { results[$0] },
+            return SeriesHit(face: listed(face), anime: listed(opens), members: members.map { results[$0] },
                              summary: summary(members.map { (results[$0], shows[$0]) }),
-                             continues: opens == face ? nil : seasonLabel(results[opens], show: shows[opens]),
-                             seriesCover: seriesCover(face))
+                             continues: opens == face ? nil : seasonLabel(results[opens], show: shows[opens]))
         }
     }
 

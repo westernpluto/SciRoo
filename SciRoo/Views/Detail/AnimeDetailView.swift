@@ -54,13 +54,10 @@ struct ShowPage: View {
     @Environment(\.isWideLayout) private var isWide
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    /// Links learned while loading, plus whatever history knows (artwork, MAL id, links), with the
-    /// series' cover: listed anywhere (Continue Watching, the Library, downloads), it's the series,
-    /// whichever season or movie it is. The page itself shows the season's or movie's own.
+    /// Links learned while loading, plus whatever history knows (artwork, MAL id, links).
     private var show: Anime {
         var show = learned ?? anime
         if let saved = entry?.anime { show.merge(saved) }
-        if let cover = info?.showCover { show.poster = cover }
         return show
     }
     private var activeSource: Source { episodeSource ?? chosenSource ?? show.source }
@@ -70,8 +67,8 @@ struct ShowPage: View {
     private var modeBinding: Binding<AudioMode> {
         Binding(get: { mode }, set: { modeOverride = $0 })
     }
-    /// This season's (or movie's) own cover: inside a series, each season looks like itself.
-    private var seasonCover: URL? { info?.cover ?? anime.poster }
+    /// The season's (or movie's) own poster: the site's title-card art, else AniList's cover.
+    private var seasonCover: URL? { show.poster ?? info?.cover }
     /// Nothing for a show that isn't out yet: a source may list a placeholder episode for it.
     private var episodes: [Episode] { unreleased ? [] : loaded }
     private var unreleased: Bool { info?.isUnreleased(today: EpisodeGuide.today) == true }
@@ -132,13 +129,13 @@ struct ShowPage: View {
                 await PreparedAssets.prepare(info)
             }
             .task(id: anime.id) {
+                // an AniList cover an earlier build saved over the site's poster: the site's again
+                if let saved = entry?.anime.poster, saved.host()?.contains("anilist") == true,
+                   let own = anime.poster, own.host()?.contains("anilist") == false {
+                    history.setPoster(own, for: anime)
+                }
                 if let malID = show.malID, let kept = ShowInfoProvider.cached(malID: malID) { info = kept }
                 if let fetched = await Catalog.showInfo(for: show) { info = fetched }
-                // listed everywhere with the series' cover
-                if let cover = info?.showCover {
-                    SeriesArtStore.shared.remember(cover, for: anime)
-                    if entry != nil { history.setPoster(cover, for: anime) }
-                }
             }
             .sheet(item: $selected, onDismiss: {
                 if let episode = pendingPlay {
@@ -178,7 +175,7 @@ struct ShowPage: View {
                                    description: Text("No source lists any episodes for this title yet."))
         default:
             FoldAwareEpisodeGrid(anime: show, episodes: isFeature ? [] : orderedEpisodes, lastWatched: entry?.lastEpisode,
-                                 mode: mode, backdrop: info?.banner ?? seasonCover ?? carried?.banner,
+                                 mode: mode, backdrop: info?.banner ?? show.poster ?? carried?.banner,
                                  onSelect: { selected = $0 }, onPlay: play) {
                 header
             }
@@ -390,8 +387,8 @@ struct ShowPage: View {
             let found = await SeasonFinder.find(entry, in: history)
             opening = nil
             if var found {
-                // with the cover its card in the row has (its page's own)
-                if let cover = entry.poster ?? entry.cover { found.poster = cover }
+                // the site's own poster; AniList's cover when the site has none
+                if found.poster == nil { found.poster = entry.cover }
                 onSwitch(found, info ?? carried)
             } else {
                 missing = entry

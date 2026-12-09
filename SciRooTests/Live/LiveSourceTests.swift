@@ -311,17 +311,6 @@ struct LiveCombinedTests {
             hits.map { "\($0.face.title) (\($0.members.count) shows\($0.summary.map { ": " + $0 } ?? ""))" }.joined(separator: "; ")
         }
         #expect(hits.first?.face.title == "The Eminence in Shadow")
-        try await step(area, "one cover for the series") {
-            guard let first = await ShowInfoProvider.info(malID: 48316), let second = await ShowInfoProvider.info(malID: 54595)
-            else { throw LiveFailure("no info") }
-            guard second.showCover == first.showCover, first.showCover != nil else {
-                throw LiveFailure("season 2 shows \(second.showCover?.lastPathComponent ?? "none"), season 1 \(first.showCover?.lastPathComponent ?? "none")")
-            }
-            guard hits.first?.face.poster == first.showCover else {
-                throw LiveFailure("the search result shows \(hits.first?.face.poster?.lastPathComponent ?? "none")")
-            }
-            return first.showCover
-        } detail: { "every season and the search result: \($0?.lastPathComponent ?? "")" }
         try await step(area, "Lost Echoes isn't out: nothing to play") {
             guard let info = await ShowInfoProvider.info(malID: 57584) else { throw LiveFailure("no info") }
             // released by the time this runs: nothing to check
@@ -331,39 +320,6 @@ struct LiveCombinedTests {
         } detail: { info in
             "\(info.formatLabel ?? "?"), \(info.statusLabel ?? "?"), \(info.premiereLabel)"
         }
-    }
-
-    /// Listed anywhere, a show is shown by its series' cover: its first TV season's on AniList.
-    @Test func seriesCovers() async throws {
-        let area = "Covers"
-        let titles = ["Attack on Titan: The Final Season Part 2", "Frieren: Beyond Journey's End Season 2",
-                      "Chainsaw Man – The Movie: Reze Arc", "Jujutsu Kaisen (TV)", "One Piece", "Suzume"]
-        let covers = try await step(area, "series covers for six listings") {
-            let answer = await SeriesArt.resolve(titles.map { SeriesArt.Lookup(Anime(id: $0, title: $0)) })
-            guard answer.count == titles.count else { throw LiveFailure("\(answer.count) of \(titles.count) answered") }
-            return answer
-        } detail: { answer in
-            titles.map { "\($0.prefix(24)): \((answer[Anime.matchKey($0)] ?? nil)?.lastPathComponent ?? "own")" }.joined(separator: "; ")
-        }
-        func cover(_ title: String) -> URL? { covers[Anime.matchKey(title)] ?? nil }
-        // the first seasons' own covers, from their pages
-        let titan = await ShowInfoProvider.info(malID: 16498), frieren = await ShowInfoProvider.info(malID: Live.malID)
-        let chainsaw = await ShowInfoProvider.info(malID: 44511), jujutsu = await ShowInfoProvider.info(malID: 40748)
-        #expect(cover(titles[0]) != nil && cover(titles[0]) == titan?.cover)    // four seasons up
-        #expect(cover(titles[1]) != nil && cover(titles[1]) == frieren?.cover)
-        #expect(cover(titles[2]) != nil && cover(titles[2]) == chainsaw?.cover) // a movie: its series'
-        #expect(cover(titles[3]) != nil && cover(titles[3]) == jujutsu?.cover)  // "(TV)" set aside
-        #expect(cover(titles[4]) != nil) // One Piece: its own (the short before it isn't a season of it)
-        #expect(cover(titles[5]) != nil) // a lone movie: its own
-
-        try await step(area, "HiAnime's trending, looked up together") {
-            let feed = try await HiAnime.shared.home()
-            let items = Array(feed.trending.map(\.anime).prefix(12))
-            let clock = ContinuousClock(), start = clock.now
-            let answer = await SeriesArt.resolve(items.map(SeriesArt.Lookup.init))
-            guard !answer.isEmpty else { throw LiveFailure("no answer") }
-            return (items.count, answer.values.filter { $0 != nil }.count, clock.now - start)
-        } detail: { "\($0.1) of \($0.0) with a series cover in \($0.2.formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 2))))" }
     }
 
     /// How many requests each flow takes (and how long): fewer requests is the surest speed-up.

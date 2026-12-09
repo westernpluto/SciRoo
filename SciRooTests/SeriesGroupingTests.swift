@@ -91,23 +91,20 @@ struct SeriesGroupingTests {
         #expect(unknown.map(\.face.title) == ["The Eminence in Shadow"]) // AniList's romaji names it
     }
 
-    /// A series' search result shows the series' cover (its first season's, from AniList),
-    /// whichever season or movie it is; what it opens has its own.
-    @Test func oneCoverForTheSeries() {
-        let s1 = URL(string: "https://img.anili.st/s1.jpg")
-        let watchingS2 = SeriesGrouping.group(Self.results, index: Self.index, query: "eminence in shadow") { anime in
+    /// Cards keep the sites' own posters (their title-card art): the series' card its first
+    /// season's, whichever season it opens; AniList's cover only for a listing without one.
+    @Test func cardsKeepTheSitesPosters() {
+        var results = Self.results
+        results[0].poster = URL(string: "https://cdn.site/s1.jpg")
+        results[1].poster = URL(string: "https://cdn.site/s2.jpg")
+        let watchingS2 = SeriesGrouping.group(results, index: Self.index, query: "eminence in shadow") { anime in
             anime.id == "the-eminence-in-shadow-season-2-553" ? 0 : nil
         }
-        #expect(watchingS2.first?.face.poster == s1)
-        // inside the series, a season looks like itself: its page opens with its own cover
-        #expect(watchingS2.first?.anime.poster == URL(string: "https://img.anili.st/s2.jpg"))
-        let second = SeriesGrouping.group(Self.results, index: Self.index, query: "eminence in shadow season 2")
-        #expect(second.first?.face.poster == s1)
-        // a movie of the series: listed with the series' cover too, its page with its own
-        let movie = SeriesGrouping.group(Self.results, index: Self.index, query: "lost echoes")
-        #expect(movie.first?.face.poster == s1)
-        #expect(movie.first?.anime.poster == URL(string: "https://img.anili.st/movie.jpg"))
-        #expect(Self.index.cover(of: 130298) == s1)
+        #expect(watchingS2.first?.face.poster == URL(string: "https://cdn.site/s1.jpg"))
+        #expect(watchingS2.first?.anime.poster == URL(string: "https://cdn.site/s2.jpg"))
+        // the movie's listing has no poster in this fixture: AniList's cover stands in
+        let movie = SeriesGrouping.group(results, index: Self.index, query: "lost echoes")
+        #expect(movie.first?.face.poster == URL(string: "https://img.anili.st/movie.jpg"))
     }
 
     @Test func seasonLabels() {
