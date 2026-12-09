@@ -9,13 +9,15 @@ import Observation
 final class SeriesPosterStore {
     static let shared = SeriesPosterStore()
 
-    /// Known posters and series by normalized title: what listings read.
+    /// Known posters, series and backgrounds by normalized title: what listings read.
     private(set) var posters: [String: URL] = [:]
     private(set) var series: [String: Int] = [:]
+    private(set) var fanarts: [String: URL] = [:]
 
     nonisolated struct Saved: Codable, Sendable {
         var poster: URL?
         var series: Int?
+        var fanart: URL? = nil
         var date: Date
     }
 
@@ -46,10 +48,16 @@ final class SeriesPosterStore {
         }
         posters = saved.compactMapValues(\.poster)
         series = saved.compactMapValues(\.series)
+        fanarts = saved.compactMapValues(\.fanart)
     }
 
     func poster(for anime: Anime) -> URL? {
         posters[Anime.matchKey(anime.title)]
+    }
+
+    /// The series' wide background, when TheTVDB has one.
+    func fanart(for anime: Anime) -> URL? {
+        fanarts[Anime.matchKey(anime.title)]
     }
 
     /// Which series a listing is: TheTVDB's when known, else its title without its season
@@ -83,7 +91,8 @@ final class SeriesPosterStore {
         guard !key.isEmpty, poster != nil || id != nil else { return }
         if let poster, posters[key] != poster { posters[key] = poster }
         if let id, series[key] != id { series[key] = id }
-        saved[key] = Saved(poster: poster ?? saved[key]?.poster, series: id ?? saved[key]?.series, date: .now)
+        saved[key] = Saved(poster: poster ?? saved[key]?.poster, series: id ?? saved[key]?.series,
+                           fanart: saved[key]?.fanart, date: .now)
         scheduleSave()
     }
 
@@ -122,17 +131,25 @@ final class SeriesPosterStore {
                     next()
                 }
             }
+            // no TheTVDB poster, MAL id known: AniList's cover (all of them in one request)
+            let uncovered = answers.filter { $0.value.poster == nil && covers[$0.key] == nil }.compactMap { key, _ in ids[key] ?? nil }
+            if !uncovered.isEmpty {
+                let byID = await SeriesPosters.covers(malIDs: uncovered)
+                for (key, id) in ids { if let id, covers[key] == nil, let cover = byID[id] { covers[key] = cover } }
+            }
             for (key, _) in batch { asking.remove(key) }
             // not answered: asked again when shown again
-            var newPosters = posters, newSeries = series
+            var newPosters = posters, newSeries = series, newFanarts = fanarts
             for (key, artwork) in answers {
                 let poster = artwork.poster ?? covers[key]
-                saved[key] = Saved(poster: poster, series: artwork.series, date: .now)
+                saved[key] = Saved(poster: poster, series: artwork.series, fanart: artwork.fanart, date: .now)
                 if let poster { newPosters[key] = poster }
                 if let id = artwork.series { newSeries[key] = id }
+                if let fanart = artwork.fanart { newFanarts[key] = fanart }
             }
             if newPosters != posters { posters = newPosters }
             if newSeries != series { series = newSeries }
+            if newFanarts != fanarts { fanarts = newFanarts }
             if !answers.isEmpty { scheduleSave() }
         }
         flushTask = nil

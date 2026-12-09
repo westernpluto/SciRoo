@@ -84,7 +84,9 @@ struct ShowPage: View {
     private var unreleased: Bool { info?.isUnreleased(today: EpisodeGuide.today) == true }
     /// A movie (or a one-off special): Play, without an episode list.
     private var isFeature: Bool {
-        guard episodes.count == 1, let info else { return false }
+        guard episodes.count == 1 else { return false }
+        // without its info (AniList slow or limiting): a one-episode listing is a movie or special
+        guard let info else { return true }
         return info.format == "MOVIE" || (info.episodes == 1 && !["TV", "TV_SHORT"].contains(info.format ?? ""))
     }
     /// Still waiting on the sources (and nothing to show instead).
@@ -245,11 +247,12 @@ struct ShowPage: View {
                     FranchiseRow(title: "Seasons", entries: franchise.seasons, currentMALID: current, numbered: true,
                                  opening: opening, onSelect: openSeason)
                 }
-                if !franchise.movies.isEmpty {
+                // a row only when it holds something besides this show
+                if franchise.movies.contains(where: { $0.malID != current }) {
                     FranchiseRow(title: "Movies", entries: franchise.movies, currentMALID: current,
                                  opening: opening, onSelect: openSeason)
                 }
-                if !franchise.specials.isEmpty {
+                if franchise.specials.contains(where: { $0.malID != current }) {
                     FranchiseRow(title: "Specials", entries: franchise.specials, currentMALID: current,
                                  opening: opening, onSelect: openSeason)
                 }

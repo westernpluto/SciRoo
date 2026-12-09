@@ -328,6 +328,8 @@ nonisolated enum ShowInfoProvider {
             guard waits, blocked <= 15 else { throw ProviderError.badResponse("AniList (too many requests)") }
             try await Task.sleep(for: .seconds(blocked))
         }
+        // the minute's last few requests are kept for show pages (their info and seasons)
+        if !waits, AniListGate.shared.reserveReached { throw ProviderError.badResponse("AniList (kept for show pages)") }
         var request = URLRequest(url: URL(string: "https://graphql.anilist.co")!, timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -337,6 +339,7 @@ nonisolated enum ShowInfoProvider {
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await SafariHTTPClient.shared.session.data(for: request)
         let http = response as? HTTPURLResponse
+        AniListGate.shared.record(remaining: http?.value(forHTTPHeaderField: "X-RateLimit-Remaining").flatMap { Int($0) })
         if http?.statusCode == 429 {
             AniListGate.shared.block(for: http?.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init) ?? 60)
             throw ProviderError.badResponse("AniList (too many requests)")
@@ -351,12 +354,34 @@ nonisolated enum ShowInfoProvider {
 /// When AniList's request window resets, after it said "too many requests".
 nonisolated final class AniListGate: @unchecked Sendable {
     static let shared = AniListGate()
+    /// Requests left in AniList's minute at which background ones (covers, grouping a search)
+    /// hold back.
+    static let reserve = 8
     private let lock = NSLock()
     private var until: Date = .distantPast
+    private var remaining: Int?
+    private var remainingAt: Date = .distantPast
 
     var blockedUntil: Date { lock.withLock { until } }
 
     func block(for seconds: TimeInterval) {
         lock.withLock { until = max(until, .now + min(max(seconds, 1), 120)) }
+    }
+
+    /// What AniList said is left of its minute, with the last answer.
+    func record(remaining: Int?) {
+        guard let remaining else { return }
+        lock.withLock {
+            self.remaining = remaining
+            remainingAt = .now
+        }
+    }
+
+    /// Few requests left in this minute: background ones wait for the next.
+    var reserveReached: Bool {
+        lock.withLock {
+            guard let remaining, Date.now.timeIntervalSince(remainingAt) < 60 else { return false }
+            return remaining <= Self.reserve
+        }
     }
 }

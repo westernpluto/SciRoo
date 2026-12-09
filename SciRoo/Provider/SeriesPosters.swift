@@ -46,6 +46,8 @@ nonisolated enum SeriesPosters {
     nonisolated struct Artwork: Sendable, Equatable {
         var poster: URL?
         var series: Int?
+        /// The series' wide background (for the home page's spotlight).
+        var fanart: URL? = nil
     }
 
     /// The keys and the same without "the" ("Attack on Titan: The Final Season" is AniList's
@@ -78,7 +80,25 @@ nonisolated enum SeriesPosters {
     @concurrent
     static func artwork(malID: Int) async -> Artwork {
         let guide = await EpisodeGuide.guide(malID: malID)
-        return Artwork(poster: guide?.art?.poster, series: guide?.tvdbID)
+        return Artwork(poster: guide?.art?.poster, series: guide?.tvdbID, fanart: guide?.art?.fanart)
+    }
+
+    /// AniList's covers by MAL id, up to 50 in one request: for shows TheTVDB has no poster for.
+    @concurrent
+    static func covers(malIDs: [Int]) async -> [Int: URL] {
+        guard !malIDs.isEmpty,
+              let data = try? await ShowInfoProvider.query(
+                  "query { Page(perPage: 50) { media(idMal_in: \(Array(malIDs.prefix(50))), type: ANIME) { idMal coverImage { extraLarge large } } } }",
+                  waits: false)
+        else { return [:] }
+        var covers: [Int: URL] = [:]
+        for media in ShowInfoProvider.pageMedia(in: data) {
+            let cover = media["coverImage"] as? [String: Any]
+            if let id = media["idMal"] as? Int, let url = ((cover?["extraLarge"] ?? cover?["large"]) as? String).flatMap(URL.init(string:)) {
+                covers[id] = url
+            }
+        }
+        return covers
     }
 
     /// TheTVDB's 340 × 500 version of a poster ("….jpg" → "…_t.jpg"), for a small card.

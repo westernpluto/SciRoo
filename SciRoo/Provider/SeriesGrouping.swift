@@ -22,8 +22,11 @@ nonisolated struct SeriesIndex: Sendable, Equatable {
         var series: Int
         /// Its AniList cover: for a listing that has no poster of its own.
         var cover: URL? = nil
+        /// Whether it's one of the series' seasons, when the answer says (an ONA is when it
+        /// continues a TV series; a side-story ONA, like Frieren's mini-anime, is a special).
+        var season: Bool? = nil
 
-        var isSeason: Bool { ["TV", "TV_SHORT", "ONA"].contains(format ?? "") }
+        var isSeason: Bool { season ?? ["TV", "TV_SHORT", "ONA"].contains(format ?? "") }
     }
 
     var shows: [Show]
@@ -87,7 +90,7 @@ nonisolated enum SeriesGrouping {
         return index
     }
 
-    static let searchQuery = "query ($search: String) { Page(perPage: 25) { media(search: $search, type: ANIME, sort: SEARCH_MATCH) { id idMal format title { english romaji } synonyms startDate { year month day } coverImage { extraLarge large } relations { edges { relationType node { id type } } } } } }"
+    static let searchQuery = "query ($search: String) { Page(perPage: 25) { media(search: $search, type: ANIME, sort: SEARCH_MATCH) { id idMal format title { english romaji } synonyms startDate { year month day } coverImage { extraLarge large } relations { edges { relationType node { id type format } } } } } }"
 
     private static let cache = TimedCache<SeriesIndex>(lifetime: 600, limit: 40)
 
@@ -124,13 +127,30 @@ nonisolated enum SeriesGrouping {
             let cover = object["coverImage"] as? [String: Any]
             let ymd = ((start?["year"] as? Int) ?? 9999) * 10000 + ((start?["month"] as? Int) ?? 99) * 100
                 + ((start?["day"] as? Int) ?? 99)
+            let format = object["format"] as? String
             shows.append(.init(anilistID: id, malID: object["idMal"] as? Int,
                                keys: Set(names.map(Anime.matchKey).filter { !$0.isEmpty }),
-                               format: object["format"] as? String, start: ymd, series: id,
-                               cover: ((cover?["extraLarge"] ?? cover?["large"]) as? String).flatMap { URL(string: $0) }))
+                               format: format, start: ymd, series: id,
+                               cover: ((cover?["extraLarge"] ?? cover?["large"]) as? String).flatMap { URL(string: $0) },
+                               season: isSeason(format: format, media: object)))
         }
         for index in shows.indices { shows[index].series = find(shows[index].anilistID) }
         return SeriesIndex(shows: shows)
+    }
+
+    /// TV and TV shorts are seasons; an ONA is when it's a sequel or prequel of a TV season.
+    static func isSeason(format: String?, media: [String: Any]) -> Bool {
+        switch format {
+        case "TV", "TV_SHORT": return true
+        case "ONA":
+            let edges = (media["relations"] as? [String: Any])?["edges"] as? [[String: Any]] ?? []
+            return edges.contains { edge in
+                guard let type = edge["relationType"] as? String, type == "SEQUEL" || type == "PREQUEL",
+                      let node = edge["node"] as? [String: Any] else { return false }
+                return ["TV", "TV_SHORT"].contains(node["format"] as? String ?? "")
+            }
+        default: return false
+        }
     }
 
     // MARK: Grouping (pure, covered by unit tests)

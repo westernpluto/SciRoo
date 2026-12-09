@@ -43,6 +43,8 @@ struct SeriesGroupingTests {
         #expect(series[161964] == series[171952])
         #expect(series[156001] == series[169929])
         #expect(series[156001] == series[130298]) // the shorts are a side story of the series: part of it
+        let shorts = try #require(index.shows.first { $0.anilistID == 156001 })
+        #expect(!shorts.isSeason) // a side-story ONA: a special, not a season
         #expect(SeriesGrouping.parseIndex(Data("{}".utf8)) == nil)
     }
 

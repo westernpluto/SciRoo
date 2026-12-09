@@ -216,6 +216,7 @@ nonisolated enum Reference {
     static func matchKey(_ name: String) -> String {
         var text = name.folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive], locale: nil)
             .replacingOccurrences(of: "&", with: " and ")
+            .replacingOccurrences(of: "['\u{2019}\u{2018}`\u{00B4}\u{02BC}]", with: "", options: .regularExpression)
         text = text.replacingOccurrences(of: #"\b(\d+)(?:st|nd|rd|th)\s+season\b"#, with: "season $1",
                                          options: .regularExpression)
         return text.replacingOccurrences(of: #"[^\p{L}\p{N}]+"#, with: " ", options: .regularExpression)

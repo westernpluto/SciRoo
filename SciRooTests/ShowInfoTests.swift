@@ -109,6 +109,12 @@ struct ShowInfoTests {
         #expect(gate.blockedUntil.timeIntervalSinceNow > 25)
         gate.block(for: 10_000) // capped
         #expect(gate.blockedUntil.timeIntervalSinceNow <= 120)
+        // the minute's last few requests are kept for show pages
+        #expect(!gate.reserveReached)
+        gate.record(remaining: 20)
+        #expect(!gate.reserveReached)
+        gate.record(remaining: AniListGate.reserve)
+        #expect(gate.reserveReached)
     }
 
     /// One Piece's movies and specials hang off it as side stories and recaps; crossovers

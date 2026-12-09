@@ -66,18 +66,18 @@ final class SciRooUITests: XCTestCase {
             if scrubber.exists { tour.log("Scrubber: \(scrubber.value as? String ?? "?")") }
             // the controls hide by themselves after a few seconds (and a tap toggles them), so
             // try a few times
+            // (a tap as they fade does nothing, so it counts once the player has gone)
             let close = tour.element("player.close")
-            var closed = false
-            for _ in 0..<4 where !closed {
+            for _ in 0..<8 where video.exists {
                 if close.exists, close.isHittable {
                     close.tap()
-                    closed = true
+                    _ = video.waitForNonExistence(timeout: 3)
                 } else {
                     video.tap()
                     _ = close.waitForExistence(timeout: 2)
                 }
             }
-            if !closed { tour.problem("No close button") }
+            if video.exists { tour.problem("The player didn't close") }
         } else {
             tour.problem("The player didn't open")
             tour.shot("07 After play")
@@ -291,6 +291,13 @@ struct Tour {
         let start = Date.now
         var attempt = 0
         while Date.now.timeIntervalSince(start) < 15 {
+            // searched before: it's in Recent, and the field may be tucked away above the list
+            let recent = app.buttons.matching(NSPredicate(format: "label ==[c] %@", text)).firstMatch
+            if recent.exists, recent.isHittable {
+                recent.tap()
+                log("✅ Searched “\(text)” (from Recent)")
+                return true
+            }
             if let field = candidates.first(where: { $0.exists && $0.isHittable }) {
                 field.tap()
                 field.typeText(text + "\n")

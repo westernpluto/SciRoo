@@ -110,7 +110,7 @@ nonisolated struct Anime: Identifiable, Hashable, Codable, Sendable {
         }
     }
 
-    /// Normalized names for matching ("Frieren: Beyond Journey's End" → "frieren beyond journey s end").
+    /// Normalized names for matching ("Frieren: Beyond Journey's End" → "frieren beyond journeys end").
     var matchKeys: Set<String> {
         Set(([title] + altTitles).map(Anime.matchKey).filter { !$0.isEmpty })
     }
@@ -130,6 +130,9 @@ nonisolated struct Anime: Identifiable, Hashable, Codable, Sendable {
             if scalar == "&" {
                 endWord()
                 words.append("and")
+            } else if apostrophes.contains(scalar) {
+                // part of the word: "Journey's" is "journeys" (a site may write "Journeys")
+                continue
             } else if isLetterOrNumber(scalar) {
                 word.append(scalar)
             } else {
@@ -150,6 +153,8 @@ nonisolated struct Anime: Identifiable, Hashable, Codable, Sendable {
         }
         return words.joined(separator: " ")
     }
+
+    private static let apostrophes: Set<Unicode.Scalar> = ["'", "\u{2019}", "\u{2018}", "`", "\u{00B4}", "\u{02BC}"]
 
     private static func isLetterOrNumber(_ scalar: Unicode.Scalar) -> Bool {
         if scalar.isASCII {

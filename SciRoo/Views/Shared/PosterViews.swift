@@ -139,8 +139,18 @@ struct SpotlightCard: View {
     let spotlight: SpotlightItem
     var showsSynopsis = false
 
+    @AppStorage(Prefs.seriesCovers) private var seriesCovers = true
+
+    /// The series' TheTVDB background (database art), else the site's banner.
+    private var art: URL? {
+        (seriesCovers ? SeriesPosterStore.shared.fanart(for: spotlight.item.anime) : nil) ?? spotlight.banner
+    }
+
     var body: some View {
-        PosterImage(anime: spotlight.item.anime, url: spotlight.banner, cornerRadius: 20)
+        PosterImage(anime: spotlight.item.anime, url: art, cornerRadius: 20)
+            .task(id: spotlight.item.anime.title) {
+                if seriesCovers { SeriesPosterStore.shared.request(spotlight.item.anime) }
+            }
             .overlay {
                 // dark from about the middle down, then nearly opaque behind the text
                 LinearGradient(stops: [.init(color: .clear, location: 0.3),
@@ -151,7 +161,8 @@ struct SpotlightCard: View {
             }
             .overlay(alignment: .bottomLeading) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(spotlight.item.anime.title)
+                    // the series, not the season ("Black Clover", not "… Season 2")
+                    Text(SeriesFolding.seriesTitle(spotlight.item.anime.title))
                         .font(.title2.bold())
                         .lineLimit(2)
                     Text([spotlight.item.caption, spotlight.aired].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))

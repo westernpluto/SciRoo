@@ -30,7 +30,7 @@ nonisolated enum Live {
     /// A show every source carries, with a dub and a known MAL id.
     static let query = "Frieren"
     static let malID = 52991
-    static let exactKeys: Set<String> = ["frieren beyond journey s end", "sousou no frieren", "frieren"]
+    static let exactKeys: Set<String> = ["frieren beyond journeys end", "sousou no frieren", "frieren"]
 
     /// The first season among a source's results: an exact title first, else the first that
     /// mentions Frieren and isn't a later season or a short.
