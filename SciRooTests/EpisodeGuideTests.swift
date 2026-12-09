@@ -37,6 +37,34 @@ struct EpisodeGuideTests {
         #expect(EpisodeGuide.tidied("The Journey's End") == "The Journey's End")
     }
 
+    /// ani.zip's `images` (TVDB's art): the background and the poster; TVDB's placeholder isn't art.
+    @Test func readsTheShowsArt() throws {
+        let answer = Data(#"""
+        {"episodes":{"1":{"episodeNumber":1,"title":{"en":"One"},"airDate":"2023-09-29"}},
+         "images":[{"coverType":"Banner","url":"https://artworks.thetvdb.com/banners/blank/80472.jpg"},
+                   {"coverType":"Poster","url":"https://artworks.thetvdb.com/banners/v4/series/424536/posters/64e6a8b95dfad.jpg"},
+                   {"coverType":"Fanart","url":"https://artworks.thetvdb.com/banners/v4/series/424536/backgrounds/64e6cbe29d9c0.jpg"}],
+         "mappings":{"mal_id":52991}}
+        """#.utf8)
+        let guide = try #require(EpisodeGuide.parse(answer, malID: 52991))
+        #expect(guide.art?.fanart?.lastPathComponent == "64e6cbe29d9c0.jpg")
+        #expect(guide.art?.poster?.lastPathComponent == "64e6a8b95dfad.jpg")
+        #expect(EpisodeGuide.parseArt([["coverType": "Fanart", "url": "https://artworks.thetvdb.com/banners/blank/1.jpg"]]) == nil)
+    }
+
+    /// A movie, or a show not out yet: no episodes, but its art is kept, and it's no episode list.
+    @Test func artWithoutEpisodes() throws {
+        let answer = Data(#"""
+        {"episodes":{},"images":[{"coverType":"Fanart","url":"https://artworks.thetvdb.com/banners/movies/1/backgrounds/a.jpg"}],
+         "mappings":{"mal_id":57584,"anilist_id":171952}}
+        """#.utf8)
+        let guide = try #require(EpisodeGuide.parse(answer, malID: 57584))
+        #expect(guide.entries.isEmpty)
+        #expect(guide.art?.fanart != nil)
+        let listed = [Episode(id: "x", number: "1", source: .hianime)]
+        #expect(EpisodeGuide.combine(listed, with: guide, today: "2026-12-09", guideOnlySource: .hianime) == nil)
+    }
+
     static func guide(_ numbers: ClosedRange<Int>, upcoming: Int? = nil) -> EpisodeGuide.Guide {
         var entries = numbers.map { EpisodeGuide.Entry(number: $0, title: "Title \($0)", airDate: "2020-01-01", image: nil) }
         if let upcoming { entries.append(.init(number: upcoming, title: "Soon", airDate: "2099-01-01", image: nil)) }

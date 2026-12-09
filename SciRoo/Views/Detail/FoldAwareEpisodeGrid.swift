@@ -87,6 +87,9 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
     var mode: AudioMode = .sub
     /// Art shown blurred behind the top of the page.
     var backdrop: URL?
+    /// A wide picture of the show (its TVDB background) shown sharp across the top of the page,
+    /// in place of the blurred backdrop, the header rising into its lower edge.
+    var hero: URL?
     let header: Header
 
     @Environment(HistoryStore.self) private var history
@@ -99,15 +102,29 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
     private let foldGap: CGFloat = 12
 
     init(anime: Anime, episodes: [Episode], lastWatched: String?, mode: AudioMode = .sub, backdrop: URL? = nil,
-         onSelect: @escaping (Episode) -> Void, onPlay: ((Episode) -> Void)? = nil, @ViewBuilder header: () -> Header) {
+         hero: URL? = nil, onSelect: @escaping (Episode) -> Void, onPlay: ((Episode) -> Void)? = nil,
+         @ViewBuilder header: () -> Header) {
         self.onPlay = onPlay
         self.anime = anime
         self.episodes = episodes
         self.lastWatched = lastWatched
         self.mode = mode
         self.backdrop = backdrop
+        self.hero = hero
         self.onSelect = onSelect
         self.header = header()
+    }
+
+    /// How far art at the top of the page reaches up under the navigation bar.
+    private let rise: CGFloat = 120
+    /// How far the header rises into the hero's lower edge.
+    private let overlap: CGFloat = 96
+
+    /// The hero's height: tall on the narrow outer display (so it shows below the navigation
+    /// bar), about 16:9 unfolded, never more than 460.
+    private var heroHeight: CGFloat {
+        let width = geometry.contentWidth > 0 ? geometry.contentWidth : 390
+        return min(max(width * 0.68, 300), 460)
     }
 
     var body: some View {
@@ -118,6 +135,7 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
                 header
                     .frame(maxWidth: metrics.headerWidth ?? .infinity, alignment: .leading)
                     .padding(.horizontal, margin)
+                    .padding(.top, hero == nil ? 0 : max(heroHeight - rise - 16 - overlap, 0))
 
                 LazyVGrid(columns: metrics.columns, spacing: spacing) {
                     ForEach(episodes, id: \.listID) { episode in
@@ -161,8 +179,12 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
             }
             .padding(.vertical, 16)
             .animation(.smooth, value: geometry)
+            .animation(.smooth(duration: 0.45), value: hero)
             .background(alignment: .top) {
-                if let backdrop {
+                if let hero {
+                    HeroBackdrop(url: hero, height: heroHeight)
+                        .padding(.top, -rise) // up under the navigation bar
+                } else if let backdrop {
                     // blurred heavily, so a small decode is plenty
                     RemoteImage(url: backdrop) { Color.clear } failure: { Color.clear }
                     .frame(height: 420)
@@ -181,6 +203,31 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
         } action: { newValue in
             geometry = newValue
         }
+    }
+}
+
+/// The show's wide art, sharp, across the top of its page: darkened a little under the status
+/// and navigation bars, fading into the page below.
+struct HeroBackdrop: View {
+    let url: URL
+    let height: CGFloat
+
+    var body: some View {
+        RemoteImage(url: url) { Color.clear } failure: { Color.clear }
+            .frame(height: height)
+            .frame(maxWidth: .infinity)
+            .clipped()
+            .overlay(alignment: .top) {
+                LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: height * 0.42)
+            }
+            .mask {
+                LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.5),
+                                       .init(color: .black.opacity(0.55), location: 0.75), .init(color: .clear, location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+            .transition(.opacity)
+            .accessibilityHidden(true)
     }
 }
 

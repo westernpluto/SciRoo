@@ -44,6 +44,8 @@ struct ShowPage: View {
     @State private var chosenSource: Source?
     /// Synopsis, stats and seasons (AniList).
     @State private var info: ShowInfo?
+    /// The show's TVDB art (its wide background), from the episode guide.
+    @State private var art: EpisodeGuide.Art?
     /// The episode whose sheet is open, and one to play once it has closed.
     @State private var selected: Episode?
     @State private var pendingPlay: Episode?
@@ -134,16 +136,22 @@ struct ShowPage: View {
                    let own = anime.poster, own.host()?.contains("anilist") == false {
                     history.setPoster(own, for: anime)
                 }
-                if let malID = show.malID, let kept = ShowInfoProvider.cached(malID: malID) { info = kept }
+                if let malID = show.malID ?? MALIDMemo.shared.malID(for: anime.id) {
+                    if let kept = ShowInfoProvider.cached(malID: malID) { info = kept }
+                    if let kept = EpisodeGuide.cached(malID: malID)?.art { art = kept }
+                }
                 if let fetched = await Catalog.showInfo(for: show) { info = fetched }
+                if art == nil, let malID = info?.malID { art = await EpisodeGuide.guide(malID: malID)?.art }
             }
+            // alongside the info: the art doesn't wait for it
+            .task(id: anime.id) { await loadArt() }
             .sheet(item: $selected, onDismiss: {
                 if let episode = pendingPlay {
                     pendingPlay = nil
                     play(episode)
                 }
             }) { episode in
-                EpisodeSheet(episode: episode, show: show, fallbackArt: info?.banner, mode: mode,
+                EpisodeSheet(episode: episode, show: show, fallbackArt: art?.fanart ?? info?.banner, mode: mode,
                              progress: history.progress(for: anime, episode: episode),
                              download: downloads.item(show, episode, mode),
                              onPlay: {
@@ -176,7 +184,7 @@ struct ShowPage: View {
         default:
             FoldAwareEpisodeGrid(anime: show, episodes: isFeature ? [] : orderedEpisodes, lastWatched: entry?.lastEpisode,
                                  mode: mode, backdrop: info?.banner ?? show.poster ?? carried?.banner,
-                                 onSelect: { selected = $0 }, onPlay: play) {
+                                 hero: art?.fanart, onSelect: { selected = $0 }, onPlay: play) {
                 header
             }
             .refreshable { await load(fresh: true) }
@@ -189,7 +197,8 @@ struct ShowPage: View {
     private var header: some View {
         let posterWidth: CGFloat = isWide ? 150 : 108
         return VStack(alignment: .leading, spacing: 20) {
-            HStack(alignment: isWide ? .center : .bottom, spacing: isWide ? 24 : 16) {
+            // under the hero, everything sits on the poster's baseline (clear of the art)
+            HStack(alignment: isWide && art?.fanart == nil ? .center : .bottom, spacing: isWide ? 24 : 16) {
                 PosterImage(anime: show, url: seasonCover, cornerRadius: 14)
                     .frame(width: posterWidth, height: posterWidth * 1.5)
                     .shadow(color: .black.opacity(0.3), radius: 14, y: 8)
@@ -377,6 +386,16 @@ struct ShowPage: View {
         .buttonStyle(.glass)
         .controlSize(.large)
         .disabled(item != nil && item?.state != .failed)
+    }
+
+    /// The show's TVDB art, as soon as its MAL id is known (the episode guide, often fetched
+    /// already for the episode list).
+    private func loadArt() async {
+        guard art == nil else { return }
+        var malID = show.malID ?? MALIDMemo.shared.malID(for: anime.id)
+        if malID == nil { malID = await MALLookup.malID(for: show) }
+        guard let malID, let found = await EpisodeGuide.guide(malID: malID)?.art else { return }
+        art = found
     }
 
     /// Looks the season up on the sources and opens it in this page's place.

@@ -128,7 +128,7 @@ nonisolated enum ShowInfoProvider {
     @concurrent
     static func info(malID: Int) async -> ShowInfo? {
         if let kept = memory.value(for: String(malID)) { return kept }
-        let file = AppFolders.caches.appending(path: "shows/v3/\(malID).json")
+        let file = AppFolders.caches.appending(path: "shows/v4/\(malID).json")
         if let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(ShowInfo.self, from: data),
            Date.now.timeIntervalSince(saved.fetched) < lifetime {
             memory.store(saved, for: String(malID))
@@ -230,7 +230,8 @@ nonisolated enum ShowInfoProvider {
         return ShowInfo.Entry(anilistID: id, malID: media["idMal"] as? Int, title: title, altTitles: others,
                               format: media["format"] as? String, year: start?["year"] as? Int, month: start?["month"] as? Int,
                               episodes: media["episodes"] as? Int,
-                              cover: ((cover?["large"] ?? cover?["medium"]) as? String).flatMap { URL(string: $0) },
+                              // the large one: the cards are 96 points wide, 288 pixels and more
+                              cover: ((cover?["extraLarge"] ?? cover?["large"]) as? String).flatMap { URL(string: $0) },
                               status: media["status"] as? String)
     }
 
@@ -263,7 +264,7 @@ nonisolated enum ShowInfoProvider {
 
     // MARK: Requests
 
-    static let nodeFields = "id idMal type format status episodes title { english romaji } synonyms startDate { year month } coverImage { large } relations { edges { relationType node { id type } } }"
+    static let nodeFields = "id idMal type format status episodes title { english romaji } synonyms startDate { year month } coverImage { extraLarge large } relations { edges { relationType node { id type } } }"
     static let detailFields = "id idMal type format status episodes season seasonYear duration averageScore meanScore genres description(asHtml: false) bannerImage title { english romaji } synonyms startDate { year month day } studios(isMain: true) { nodes { name } } coverImage { extraLarge large color } relations { edges { relationType node { id type } } }"
 
     /// One AniList GraphQL request; text from the user (a search) goes in `variables`, never

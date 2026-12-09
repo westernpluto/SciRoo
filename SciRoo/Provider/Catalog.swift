@@ -167,7 +167,8 @@ nonisolated enum Catalog {
     static func guide(for anime: Anime) async -> (malID: Int, guide: EpisodeGuide.Guide)? {
         var malID = anime.malID ?? MALIDMemo.shared.malID(for: anime.id)
         if malID == nil { malID = await MALLookup.malID(for: anime) }
-        guard let malID, let guide = await EpisodeGuide.guide(malID: malID) else { return nil }
+        // art without episodes (a movie, a show not out yet) is no episode list
+        guard let malID, let guide = await EpisodeGuide.guide(malID: malID), !guide.entries.isEmpty else { return nil }
         MALIDMemo.shared.store(malID, for: anime.id)
         return (malID, guide)
     }

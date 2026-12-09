@@ -21,11 +21,21 @@ nonisolated enum EpisodeGuide {
         var rating: Double? = nil
     }
 
+    /// The show's artwork on TheTVDB (through ani.zip): the same for every season of a series.
+    nonisolated struct Art: Codable, Hashable, Sendable {
+        /// A wide background, 1920 × 1080.
+        var fanart: URL?
+        /// A poster, 680 × 1000.
+        var poster: URL?
+    }
+
     nonisolated struct Guide: Codable, Sendable {
         let malID: Int
         var anilistID: Int?
         /// Regular episodes in order (specials aren't numbered the way sources number them).
+        /// None for a movie or a show not out yet (kept for its art).
         var entries: [Entry]
+        var art: Art? = nil
         var fetched: Date = .now
 
         /// Episodes out by `today` (`YYYY-MM-DD`). An undated entry counts when it's between
@@ -55,7 +65,7 @@ nonisolated enum EpisodeGuide {
     @concurrent
     static func guide(malID: Int) async -> Guide? {
         if let kept = memory.value(for: String(malID)) { return kept }
-        let file = AppFolders.caches.appending(path: "guides/v2/\(malID).json")
+        let file = AppFolders.caches.appending(path: "guides/v3/\(malID).json")
         if let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(Guide.self, from: data),
            Date.now.timeIntervalSince(saved.fetched) < lifetime {
             memory.store(saved, for: String(malID))
@@ -79,9 +89,8 @@ nonisolated enum EpisodeGuide {
 
     /// ani.zip's `mappings` answer: `episodes` keyed "1", "2", … (and "S1"… for specials, skipped).
     static func parse(_ data: Data, malID: Int) -> Guide? {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let episodes = root["episodes"] as? [String: Any]
-        else { return nil }
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let episodes = root["episodes"] as? [String: Any] ?? [:]
         var entries: [Entry] = []
         for (key, value) in episodes {
             guard let number = Int(key), number > 0, let episode = value as? [String: Any] else { continue }
@@ -105,9 +114,23 @@ nonisolated enum EpisodeGuide {
                                  overview: overview, runtime: runtime.flatMap { $0 > 0 ? $0 : nil },
                                  rating: rating.flatMap { $0 > 0 ? $0 : nil }))
         }
-        guard !entries.isEmpty else { return nil }
+        let art = parseArt(root["images"] as? [[String: Any]] ?? [])
+        guard !entries.isEmpty || art != nil else { return nil }
         let mappings = root["mappings"] as? [String: Any]
-        return Guide(malID: malID, anilistID: mappings?["anilist_id"] as? Int, entries: entries.sorted { $0.number < $1.number })
+        return Guide(malID: malID, anilistID: mappings?["anilist_id"] as? Int,
+                     entries: entries.sorted { $0.number < $1.number }, art: art)
+    }
+
+    /// `images`: `{coverType: "Fanart" | "Poster" | "Banner" | "Clearlogo", url}`. TVDB's
+    /// placeholder ("…/blank/…") isn't art.
+    static func parseArt(_ images: [[String: Any]]) -> Art? {
+        func url(_ type: String) -> URL? {
+            images.lazy.filter { ($0["coverType"] as? String) == type }
+                .compactMap { ($0["url"] as? String).flatMap(URL.init(string:)) }
+                .first { !$0.path().contains("/blank/") }
+        }
+        let art = Art(fanart: url("Fanart"), poster: url("Poster"))
+        return art.fanart == nil && art.poster == nil ? nil : art
     }
 
     /// The guide's text with its quirks smoothed: it writes apostrophes as backticks ("I`m Luffy!").
@@ -130,6 +153,7 @@ nonisolated enum EpisodeGuide {
     /// guide. Nil when the guide can't be this show's (the source runs well past it).
     static func combine(_ episodes: [Episode], with guide: Guide, today: String,
                         guideOnlySource: Source) -> [Episode]? {
+        guard !guide.entries.isEmpty else { return nil } // art only: the source's list as it is
         let aired = guide.aired(by: today)
         let sourceLast = episodes.compactMap(\.integerNumber).max() ?? 0
         let guideLast = guide.entries.last?.number ?? 0
