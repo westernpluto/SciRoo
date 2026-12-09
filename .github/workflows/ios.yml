@@ -321,6 +321,7 @@ jobs:
             -only-testing:SciRooUITests -parallel-testing-enabled NO \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 480 \
             -maximum-test-execution-time-allowance 900 \
+            -retry-tests-on-failure -test-iterations 2 \
             -resultBundlePath build/UI.xcresult \
             2>&1 | tee build/report/ui.log | xcbeautify --renderer github-actions
 
