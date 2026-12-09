@@ -140,7 +140,7 @@ nonisolated enum ShowInfoProvider {
     @concurrent
     static func info(malID: Int) async -> ShowInfo? {
         if let kept = memory.value(for: String(malID)) { return kept }
-        let file = AppFolders.caches.appending(path: "shows/v5/\(malID).json")
+        let file = AppFolders.caches.appending(path: "shows/v6/\(malID).json")
         if let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(ShowInfo.self, from: data),
            Date.now.timeIntervalSince(saved.fetched) < lifetime {
             memory.store(saved, for: String(malID))

@@ -267,9 +267,14 @@ struct ShowPage: View {
             }
             if let franchise = info ?? carried {
                 let current = show.malID ?? seasonInfo?.malID
-                if franchise.seasons.count > 1 {
-                    FranchiseRow(title: "Seasons", entries: franchise.seasons, currentMALID: current, numbered: true,
-                                 opening: opening, onSelect: openSeason)
+                // the series' seasons (the last page's, if this one's info has none)
+                let seasons = franchise.seasons.isEmpty ? (carried?.seasons ?? []) : franchise.seasons
+                let onASeason = seasons.contains { $0.malID != nil && $0.malID == current }
+                // its seasons when there's more than one; and on a movie's or special's page always
+                // its series (One Piece's one season), so the way back to the show is a tap away
+                if seasons.count > 1 || (!seasons.isEmpty && !onASeason) {
+                    FranchiseRow(title: seasons.count == 1 ? "Series" : "Seasons", entries: seasons, currentMALID: current,
+                                 numbered: seasons.count > 1, opening: opening, onSelect: openSeason)
                 }
                 // a row only when it holds something besides this show
                 if franchise.movies.contains(where: { $0.malID != current }) {

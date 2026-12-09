@@ -338,6 +338,12 @@ struct LiveCombinedTests {
             return info
         } detail: { "Chainsaw Man – The Movie: Reze Arc → \($0.seasons.map(\.title).joined(separator: ", "))" }
         #expect(reze.seasons.contains { $0.malID == 44511 })
+        try await step(area, "One Piece Film: Red's page: the way back to One Piece") {
+            guard let red = await ShowInfoProvider.info(malID: 50410), red.seasons.contains(where: { $0.malID == 21 }) else {
+                throw LiveFailure("no One Piece among its series")
+            }
+            return red
+        } detail: { "Series: \($0.seasons.map(\.title).joined(separator: ", ")); \($0.movies.count) movies, \($0.specials.count) specials" }
         try await step(area, "“one piece” in search: the films inside the series") {
             async let index = SeriesGrouping.index(for: "one piece")
             let results = (try? await Catalog.search("one piece", in: .hianime)) ?? []
