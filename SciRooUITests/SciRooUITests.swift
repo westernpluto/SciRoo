@@ -99,13 +99,20 @@ final class SciRooUITests: XCTestCase {
         if season.waitForExistence(timeout: 15) {
             if !season.isHittable { tour.app.swipeUp() }
             let name = season.label
+            let before = season.frame.minY
             season.tap()
             let current = tour.element("franchise.current")
             let start = Date.now
             while Date.now.timeIntervalSince(start) < 30, !(current.exists && current.label == name) { usleep(300_000) }
             if current.exists, current.label == name {
-                tour.log("✅ Opened \(name) in the page's place")
+                let took = Date.now.timeIntervalSince(start)
+                tour.log("✅ Opened \(name) in the page's place in \(String(format: "%.1f", took)) s")
                 tour.shot("06c Another season")
+                // the page stays where it was (the card tapped is where it was, now marked) and
+                // the switch is quick
+                let after = current.frame.minY
+                if abs(after - before) > 80 { tour.problem("The page moved when switching seasons (card at \(Int(before)) → \(Int(after)))") }
+                if took > 6 { tour.problem("Switching seasons took \(String(format: "%.1f", took)) s") }
                 // Back: in the navigation bar unfolded, in iPhone Duo's vertical bar on the outer
                 // display; else the edge swipe
                 let back = tour.app.buttons.matching(NSPredicate(format: "identifier == 'BackButton' OR label == 'Back'")).firstMatch
@@ -200,6 +207,51 @@ final class SciRooUITests: XCTestCase {
         // far down a 1,100-episode lazy grid, cells are still there and tappable
         let cells = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'episode.'"))
         XCTAssertGreaterThan(cells.count, 10, "the grid should have cells on screen after scrolling")
+    }
+
+    /// One Piece has one season and many movies: a movie opened from its Movies row leads back
+    /// to One Piece (its Series row), and back it goes, in the same page.
+    @MainActor
+    func test5MovieLeadsBackToItsSeries() throws {
+        let app = launchApp(searching: "One Piece")
+        let tour = Tour(app: app, test: self)
+        guard tour.openPoster(NSPredicate(format: "identifier == 'poster' AND label ==[c] 'One Piece'"), name: "One Piece") else { return }
+        let current = tour.element("franchise.current")
+        func waitForCurrent(_ name: String) -> Bool {
+            let start = Date.now
+            while Date.now.timeIntervalSince(start) < 30 {
+                if current.exists, current.label.localizedCaseInsensitiveCompare(name) == .orderedSame { return true }
+                usleep(300_000)
+            }
+            return false
+        }
+        let movie = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == 'franchise.card' AND label CONTAINS[c] 'Film'")).firstMatch
+        for _ in 0..<6 where !(movie.exists && movie.isHittable) { app.swipeUp() }
+        guard movie.exists, movie.isHittable else {
+            tour.shot("One Piece, no movie")
+            tour.problem("One Piece's page has no movie to open")
+            return tour.finish()
+        }
+        let name = movie.label
+        movie.tap()
+        guard waitForCurrent(name) else {
+            tour.problem("\(name) didn't open from One Piece's Movies row")
+            return tour.finish()
+        }
+        tour.log("✅ Opened \(name)")
+        tour.shot("A One Piece movie")
+        let series = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == 'franchise.card' AND label ==[c] 'ONE PIECE'")).firstMatch
+        for _ in 0..<4 where !(series.exists && series.isHittable) { app.swipeDown() }
+        guard series.exists, series.isHittable else {
+            tour.shot("A One Piece movie, no way back")
+            tour.problem("\(name)'s page has no way back to One Piece")
+            return tour.finish()
+        }
+        series.tap()
+        if waitForCurrent("ONE PIECE") { tour.log("✅ Back to One Piece from its movie") } else { tour.problem("Back to One Piece didn't open") }
+        tour.finish()
     }
 
     @MainActor
