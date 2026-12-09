@@ -116,7 +116,7 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
                     .padding(.horizontal, margin)
 
                 LazyVGrid(columns: metrics.columns, spacing: spacing) {
-                    ForEach(episodes) { episode in
+                    ForEach(episodes, id: \.listID) { episode in
                         let download = downloads.item(anime, episode, mode)
                         Button { onSelect(episode) } label: {
                             EpisodeCell(episode: episode,

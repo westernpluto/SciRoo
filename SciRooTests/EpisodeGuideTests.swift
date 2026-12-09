@@ -51,6 +51,10 @@ struct EpisodeGuideTests {
         #expect(combined.first?.title == "Title 1")
         #expect(combined.contains { $0.number == "1073.5" })
         #expect(combined.allSatisfy { $0.source == .animeheaven })
+        // every episode has its own identity: lists are drawn by it (sharing one drew blanks)
+        #expect(Set(combined.map(\.id)).count == combined.count)
+        #expect(Set(combined.map(\.listID)).count == combined.count)
+        #expect(combined.first { $0.integerNumber == 500 }?.id == "guide:500")
     }
 
     @Test func undatedPlaceholdersAreNotOut() {
@@ -84,14 +88,14 @@ struct EpisodeGuideTests {
 
     @Test func guideOnlyEpisodesPlayByNumber() {
         let show = Anime(id: "animeheaven:1ht8d", title: "One Piece", source: .animeheaven, path: "1ht8d", malID: 21)
-        let missing = Episode(id: "", number: "500", source: .animeheaven)
+        let missing = Episode.guideOnly(number: 500, source: .animeheaven)
         // AnimeHeaven doesn't list it, so it isn't asked: the MAL player first
         let steps = Catalog.streamPlan(for: missing, of: show, mode: .sub).map(\.name)
         #expect(steps.first == "MAL player")
         #expect(!steps.contains("AnimeHeaven"))
         // Miruro plays any episode by number, so it is asked
         let miruroShow = Anime(id: "154587", title: "Frieren", source: .miruro, path: "154587", malID: 52991)
-        let miruroEpisode = Episode(id: "", number: "5", source: .miruro)
+        let miruroEpisode = Episode.guideOnly(number: 5, source: .miruro)
         #expect(Catalog.streamPlan(for: miruroEpisode, of: miruroShow, mode: .sub).first?.name == "Miruro")
     }
 }

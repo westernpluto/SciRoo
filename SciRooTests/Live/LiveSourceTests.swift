@@ -226,6 +226,8 @@ struct LiveCombinedTests {
                 guard missing.isEmpty else { throw LiveFailure("still missing \(missing.count), e.g. \(missing.sorted().prefix(5))") }
                 guard list.episodes.count >= minimum else { throw LiveFailure("only \(list.episodes.count)") }
                 guard list.episodes.contains(where: { $0.title != nil }) else { throw LiveFailure("no titles") }
+                // each episode its own identity: the grid draws by it
+                guard Set(list.episodes.map(\.listID)).count == list.episodes.count else { throw LiveFailure("repeated episode identities") }
                 return list
             } detail: { list in
                 let guideOnly = list.episodes.filter(\.isGuideOnly).count

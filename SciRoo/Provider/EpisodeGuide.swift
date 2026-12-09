@@ -124,7 +124,7 @@ nonisolated enum EpisodeGuide {
         var listed = Set<Int>()
         for entry in aired where listed.insert(entry.number).inserted {
             var episode = byNumber[entry.number]
-                ?? Episode(id: "", number: String(entry.number), source: guideOnlySource)
+                ?? Episode.guideOnly(number: entry.number, source: guideOnlySource)
             episode.title = entry.title
             episode.airDate = entry.airDate
             episode.thumbnail = entry.image

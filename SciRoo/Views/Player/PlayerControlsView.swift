@@ -164,7 +164,7 @@ private struct UpNextList: View {
                         ? AnyLayout(HStackLayout(spacing: 8))
                         : AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
                     layout {
-                        ForEach(Array(model.episodes.enumerated()), id: \.element.id) { offset, episode in
+                        ForEach(Array(model.episodes.enumerated()), id: \.element.listID) { offset, episode in
                             EpisodeChip(episode: episode, isCurrent: offset == model.index, wide: !horizontal) {
                                 model.play(at: offset)
                             }

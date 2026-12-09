@@ -185,7 +185,19 @@ nonisolated struct Episode: Identifiable, Hashable, Codable, Sendable {
 
     /// Listed by the episode guide but by no source yet: plays by its number (the MAL-keyed
     /// player, or another source's episode with that number).
-    var isGuideOnly: Bool { id.isEmpty }
+    var isGuideOnly: Bool { id.hasPrefix(Self.guidePrefix) }
+
+    /// An episode the guide lists and the source doesn't. Its id is unique like any other
+    /// (lists are drawn by id: hundreds sharing one drew as one cell and hundreds of blanks).
+    static func guideOnly(number: Int, source: Source) -> Episode {
+        Episode(id: guidePrefix + String(number), number: String(number), source: source)
+    }
+
+    static let guidePrefix = "guide:"
+
+    /// Unique within any list of a show's episodes, whatever the sources' ids: what lists are
+    /// drawn by.
+    var listID: String { "\(source.rawValue)|\(id)|\(number)" }
 
     /// Same episode, whatever the source ("1" and "1.0" match).
     func isSameNumber(as other: Episode) -> Bool {
