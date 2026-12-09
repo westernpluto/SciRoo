@@ -91,9 +91,9 @@ struct PosterCard: View {
         self.width = width
     }
 
-    init(anime: Anime, caption: String?, width: CGFloat? = nil) {
+    init(anime: Anime, title: String? = nil, caption: String?, width: CGFloat? = nil) {
         self.anime = anime
-        self.title = anime.title
+        self.title = title ?? anime.title
         self.caption = caption
         self.width = width
     }
@@ -245,6 +245,8 @@ struct SectionTitle: View {
 /// Where a tab's navigation stack can go.
 nonisolated enum BrowseRoute: Hashable, Sendable {
     case anime(Anime)
+    /// A show as AniList lists it (the schedule, a season chart): found on the sources, then its page.
+    case listing(ShowInfo.Entry)
     case category(BrowseCategory)
     case genres
 }
@@ -257,6 +259,9 @@ extension View {
             case .anime(let anime):
                 AnimeDetailView(anime: anime)
                     .id(anime.id)
+            case .listing(let entry):
+                ListingDestination(entry: entry)
+                    .id(entry.id)
             case .category(let category):
                 CategoryGridView(category: category)
                     .id(category.id)

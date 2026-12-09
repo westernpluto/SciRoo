@@ -34,6 +34,17 @@ final class SciRooUITests: XCTestCase {
             tour.problem("Browse has no Most Popular")
         }
 
+        // The schedule: this week, then a season
+        tour.openTab("Schedule")
+        tour.waitForAny(["schedule.show"], timeout: 30, step: "This week's schedule loads")
+        tour.shot("04b Schedule")
+        let seasons = tour.app.buttons["Seasons"].firstMatch
+        if seasons.waitForExistence(timeout: 5) {
+            seasons.tap()
+            tour.waitForAny(["poster"], timeout: 30, step: "This season's anime load")
+            tour.shot("04c Seasons")
+        }
+
         // Search, then the show
         if tour.search("Frieren") {
             tour.waitForAny(["poster", "error.state"], timeout: 45, step: "Search answers")

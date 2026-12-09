@@ -384,6 +384,32 @@ struct LiveCombinedTests {
         } detail: { "\($0.1) of \($0.0) with a series poster, in \($0.2.formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 2))))" }
     }
 
+    /// The schedule: what's airing this week, by weekday, and any season's anime.
+    @Test func schedule() async throws {
+        let area = "Schedule"
+        let airing = try await step(area, "airing now, by weekday") {
+            let airing = try await AnimeSchedule.airing()
+            guard airing.count >= 30 else { throw LiveFailure("only \(airing.count)") }
+            return airing
+        } detail: { airing in
+            AnimeSchedule.week(airing).map { "\($0.short) \($0.listings.count)" }.joined(separator: ", ") + " (\(airing.count) shows)"
+        }
+        #expect(AnimeSchedule.week(airing).filter { !$0.listings.isEmpty }.count >= 5)
+        try await step(area, "Spring 2019, most popular first") {
+            let page = try await AnimeSchedule.season(.spring, year: 2019)
+            guard page.listings.count == 50, page.hasMore,
+                  page.listings.prefix(5).contains(where: { $0.title.localizedCaseInsensitiveContains("Demon Slayer") })
+            else { throw LiveFailure(page.listings.prefix(5).map(\.title).joined(separator: ", ")) }
+            return page
+        } detail: { $0.listings.prefix(4).map(\.title).joined(separator: ", ") }
+        let current = AnimeSchedule.Season.of(.now)
+        try await step(area, "this season: \(current.season.label) \(current.year)") {
+            let page = try await AnimeSchedule.season(current.season, year: current.year)
+            guard !page.listings.isEmpty else { throw LiveFailure("nothing") }
+            return page
+        } detail: { $0.listings.prefix(4).map(\.title).joined(separator: ", ") }
+    }
+
     /// How many requests each flow takes (and how long): fewer requests is the surest speed-up.
     @Test func requestBudgets() async throws {
         let area = "Requests"

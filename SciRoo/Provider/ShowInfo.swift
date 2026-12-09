@@ -321,7 +321,7 @@ nonisolated enum ShowInfoProvider {
     /// window to reset, up to 15 seconds, and those that can't (covers, grouping a search) fail
     /// at once rather than add to it.
     @concurrent
-    static func query(_ graphQL: String, variables: [String: String] = [:],
+    static func query(_ graphQL: String, variables: [String: String] = [:], integers: [String: Int] = [:],
                       timeout: TimeInterval = 10, waits: Bool = true) async throws -> Data {
         let blocked = AniListGate.shared.blockedUntil.timeIntervalSinceNow
         if blocked > 0 {
@@ -335,7 +335,9 @@ nonisolated enum ShowInfoProvider {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         var body: [String: Any] = ["query": graphQL]
-        if !variables.isEmpty { body["variables"] = variables }
+        var values: [String: Any] = variables
+        for (name, value) in integers { values[name] = value }
+        if !values.isEmpty { body["variables"] = values }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await SafariHTTPClient.shared.session.data(for: request)
         let http = response as? HTTPURLResponse

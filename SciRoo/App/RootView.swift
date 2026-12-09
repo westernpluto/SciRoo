@@ -1,7 +1,7 @@
 import SwiftUI
 
 nonisolated enum AppTab: String, Hashable, Sendable {
-    case home, browse, history, settings, search
+    case home, browse, schedule, history, settings, search
 }
 
 /// One navigation stack per tab, and layouts that use the width they get rather than splitting
@@ -18,6 +18,9 @@ struct RootView: View {
             }
             Tab("Browse", systemImage: "square.grid.2x2", value: AppTab.browse) {
                 stack { BrowseView() }
+            }
+            Tab("Schedule", systemImage: "calendar", value: AppTab.schedule) {
+                stack { ScheduleView() }
             }
             Tab("Library", systemImage: "rectangle.stack", value: AppTab.history) {
                 stack { LibraryView() }

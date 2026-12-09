@@ -80,6 +80,8 @@ struct LayoutSnapshotTests {
                                            size: size, name: "episode-preview", settle: .seconds(3))
                 }
             }
+            await Snapshots.render(screen(ScheduleView()), size: size, name: "schedule", settle: .seconds(5))
+            await Snapshots.render(screen(ScheduleView(mode: .seasons)), size: size, name: "schedule-seasons", settle: .seconds(5))
             await Snapshots.render(screen(LibraryView()), size: size, name: "library", settle: .seconds(5))
             await Snapshots.render(screen(SearchView()), size: size, name: "search", settle: .seconds(1))
             await Snapshots.render(SettingsView().environment(history).environment(browse).environment(downloads),
