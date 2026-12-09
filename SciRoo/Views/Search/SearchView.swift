@@ -181,6 +181,10 @@ struct SearchView: View {
         hits = SeriesGrouping.group(results, index: series, query: submittedQuery) { anime in
             ([anime.id] + anime.links.map(\.id)).compactMap { watched[$0] }.min()
         }
+        // the series' covers AniList gave with the search: no lookup needed for those cards
+        for hit in hits {
+            if let cover = hit.seriesCover { SeriesArtStore.shared.remember(cover, for: hit.face) }
+        }
     }
 
     /// Searches every source at once; the grid fills in as each answers.

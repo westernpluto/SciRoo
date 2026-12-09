@@ -25,11 +25,14 @@ nonisolated enum MALLookup {
             queries.append(title)
         }
         var found: Int?
+        var answered = false
         for title in queries where found == nil {
             guard let data = try? await search(title) else { continue }
+            answered = true
             found = match(in: data, keys: bare, movieKeys: movie)
         }
-        LookupCache.shared.store(found, for: anime.id)
+        // a miss is remembered only when AniList answered (not when it was down or limiting)
+        if found != nil || answered { LookupCache.shared.store(found, for: anime.id) }
         return found
     }
 
@@ -50,18 +53,8 @@ nonisolated enum MALLookup {
 
     @concurrent
     private static func search(_ title: String) async throws -> Data {
-        var request = URLRequest(url: URL(string: "https://graphql.anilist.co")!, timeoutInterval: 10)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let body: [String: Any] = [
-            "query": "query($s:String){Page(perPage:8){media(search:$s,type:ANIME){idMal format title{romaji english} synonyms}}}",
-            "variables": ["s": title],
-        ]
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw ProviderError.badResponse("AniList") }
-        return data
+        try await ShowInfoProvider.query("query($s:String){Page(perPage:8){media(search:$s,type:ANIME){idMal format title{romaji english} synonyms}}}",
+                                         variables: ["s": title])
     }
 
     nonisolated private struct Response: Decodable {

@@ -54,13 +54,13 @@ struct ShowPage: View {
     @Environment(\.isWideLayout) private var isWide
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    /// Links learned while loading, plus whatever history knows (artwork, MAL id, links), shown
-    /// with the series' cover when it's one of its seasons (so history, downloads and the player
-    /// carry it too).
+    /// Links learned while loading, plus whatever history knows (artwork, MAL id, links), with the
+    /// series' cover: listed anywhere (Continue Watching, the Library, downloads), it's the series,
+    /// whichever season or movie it is. The page itself shows the season's or movie's own.
     private var show: Anime {
         var show = learned ?? anime
         if let saved = entry?.anime { show.merge(saved) }
-        if info?.isSeason == true, let cover = info?.showCover { show.poster = cover }
+        if let cover = info?.showCover { show.poster = cover }
         return show
     }
     private var activeSource: Source { episodeSource ?? chosenSource ?? show.source }
@@ -70,6 +70,8 @@ struct ShowPage: View {
     private var modeBinding: Binding<AudioMode> {
         Binding(get: { mode }, set: { modeOverride = $0 })
     }
+    /// This season's (or movie's) own cover: inside a series, each season looks like itself.
+    private var seasonCover: URL? { info?.cover ?? anime.poster }
     /// Nothing for a show that isn't out yet: a source may list a placeholder episode for it.
     private var episodes: [Episode] { unreleased ? [] : loaded }
     private var unreleased: Bool { info?.isUnreleased(today: EpisodeGuide.today) == true }
@@ -132,8 +134,11 @@ struct ShowPage: View {
             .task(id: anime.id) {
                 if let malID = show.malID, let kept = ShowInfoProvider.cached(malID: malID) { info = kept }
                 if let fetched = await Catalog.showInfo(for: show) { info = fetched }
-                // listed in Continue Watching and the Library with the series' cover too
-                if let info, info.isSeason, let cover = info.showCover, entry != nil { history.setPoster(cover, for: anime) }
+                // listed everywhere with the series' cover
+                if let cover = info?.showCover {
+                    SeriesArtStore.shared.remember(cover, for: anime)
+                    if entry != nil { history.setPoster(cover, for: anime) }
+                }
             }
             .sheet(item: $selected, onDismiss: {
                 if let episode = pendingPlay {
@@ -173,7 +178,7 @@ struct ShowPage: View {
                                    description: Text("No source lists any episodes for this title yet."))
         default:
             FoldAwareEpisodeGrid(anime: show, episodes: isFeature ? [] : orderedEpisodes, lastWatched: entry?.lastEpisode,
-                                 mode: mode, backdrop: info?.showBanner ?? show.poster ?? carried?.showBanner,
+                                 mode: mode, backdrop: info?.banner ?? seasonCover ?? carried?.banner,
                                  onSelect: { selected = $0 }, onPlay: play) {
                 header
             }
@@ -188,7 +193,7 @@ struct ShowPage: View {
         let posterWidth: CGFloat = isWide ? 150 : 108
         return VStack(alignment: .leading, spacing: 20) {
             HStack(alignment: isWide ? .center : .bottom, spacing: isWide ? 24 : 16) {
-                PosterImage(anime: show, url: show.poster ?? info?.cover, cornerRadius: 14)
+                PosterImage(anime: show, url: seasonCover, cornerRadius: 14)
                     .frame(width: posterWidth, height: posterWidth * 1.5)
                     .shadow(color: .black.opacity(0.3), radius: 14, y: 8)
                 VStack(alignment: .leading, spacing: 8) {
@@ -385,8 +390,8 @@ struct ShowPage: View {
             let found = await SeasonFinder.find(entry, in: history)
             opening = nil
             if var found {
-                // a season opens with the series' cover at once (its page would switch to it anyway)
-                if entry.isSeason, let cover = (info ?? carried)?.seriesCover { found.poster = cover }
+                // with the cover its card in the row has (its page's own)
+                if let cover = entry.poster ?? entry.cover { found.poster = cover }
                 onSwitch(found, info ?? carried)
             } else {
                 missing = entry

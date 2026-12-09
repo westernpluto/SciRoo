@@ -91,19 +91,22 @@ struct SeriesGroupingTests {
         #expect(unknown.map(\.face.title) == ["The Eminence in Shadow"]) // AniList's romaji names it
     }
 
-    /// Every season of a series shows the series' cover (its first season's, from AniList), the
-    /// same as its page; a movie keeps its own.
+    /// A series' search result shows the series' cover (its first season's, from AniList),
+    /// whichever season or movie it is; what it opens has its own.
     @Test func oneCoverForTheSeries() {
         let s1 = URL(string: "https://img.anili.st/s1.jpg")
         let watchingS2 = SeriesGrouping.group(Self.results, index: Self.index, query: "eminence in shadow") { anime in
             anime.id == "the-eminence-in-shadow-season-2-553" ? 0 : nil
         }
         #expect(watchingS2.first?.face.poster == s1)
-        #expect(watchingS2.first?.anime.poster == s1) // its page opens with it too
+        // inside the series, a season looks like itself: its page opens with its own cover
+        #expect(watchingS2.first?.anime.poster == URL(string: "https://img.anili.st/s2.jpg"))
         let second = SeriesGrouping.group(Self.results, index: Self.index, query: "eminence in shadow season 2")
         #expect(second.first?.face.poster == s1)
+        // a movie of the series: listed with the series' cover too, its page with its own
         let movie = SeriesGrouping.group(Self.results, index: Self.index, query: "lost echoes")
-        #expect(movie.first?.face.poster == nil) // its own (none in this fixture), not the series'
+        #expect(movie.first?.face.poster == s1)
+        #expect(movie.first?.anime.poster == URL(string: "https://img.anili.st/movie.jpg"))
         #expect(Self.index.cover(of: 130298) == s1)
     }
 

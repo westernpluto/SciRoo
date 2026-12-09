@@ -4,19 +4,25 @@ import SwiftUI
 /// It fills whatever frame it's given; callers set the size or aspect ratio.
 struct PosterImage: View {
     let anime: Anime
-    /// A different image of the same show (the spotlight banner).
+    /// A different image of the same show (the spotlight banner, a season's own cover on its page).
     var url: URL?
     var cornerRadius: CGFloat = 10
 
     var body: some View {
+        // listed, a show is shown by its series' cover (the same for every season and movie of
+        // it), looked up when it first appears; the listing's own until then or if there's none
+        let art = SeriesArtStore.shared
         // downsampled to the size shown, cached in memory (see ImagePipeline)
-        RemoteImage(url: url ?? anime.poster) {
+        RemoteImage(url: url ?? art.cover(for: anime) ?? anime.poster) {
             Rectangle().fill(.fill.tertiary)
         } failure: {
             MonogramArtwork(title: anime.title)
         }
         .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
         .accessibilityHidden(true)
+        .task(id: anime.title) {
+            if url == nil { art.request(anime) }
+        }
     }
 }
 

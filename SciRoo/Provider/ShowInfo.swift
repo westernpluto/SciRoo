@@ -22,7 +22,6 @@ nonisolated struct ShowInfo: Codable, Hashable, Sendable {
         var cover: URL?
         var status: String?
         var poster: URL?
-        var banner: URL?
         var id: Int { anilistID }
 
         var isSeason: Bool { ["TV", "TV_SHORT", "ONA"].contains(format ?? "") }
@@ -57,9 +56,8 @@ nonisolated struct ShowInfo: Codable, Hashable, Sendable {
     var seasons: [Entry] = []
     /// Its movies, OVAs and specials in order.
     var related: [Entry] = []
-    /// The series' own art: its first season's (see `applySeriesArt`).
+    /// The series' own cover: its first season's (see `applySeriesArt`).
     var seriesCover: URL?
-    var seriesBanner: URL?
     var fetched: Date = .now
 
     var formatLabel: String? { Self.formatLabel(format) }
@@ -67,22 +65,20 @@ nonisolated struct ShowInfo: Codable, Hashable, Sendable {
     /// A TV season (TV, TV short or ONA), not a movie or special.
     var isSeason: Bool { ["TV", "TV_SHORT", "ONA"].contains(format ?? "") }
 
-    /// The cover the show is shown with: the series' for any of its seasons, so every season looks
-    /// the same in lists and on its page; a movie's or special's own.
-    var showCover: URL? { isSeason ? (seriesCover ?? cover) : cover }
-    var showBanner: URL? { isSeason ? (seriesBanner ?? banner) : banner }
+    /// The cover the show is listed with outside its page (search, Browse, Continue Watching,
+    /// the Library): the series', the same for each of its seasons and movies; a show that's no
+    /// series' (a lone movie) its own.
+    var showCover: URL? { seriesCover ?? cover }
 
-    /// Takes the series' art from its first season (its first TV season, if it has one).
+    /// Takes the series' cover from its first season (its first TV season, if it has one).
     static func applySeriesArt(to info: inout ShowInfo) {
         guard let first = info.seasons.first(where: { $0.format == "TV" }) ?? info.seasons.first,
               first.anilistID != info.anilistID
         else {
             info.seriesCover = info.cover
-            info.seriesBanner = info.banner
             return
         }
         info.seriesCover = first.poster ?? first.cover
-        info.seriesBanner = first.banner
     }
 
     /// Not out yet: AniList says so and its start date (where known) is still to come. A
@@ -260,8 +256,7 @@ nonisolated enum ShowInfoProvider {
                               episodes: media["episodes"] as? Int,
                               cover: ((cover?["large"] ?? cover?["medium"]) as? String).flatMap { URL(string: $0) },
                               status: media["status"] as? String,
-                              poster: ((cover?["extraLarge"] ?? cover?["large"]) as? String).flatMap { URL(string: $0) },
-                              banner: (media["bannerImage"] as? String).flatMap { URL(string: $0) })
+                              poster: ((cover?["extraLarge"] ?? cover?["large"]) as? String).flatMap { URL(string: $0) })
     }
 
     /// AniList descriptions carry `<br>`, `<i>` and a "(Source: …)" line: plain paragraphs.
@@ -293,14 +288,22 @@ nonisolated enum ShowInfoProvider {
 
     // MARK: Requests
 
-    static let nodeFields = "id idMal type format status episodes title { english romaji } synonyms startDate { year month } coverImage { extraLarge large } bannerImage relations { edges { relationType node { id type } } }"
+    static let nodeFields = "id idMal type format status episodes title { english romaji } synonyms startDate { year month } coverImage { extraLarge large } relations { edges { relationType node { id type } } }"
     static let detailFields = "id idMal type format status episodes season seasonYear duration averageScore meanScore genres description(asHtml: false) bannerImage title { english romaji } synonyms startDate { year month day } studios(isMain: true) { nodes { name } } coverImage { extraLarge large color } relations { edges { relationType node { id type } } }"
 
     /// One AniList GraphQL request; text from the user (a search) goes in `variables`, never
-    /// into the query itself.
+    /// into the query itself. AniList allows so many requests a minute (30 while it's under
+    /// load): after it says "too many", requests that can wait (a show page's) wait for its
+    /// window to reset, up to 15 seconds, and those that can't (covers, grouping a search) fail
+    /// at once rather than add to it.
     @concurrent
     static func query(_ graphQL: String, variables: [String: String] = [:],
-                      timeout: TimeInterval = 10) async throws -> Data {
+                      timeout: TimeInterval = 10, waits: Bool = true) async throws -> Data {
+        let blocked = AniListGate.shared.blockedUntil.timeIntervalSinceNow
+        if blocked > 0 {
+            guard waits, blocked <= 15 else { throw ProviderError.badResponse("AniList (too many requests)") }
+            try await Task.sleep(for: .seconds(blocked))
+        }
         var request = URLRequest(url: URL(string: "https://graphql.anilist.co")!, timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -309,9 +312,27 @@ nonisolated enum ShowInfoProvider {
         if !variables.isEmpty { body["variables"] = variables }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await SafariHTTPClient.shared.session.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw ProviderError.badResponse("AniList") }
+        let http = response as? HTTPURLResponse
+        if http?.statusCode == 429 {
+            AniListGate.shared.block(for: http?.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init) ?? 60)
+            throw ProviderError.badResponse("AniList (too many requests)")
+        }
+        guard http?.statusCode == 200 else { throw ProviderError.badResponse("AniList") }
         return data
     }
 
     private static let memory = TimedCache<ShowInfo>(lifetime: lifetime, limit: 60)
+}
+
+/// When AniList's request window resets, after it said "too many requests".
+nonisolated final class AniListGate: @unchecked Sendable {
+    static let shared = AniListGate()
+    private let lock = NSLock()
+    private var until: Date = .distantPast
+
+    var blockedUntil: Date { lock.withLock { until } }
+
+    func block(for seconds: TimeInterval) {
+        lock.withLock { until = max(until, .now + min(max(seconds, 1), 120)) }
+    }
 }
