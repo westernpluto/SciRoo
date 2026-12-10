@@ -51,6 +51,8 @@ final class PlayerModel {
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var subtitleTask: Task<Void, Never>?
     @ObservationIgnored private var audioTask: Task<Void, Never>?
+    /// The stream's own subtitles, shown by the player when no listed track loads.
+    @ObservationIgnored private var inStreamSubtitles: (group: AVMediaSelectionGroup, option: AVMediaSelectionOption)?
     @ObservationIgnored private var skipTask: Task<Void, Never>?
     @ObservationIgnored private var sourceTask: Task<Void, Never>?
     /// Skip times saved with a download (played offline, so AniSkip isn't asked).
@@ -245,6 +247,7 @@ final class PlayerModel {
         cues = []
         caption = nil
         selectedSubtitle = nil
+        inStreamSubtitles = nil
         skipIntervals = []
         rawSkipIntervals = []
         skipIntervalsDuration = -1
@@ -495,34 +498,75 @@ final class PlayerModel {
     func setSubtitlesEnabled(_ enabled: Bool) {
         subtitlesEnabled = enabled
         UserDefaults.standard.set(enabled, forKey: Prefs.subtitlesEnabled)
+        if let shown = inStreamSubtitles, let item = player.currentItem {
+            item.select(enabled ? shown.option : nil, in: shown.group)
+        }
         updateCaption()
     }
 
+    /// A track picked by hand: it, or a word that it didn't load.
     func selectSubtitle(_ track: SubtitleTrack) {
         guard let info = stream else { return }
         selectedSubtitle = track
         setSubtitlesEnabled(true)
-        loadCues(track, referer: info.referer)
-    }
-
-    private func loadSubtitles(for info: StreamInfo) {
-        let track = info.subtitles.first(where: \.isDefault)
-            ?? info.subtitles.first(where: { $0.label.localizedCaseInsensitiveContains("english") })
-            ?? info.subtitles.first
-        selectedSubtitle = track
-        if let track { loadCues(track, referer: info.referer) }
-    }
-
-    private func loadCues(_ track: SubtitleTrack, referer: String) {
         subtitleTask?.cancel()
         cues = []
         caption = nil
+        let referers = Self.subtitleReferers(for: info)
         subtitleTask = Task { [weak self] in
-            let loaded = (try? await WebVTT.load(track.url, referer: referer)) ?? []
+            let loaded = await Subtitles.load(track.url, referers: referers)
             guard let self, !Task.isCancelled else { return }
+            if loaded.isEmpty { self.flash("\(track.label) subtitles didn't load") }
             self.cues = loaded
             self.updateCaption()
         }
+    }
+
+    /// The stream's subtitles as they'll show: the English tracks tried in turn (a full one
+    /// before signs and songs) until one loads with dialogue in it (see `Subtitles`); failing
+    /// that, subtitles inside the stream itself; failing that, a word that there are none,
+    /// rather than "on" with nothing on screen.
+    private func loadSubtitles(for info: StreamInfo) {
+        subtitleTask?.cancel()
+        cues = []
+        caption = nil
+        selectedSubtitle = Subtitles.ranked(info.subtitles).first
+        let tracks = info.subtitles, referers = Self.subtitleReferers(for: info)
+        subtitleTask = Task { [weak self] in
+            let found = await Subtitles.choose(tracks) { track in await Subtitles.load(track.url, referers: referers) }
+            guard let self, !Task.isCancelled else { return }
+            if let found {
+                self.selectedSubtitle = found.track
+                self.cues = found.cues
+                self.updateCaption()
+            } else if await self.showInStreamSubtitles(), !Task.isCancelled {
+                self.selectedSubtitle = nil // the player draws these itself
+            } else if !Task.isCancelled {
+                self.selectedSubtitle = nil
+                if !tracks.isEmpty, self.mode == .sub { self.flash("This copy's subtitles didn't load") }
+            }
+        }
+    }
+
+    /// Who to say is asking for a subtitle file: the stream's page, the source's site, no one
+    /// (hosts differ in which they let through).
+    private static func subtitleReferers(for info: StreamInfo) -> [String?] {
+        [info.referer.isEmpty ? nil : info.referer, SiteAddress.current(for: info.source).absoluteString, nil]
+    }
+
+    /// The stream's own English subtitles (not forced ones), shown by the player itself.
+    private func showInStreamSubtitles() async -> Bool {
+        guard subtitlesEnabled, let item = player.currentItem, let asset = item.asset as? AVURLAsset,
+              let group = try? await asset.loadMediaSelectionGroup(for: .legible),
+              let english = group.options.first(where: { option in
+                  let tag = (option.extendedLanguageTag ?? option.locale?.identifier ?? "").lowercased()
+                  return tag.hasPrefix("en") && !option.hasMediaCharacteristic(.containsOnlyForcedSubtitles)
+              }),
+              player.currentItem === item
+        else { return false }
+        item.select(english, in: group)
+        inStreamSubtitles = (group, english)
+        return true
     }
 
     private func updateCaption() {

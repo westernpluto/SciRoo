@@ -267,7 +267,7 @@ struct AuditTests {
     /// aren't one stream the app couldn't tell apart (Sasaki and Peeps Season 2's dub stream
     /// carries both tracks and defaults to English: Sub played English until the player chose).
     @Test func subAndDubPlayWhatTheySay() async throws {
-        let audit = Audit("Audio", "Sub plays the original audio, Dub the English, on each source")
+        let audit = Audit("Audio", "Sub plays the original audio, Dub the English, on each source; Sub's subtitles show")
         let shows = ["Sasaki and Peeps Season 2", "Frieren", "Solo Leveling", "Dandadan", "Spy x Family", "Kaiju No. 8"]
         for query in shows {
             let results = (try? await Catalog.search(query, in: .hianime)) ?? []
@@ -283,6 +283,18 @@ struct AuditTests {
                     guard let result = try? await Catalog.stream(on: source, for: first, of: show, mode: mode) else { continue }
                     let audio = await Self.declaredAudio(of: result.info)
                     played[mode] = (result.info.master, audio)
+                    // the subtitles that come on with Sub: they load, and they're dialogue
+                    if mode == .sub, !result.info.subtitles.isEmpty {
+                        let info = result.info
+                        let referers: [String?] = [info.referer.isEmpty ? nil : info.referer,
+                                                   SiteAddress.current(for: info.source).absoluteString, nil]
+                        let found = await Subtitles.choose(info.subtitles) { await Subtitles.load($0.url, referers: referers) }
+                        if found == nil {
+                            audit.found("\(show.title) on \(source.name): Sub's \(info.subtitles.count) subtitle tracks don't load")
+                        } else if let found, Subtitles.isSparse(found.cues) {
+                            audit.found("\(show.title) on \(source.name): Sub's subtitles are signs only (\(found.track.label), \(found.cues.count) lines)")
+                        }
+                    }
                     let names = audio.map { $0.name ?? $0.language ?? "?" }.joined(separator: ", ")
                     if AudioLanguage.contradicts(audio, mode: mode) {
                         audit.found("\(show.title) on \(source.name): \(mode.label) is only the other audio (\(names))")

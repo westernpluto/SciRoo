@@ -263,7 +263,8 @@ nonisolated struct StreamInfo: Sendable {
     /// Fetched a few minutes ago (see `StreamStore`): if it doesn't play, fetch it again.
     var fromCache = false
 
-    var subtitleURL: URL? { (subtitles.first(where: \.isDefault) ?? subtitles.first)?.url }
+    /// The track tried first (see `Subtitles.ranked`): English dialogue, the default one first.
+    var subtitleURL: URL? { Subtitles.ranked(subtitles).first?.url }
 
     /// Headers the stream host expects (ani-cli passes them with `--referrer` / `-H`).
     var httpHeaders: [String: String] {
