@@ -246,7 +246,7 @@ final class SciRooUITests: XCTestCase {
         // once the rows are in (they come from AniList after the page), brought fully into view
         let movie = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier == 'franchise.card' AND value == 'Movies'")).firstMatch
-        _ = current.waitForExistence(timeout: 30)
+        _ = app.descendants(matching: .any).matching(identifier: "franchise.card").firstMatch.waitForExistence(timeout: 30)
         guard tour.scrollIntoView(movie) else {
             tour.shot("One Piece, no movie")
             tour.problem("One Piece's page has no movie to open")
@@ -268,7 +268,17 @@ final class SciRooUITests: XCTestCase {
             return tour.finish()
         }
         series.tap()
-        if waitForCurrent("ONE PIECE") { tour.log("✅ Back to One Piece from its movie") } else { tour.problem("Back to One Piece didn't open") }
+        // One Piece has one season, so its page has no Series row (nothing marked as viewed):
+        // back on it, the movie is an ordinary card in its Movies row again
+        let movieAgain = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == 'franchise.card' AND value == 'Movies' AND label == %@", name)).firstMatch
+        if movieAgain.waitForExistence(timeout: 30) {
+            tour.log("✅ Back to One Piece from its movie")
+            tour.shot("Back to One Piece")
+        } else {
+            tour.shot("Back to One Piece didn't open")
+            tour.problem("Back to One Piece didn't open")
+        }
         tour.finish()
     }
 
