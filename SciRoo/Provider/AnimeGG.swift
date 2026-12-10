@@ -40,16 +40,12 @@ nonisolated struct AnimeGG: Sendable {
         let sources = Self.parseVideoSources(embed)
         guard !sources.isEmpty else { throw ProviderError.badResponse("AnimeGG") }
 
-        // the files that answer (a quality's link can be gone: HTTP 404), asked together; then
-        // the preferred quality (or the best), and the rest as fallbacks
+        // the files asked together (a quality's link can be gone: HTTP 404), then in order: the
+        // preferred quality (or the best) of those that answered, the rest as fallbacks
         let statuses = await Self.statuses(of: sources.map(\.url), referer: embedURL.absoluteString)
-        let answering = Self.answering(sources, statuses: statuses)
-        guard !answering.isEmpty else { throw ProviderError.noSources(mode) }
-        let preferred = UserDefaults.standard.integer(forKey: Prefs.preferredQuality)
-        let ordered = answering.sorted { a, b in
-            let fitA = preferred == 0 || a.height <= preferred, fitB = preferred == 0 || b.height <= preferred
-            return fitA != fitB ? fitA : a.height > b.height
-        }
+        let ordered = Self.ordered(sources, statuses: statuses,
+                                   preferred: UserDefaults.standard.integer(forKey: Prefs.preferredQuality))
+        guard !ordered.isEmpty else { throw ProviderError.noSources(mode) }
         var streams = ordered.map { source in
             StreamInfo(master: source.url, variants: [StreamVariant(height: source.height, width: 0, bandwidth: 0, url: source.url)],
                        referer: embedURL.absoluteString, subtitles: [], malID: nil, source: .animegg,
@@ -80,12 +76,20 @@ nonisolated struct AnimeGG: Sendable {
         }
     }
 
-    /// The files not known to be gone: a 4xx answer drops one; no answer (a slow host) keeps it.
-    static func answering(_ sources: [(url: URL, height: Int)], statuses: [URL: Int]) -> [(url: URL, height: Int)] {
-        sources.filter { source in
-            guard let status = statuses[source.url] else { return true }
-            return !(400..<500).contains(status)
-        }
+    /// The files to try, in order: those that answered, then those that didn't in time (a slow
+    /// host, kept as fallbacks); each group by quality, the preferred one (or the best) first. A
+    /// file whose host said it's gone (4xx) isn't tried at all.
+    static func ordered(_ sources: [(url: URL, height: Int)], statuses: [URL: Int],
+                        preferred: Int) -> [(url: URL, height: Int)] {
+        func answered(_ source: (url: URL, height: Int)) -> Bool { statuses[source.url] != nil }
+        func fits(_ source: (url: URL, height: Int)) -> Bool { preferred == 0 || source.height <= preferred }
+        return sources
+            .filter { statuses[$0.url].map { !(400..<500).contains($0) } ?? true }
+            .sorted { a, b in
+                if answered(a) != answered(b) { return answered(a) }
+                if fits(a) != fits(b) { return fits(a) }
+                return a.height > b.height
+            }
     }
 
     private static func siteSlug(of anime: Anime) -> String? {

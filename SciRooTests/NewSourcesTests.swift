@@ -145,15 +145,18 @@ struct AnimeGGTests {
         #expect(sources.first?.url.host() == "www.animegg.org")
     }
 
-    /// A quality whose file is gone (HTTP 404) isn't offered; a host slow to answer still is.
-    @Test func filesThatAreGoneAreLeftOut() {
+    /// A quality whose file is gone (HTTP 404) isn't tried; one whose host hasn't answered yet is
+    /// tried after those that did (CI, 2026-12-10: the 1080p host answered late, with a 404).
+    @Test func filesThatAnsweredFirstGoneOnesNever() {
         let sources = AnimeGG.parseVideoSources(Self.embed)
-        let urls = sources.map(\.url)
-        let statuses = [urls[0]: 404, urls[1]: 206, urls[2]: 200] // the 360p didn't answer in time
-        #expect(AnimeGG.answering(sources, statuses: statuses).map(\.height) == [720, 480, 360])
-        #expect(AnimeGG.answering(sources, statuses: [:]).count == 4)
+        let urls = sources.map(\.url) // 1080, 720, 480, 360
+        let statuses = [urls[1]: 206, urls[2]: 200, urls[3]: 404] // the 1080p didn't answer in time
+        #expect(AnimeGG.ordered(sources, statuses: statuses, preferred: 0).map(\.height) == [720, 480, 1080])
+        #expect(AnimeGG.ordered(sources, statuses: statuses, preferred: 480).map(\.height) == [480, 720, 1080])
+        // nothing answered (no network to check with): every file, best first
+        #expect(AnimeGG.ordered(sources, statuses: [:], preferred: 0).map(\.height) == [1080, 720, 480, 360])
         let gone = Dictionary(uniqueKeysWithValues: urls.map { ($0, 404) })
-        #expect(AnimeGG.answering(sources, statuses: gone).isEmpty)
+        #expect(AnimeGG.ordered(sources, statuses: gone, preferred: 0).isEmpty)
     }
 
     @Test func matchesAcrossSourcesByAltTitle() {
