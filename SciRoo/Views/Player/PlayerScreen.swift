@@ -105,8 +105,7 @@ struct VideoStageView: View {
         }
         .overlay {
             // on the picture, styled as the subtitles describe (see SubtitleOverlay)
-            SubtitleOverlay(cues: model.activeCues, videoSize: model.videoSize, fill: model.videoFill,
-                            scale: subtitleScale, bottomInset: captionLift)
+            SubtitleLayer(model: model, scale: subtitleScale, bottomInset: captionLift)
                 .allowsHitTesting(false)
                 .animation(.easeInOut(duration: 0.2), value: captionLift)
         }
@@ -114,6 +113,18 @@ struct VideoStageView: View {
         .gesture(MagnifyGesture().onEnded { value in
             model.videoFill = value.magnification > 1
         })
+    }
+}
+
+/// The player's subtitles: a view of its own, so a line that fades or moves redraws only itself.
+private struct SubtitleLayer: View {
+    let model: PlayerModel
+    let scale: Double
+    let bottomInset: CGFloat
+
+    var body: some View {
+        SubtitleOverlay(cues: model.activeCues, clock: model.subtitleClock, videoSize: model.videoSize,
+                        fill: model.videoFill, scale: scale, bottomInset: bottomInset)
     }
 }
 

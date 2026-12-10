@@ -1,11 +1,14 @@
 import SwiftUI
 
-/// The subtitles on the picture, drawn the way ASS describes them (see `SubtitleLook`): each
-/// line where it belongs (dialogue along the bottom, a sign at the top or over the thing it
-/// translates), in its font, colour and size against the picture, outlined rather than boxed.
-/// WebVTT and SRT lines take the standard look. Lines sharing an edge stack, later ones above.
+/// The subtitles on the picture, drawn as their file describes them (see `SubtitleLook`): each
+/// line where it belongs (dialogue along the bottom, a sign at the top, over the thing it
+/// translates, or moving with it), in its font, size, spacing, scale, angle and colours,
+/// outlined (or boxed) as written, fading in and out as written. Lines sharing an edge stack,
+/// later ones above.
 struct SubtitleOverlay: View {
     let cues: [WebVTT.Cue]
+    /// Where playback is on the subtitles' own clock: for lines that fade or move.
+    var clock: Double = 0
     /// The video's own size (zero until it's known: the whole screen stands in).
     let videoSize: CGSize
     let fill: Bool
@@ -19,8 +22,16 @@ struct SubtitleOverlay: View {
             let picture = Self.pictureRect(video: videoSize, in: proxy.size, fill: fill)
             SubtitleLayout(picture: picture, bottomInset: bottomInset) {
                 ForEach(Array(cues.enumerated()), id: \.offset) { _, cue in
-                    SubtitleLineView(cue: cue, pictureHeight: picture.height, scale: scale)
-                        .layoutValue(key: SubtitlePlacement.self, value: cue.look)
+                    let elapsed = clock - cue.start
+                    // where a moving sign is now, and how far it has faded
+                    let placed: SubtitleLook = {
+                        var look = cue.look
+                        if look.move != nil { look.position = look.position(after: elapsed, of: cue.end - cue.start) }
+                        return look
+                    }()
+                    SubtitleLineView(cue: cue, pictureSize: picture.size, scale: scale)
+                        .opacity(cue.look.opacity(after: elapsed))
+                        .layoutValue(key: SubtitlePlacement.self, value: placed)
                 }
             }
         }
@@ -43,11 +54,23 @@ struct SubtitleOverlay: View {
 }
 
 /// One line, styled: its font and size (a share of the picture's height, never too small to
-/// read), colours, italics, and an outline in its outline colour.
+/// read), letter spacing, colours, italics, bold, underline and strikeout, an outline in its
+/// outline colour (or an opaque box), a shadow, soft edges, stretched and turned as written.
 struct SubtitleLineView: View {
     let cue: WebVTT.Cue
-    let pictureHeight: CGFloat
+    let pictureSize: CGSize
     var scale: Double = 1
+
+    init(cue: WebVTT.Cue, pictureSize: CGSize, scale: Double = 1) {
+        self.cue = cue
+        self.pictureSize = pictureSize
+        self.scale = scale
+    }
+
+    /// The standard look (Settings' preview) at a picture this tall.
+    init(cue: WebVTT.Cue, pictureHeight: CGFloat, scale: Double = 1) {
+        self.init(cue: cue, pictureSize: CGSize(width: pictureHeight * 16 / 9, height: pictureHeight), scale: scale)
+    }
 
     /// The standard look's size and outline: a line about 6.2% of the picture's height, bold,
     /// outlined (as Crunchyroll's own subtitles are).
@@ -56,20 +79,28 @@ struct SubtitleLineView: View {
 
     var body: some View {
         let look = cue.look
+        let height = pictureSize.height
         // an ASS size is its line's height; the font's own size is a little less
-        let size = max(16, CGFloat(look.size.map { $0 * 0.92 } ?? Self.standardSize) * pictureHeight) * scale
-        let outline = min(max(1.3, CGFloat(look.outline ?? Self.standardOutline) * pictureHeight), 5) * min(scale, 1.4)
-        let shadow = CGFloat(look.shadow ?? 0) * pictureHeight
+        let size = max(16, CGFloat(look.size.map { $0 * 0.92 } ?? Self.standardSize) * height) * scale
+        let outline = min(max(1.3, CGFloat(look.outline ?? Self.standardOutline) * height), 6) * min(scale, 1.4)
+        let shadow = CGFloat(look.shadow ?? 0) * height
+        let soft = CGFloat(look.blur) * height
+        let anchor = UnitPoint(x: look.horizontalAnchor, y: look.verticalAnchor)
         Text(attributed)
             .font(lineFont(look, size: size))
             .italic(look.italic)
             .bold(look.bold)
+            .underline(look.underline)
+            .strikethrough(look.strikeout)
+            .tracking(CGFloat(look.spacing) * height)
             .foregroundStyle(Color(look.color))
             .multilineTextAlignment([TextAlignment.leading, .center, .trailing][(look.alignment - 1) % 3])
             .fixedSize(horizontal: false, vertical: true)
-            .modifier(SubtitleOutline(color: Color(look.outlineColor), width: outline))
-            .shadow(color: shadow > 0 ? Color(look.shadowColor) : .black.opacity(0.35),
-                    radius: shadow > 0 ? 0 : outline * 1.5, x: shadow, y: shadow)
+            .modifier(SubtitleBorder(look: look, width: outline, softness: soft))
+            .shadow(color: shadow > 0 ? Color(look.shadowColor) : .black.opacity(look.boxed ? 0 : 0.35),
+                    radius: shadow > 0 ? soft : outline * 1.5, x: shadow, y: shadow)
+            .scaleEffect(x: look.scaleX, y: look.scaleY, anchor: anchor)
+            .rotationEffect(.degrees(-look.rotation), anchor: anchor) // ASS turns anticlockwise
     }
 
     private var attributed: AttributedString {
@@ -81,6 +112,8 @@ struct SubtitleLineView: View {
             if span.italic { intent.insert(.emphasized) }
             if span.bold { intent.insert(.stronglyEmphasized) }
             if !intent.isEmpty { run.inlinePresentationIntent = intent }
+            if span.underline { run.underlineStyle = .single }
+            if span.strikeout { run.strikethroughStyle = .single }
             if let color = span.color { run.foregroundColor = Color(color) }
             text += run
         }
@@ -90,22 +123,32 @@ struct SubtitleLineView: View {
     private func lineFont(_ look: SubtitleLook, size: CGFloat) -> Font {
         // the line's own font when the phone has it (Trebuchet MS, Arial…), else the system's
         if let name = look.font, !name.isEmpty { return .custom(name, size: size) }
-        return .system(size: size, weight: cue.look == .standard ? .bold : .semibold)
+        return .system(size: size, weight: look == .standard ? .bold : .semibold)
     }
 }
 
-/// An outline drawn as four hard shadows around the glyphs (which together close up into a
-/// border), the way subtitle renderers draw ASS's outline.
-private struct SubtitleOutline: ViewModifier {
-    let color: Color
+/// The line's border as written: an outline (four hard shadows around the glyphs, which close
+/// up into a border, softened by `\blur`), or an opaque box in the outline colour.
+private struct SubtitleBorder: ViewModifier {
+    let look: SubtitleLook
     let width: CGFloat
+    let softness: CGFloat
 
+    @ViewBuilder
     func body(content: Content) -> some View {
-        content
-            .shadow(color: color, radius: 0, x: width, y: 0)
-            .shadow(color: color, radius: 0, x: -width, y: 0)
-            .shadow(color: color, radius: 0, x: 0, y: width)
-            .shadow(color: color, radius: 0, x: 0, y: -width)
+        if look.boxed {
+            content
+                .padding(.horizontal, width + 2)
+                .padding(.vertical, width)
+                .background(Color(look.outlineColor), in: .rect)
+        } else {
+            let color = Color(look.outlineColor)
+            content
+                .shadow(color: color, radius: softness, x: width, y: 0)
+                .shadow(color: color, radius: softness, x: -width, y: 0)
+                .shadow(color: color, radius: softness, x: 0, y: width)
+                .shadow(color: color, radius: softness, x: 0, y: -width)
+        }
     }
 }
 
@@ -115,7 +158,7 @@ nonisolated struct SubtitlePlacement: LayoutValueKey {
 }
 
 /// Places each line on the picture: at its exact spot (a positioned sign), else at its edge or
-/// corner, a margin in, lines at the same edge stacking (along the bottom, later ones above).
+/// corner, its margins in, lines at the same edge stacking (along the bottom, later ones above).
 /// Bottom lines keep clear of the controls while they're up; nothing leaves the screen.
 struct SubtitleLayout: Layout {
     var picture: CGRect
@@ -132,15 +175,18 @@ struct SubtitleLayout: Layout {
         var reach: [Int: CGFloat] = [:] // how far the lines at each edge already reach in
         for subview in subviews {
             let look = subview[SubtitlePlacement.self]
-            let width = look.position == nil ? visible.width * 0.92 : visible.width
+            // the side margins as written (ASS's MarginL/MarginR), else a little in from the edges
+            let left = CGFloat(look.marginLeft ?? 0.04) * picture.width
+            let right = CGFloat(look.marginRight ?? 0.04) * picture.width
+            let width = look.position == nil ? max(visible.width - left - right, visible.width * 0.5) : visible.width
             let size = subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
             let point: CGPoint
             if let spot = look.position {
                 point = CGPoint(x: picture.minX + spot.x * picture.width, y: picture.minY + spot.y * picture.height)
             } else {
                 let margin = CGFloat(look.margin ?? 0.05) * picture.height
-                let side = visible.width * 0.04
-                let x = [visible.minX + side, visible.midX, visible.maxX - side][(look.alignment - 1) % 3]
+                let x = [visible.minX + left, visible.minX + left + (visible.width - left - right) / 2,
+                         visible.maxX - right][(look.alignment - 1) % 3]
                 let already = reach[look.alignment, default: 0]
                 switch look.verticalAnchor {
                 case 1:

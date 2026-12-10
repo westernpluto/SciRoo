@@ -16,14 +16,16 @@ nonisolated enum WebVTT {
     static func parse(_ source: String) -> [Cue] {
         var cues: [Cue] = []
         var timing: (start: Double, end: Double)?
+        var placement = SubtitleLook.standard
         var skipping = false // a block whose timing line didn't parse
         var text: [String] = []
 
         func finish() {
-            if let timing, !text.isEmpty {
-                cues.append(Cue(start: timing.start, end: timing.end, text: text.joined(separator: "\n")))
+            if let timing, !text.isEmpty, let cue = cue(text, start: timing.start, end: timing.end, look: placement) {
+                cues.append(cue)
             }
             timing = nil
+            placement = .standard
             skipping = false
             text.removeAll(keepingCapacity: true)
         }
@@ -35,14 +37,140 @@ nonisolated enum WebVTT {
                 continue
             } else if timing == nil {
                 guard line.contains("-->") else { continue }
-                if let parsed = timingRange(line) { timing = parsed } else { skipping = true }
+                if let parsed = timingRange(line) {
+                    timing = parsed
+                    placement = settings(line)
+                } else {
+                    skipping = true
+                }
             } else {
-                let cleaned = cleanLine(line)
-                if !cleaned.isEmpty { text.append(cleaned) }
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if !trimmed.isEmpty { text.append(trimmed) }
             }
         }
         finish()
         return cues.sorted { $0.start < $1.start }
+    }
+
+    /// A cue's lines, their markup kept: italics, bold and underline (`<i>`, `<b>`, `<u>`) and
+    /// WebVTT's colours (`<c.yellow>`); voices, classes and timestamps dropped; entities decoded.
+    static func cue(_ lines: [String], start: Double, end: Double, look base: SubtitleLook) -> Cue? {
+        var spans: [SubtitleLook.Span] = []
+        var italic = 0, bold = 0, underline = 0
+        var colors: [SubtitleLook.Color?] = []
+        var buffer = ""
+
+        func flush() {
+            guard !buffer.isEmpty else { return }
+            spans.append(SubtitleLook.Span(text: buffer.htmlDecoded, italic: italic > 0, bold: bold > 0,
+                                           underline: underline > 0, color: colors.last ?? nil))
+            buffer = ""
+        }
+
+        for (index, line) in lines.enumerated() {
+            if index > 0 { buffer += "\n" }
+            var rest = Substring(line)
+            while let open = rest.firstIndex(of: "<") {
+                buffer += rest[..<open]
+                guard let close = rest[open...].firstIndex(of: ">") else {
+                    buffer += rest[open...]
+                    rest = ""
+                    break
+                }
+                let tag = rest[rest.index(after: open)..<close].trimmingCharacters(in: .whitespaces)
+                rest = rest[rest.index(after: close)...]
+                let closing = tag.hasPrefix("/")
+                let name = (closing ? tag.dropFirst() : Substring(tag)).prefix { $0.isLetter }.lowercased()
+                guard ["i", "b", "u", "c"].contains(name) else { continue } // <v Speaker>, <00:01.000>, <ruby>…
+                flush()
+                let change = closing ? -1 : 1
+                switch name {
+                case "i": italic = max(0, italic + change)
+                case "b": bold = max(0, bold + change)
+                case "u": underline = max(0, underline + change)
+                default:
+                    if closing {
+                        if !colors.isEmpty { colors.removeLast() }
+                    } else {
+                        colors.append(tag.split(separator: ".").dropFirst().lazy.compactMap { namedColors[String($0)] }.first)
+                    }
+                }
+            }
+            buffer += rest
+        }
+        flush()
+
+        let text = spans.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        var look = base
+        let first = spans[0]
+        if spans.allSatisfy({ $0.italic == first.italic && $0.bold == first.bold && $0.underline == first.underline
+                && $0.color == first.color }) {
+            look.italic = first.italic
+            look.bold = first.bold
+            look.underline = first.underline
+            if let color = first.color { look.color = color }
+        } else {
+            look.spans = ASS.trimmed(spans)
+        }
+        return Cue(start: start, end: end, text: text, look: look)
+    }
+
+    /// WebVTT's colour classes.
+    static let namedColors: [String: SubtitleLook.Color] = [
+        "white": .white, "black": .black,
+        "red": .init(red: 1, green: 0, blue: 0), "lime": .init(red: 0, green: 1, blue: 0),
+        "blue": .init(red: 0, green: 0, blue: 1), "yellow": .init(red: 1, green: 1, blue: 0),
+        "cyan": .init(red: 0, green: 1, blue: 1), "magenta": .init(red: 1, green: 0, blue: 1),
+    ]
+
+    /// A cue's settings after its timing (`line:10%`, `line:0`, `position:20%`, `align:start`):
+    /// where it goes. A line number counts from the top (0 the first line) or, negative, from
+    /// the bottom (-1 the last); a percentage is how far down the picture its box starts.
+    static func settings(_ timingLine: String) -> SubtitleLook {
+        var look = SubtitleLook.standard
+        guard let arrow = timingLine.range(of: "-->") else { return look }
+        let after = timingLine[arrow.upperBound...].split(separator: " ", omittingEmptySubsequences: true).dropFirst()
+        var values: [String: String] = [:]
+        for setting in after {
+            let parts = setting.split(separator: ":", maxSplits: 1)
+            if parts.count == 2 { values[parts[0].lowercased()] = String(parts[1]) }
+        }
+        guard !values.isEmpty else { return look }
+        var column = 1 // centre
+        switch values["align"]?.lowercased() {
+        case "start", "left": column = 0
+        case "end", "right": column = 2
+        default: break
+        }
+        var row = 0 // bottom
+        let lineHeight = 0.065
+        if let line = values["line"]?.split(separator: ",").first {
+            if line.hasSuffix("%"), let percent = Double(line.dropLast()) {
+                let fraction = min(max(percent / 100, 0), 1)
+                if fraction < 0.5 {
+                    row = 2
+                    look.margin = fraction
+                } else {
+                    look.margin = max(0, 1 - fraction - lineHeight)
+                }
+            } else if let number = Int(line) {
+                if number >= 0 {
+                    row = 2
+                    look.margin = Double(number) * lineHeight
+                } else {
+                    look.margin = Double(-number - 1) * lineHeight + 0.05
+                }
+            }
+        }
+        look.alignment = row * 3 + column + 1
+        if let position = values["position"]?.split(separator: ",").first, position.hasSuffix("%"),
+           let percent = Double(position.dropLast()) {
+            // the box's anchor across, at that spot; down where its line puts it
+            let down: Double = row == 2 ? (look.margin ?? 0.05) : 1 - (look.margin ?? 0.05)
+            look.position = .init(x: min(max(percent / 100, 0), 1), y: down)
+        }
+        return look
     }
 
     /// The lines, with `\r\n`, `\r` and `\n` all ending one, and any byte-order mark dropped.
@@ -99,18 +227,6 @@ nonisolated enum WebVTT {
             seconds = seconds * 60 + value
         }
         return seconds
-    }
-
-    /// Strips cue markup (`<i>`, `<c.yellow>`, `<v Speaker>`, `<00:01.000>`) and decodes entities.
-    private static func cleanLine(_ line: String) -> String {
-        var output = String.UnicodeScalarView()
-        var insideTag = false
-        for scalar in line.unicodeScalars {
-            if scalar == "<" { insideTag = true; continue }
-            if scalar == ">" && insideTag { insideTag = false; continue }
-            if !insideTag { output.append(scalar) }
-        }
-        return String(output).htmlDecoded.trimmingCharacters(in: .whitespaces)
     }
 
     /// Every cue visible at `time` (cues are sorted by start), drawn in order: by layer, then

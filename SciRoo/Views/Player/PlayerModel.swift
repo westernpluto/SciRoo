@@ -25,6 +25,9 @@ final class PlayerModel {
     private(set) var isBuffering = false
     /// The subtitle lines on screen now (several at once: dialogue and a sign).
     private(set) var activeCues: [WebVTT.Cue] = []
+    /// Where playback is on the subtitles' clock, kept only while a line on screen fades or
+    /// moves (so nothing else redraws thirty times a second).
+    private(set) var subtitleClock: Double = 0
     /// Their text (for accessibility and the tests).
     var caption: String? { activeCues.isEmpty ? nil : activeCues.map(\.text).joined(separator: "\n") }
     /// Where playback was (its own clock, less the subtitle timing) each time the lines on
@@ -661,6 +664,7 @@ final class PlayerModel {
             clock = now.isFinite && pendingSeek == nil ? now : currentTime
         }
         let now = subtitlesEnabled ? WebVTT.active(at: clock - subtitleDelay, in: cues) : []
+        if now.contains(where: { $0.look.isAnimated }) { subtitleClock = clock - subtitleDelay }
         if now != activeCues {
             activeCues = now
             let played = player.currentTime().seconds

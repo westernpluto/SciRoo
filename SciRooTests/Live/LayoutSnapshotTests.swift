@@ -9,6 +9,33 @@ import UIKit
 /// review; nothing is compared, so a layout change never fails the build.
 @Suite("Layout snapshots", .serialized, .enabled(if: Snapshots.directory != nil), .timeLimit(.minutes(15)))
 struct LayoutSnapshotTests {
+    static let styledASS = #"""
+    [Script Info]
+    PlayResX: 640
+    PlayResY: 360
+
+    [V4+ Styles]
+    Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+    Style: Default,Trebuchet MS,24,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,2,1,2,40,40,18,1
+    Style: Box,Arial,18,&H00FFFFFF,&H000000FF,&H99000000,&H00000000,0,0,0,0,100,100,0,0,3,3,0,1,30,30,20,1
+
+    [Events]
+    Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+    Dialogue: 1,0:00:04.00,0:00:08.00,Default,,0,0,0,,{\pos(470,120)\frz12\c&H3CC8FF&\fs28\fscx120}Hidden Cafe
+    Dialogue: 0,0:00:04.00,0:00:08.00,Box,,0,0,0,,Previously…
+    Dialogue: 0,0:00:05.00,0:00:08.00,Default,,0,0,0,,{\fad(200,200)}I {\u1}never{\u0} said {\s1}that{\s0} this.
+    """#
+
+    static let styledVTT = """
+    WEBVTT
+
+    00:00:04.000 --> 00:00:08.000 line:0
+    [The Kingdom of Ruin]
+
+    00:00:04.500 --> 00:00:08.000
+    <i>(He's not listening…)</i>
+    """
+
     @Test func everyScreenAtEverySize() async throws {
         let history = HistoryStore(fileURL: URL.temporaryDirectory.appending(path: "snapshot-history-\(UUID().uuidString).json"))
         let browse = BrowseStore()
@@ -66,6 +93,11 @@ struct LayoutSnapshotTests {
             }
             let vtt = [WebVTT.Cue(start: 0, end: 1, text: "When I entered elementary school,\nmy dad left home.")]
             await Snapshots.render(SubtitleSample(cues: vtt), size: size, name: "subtitles-webvtt", settle: .milliseconds(300))
+            // what files say beyond words, all at once: a turned sign, a boxed line, one halfway
+            // through fading in, underline and strikeout; WebVTT italics and a sign up top
+            let styled = Subtitles.parse(Self.styledASS) + WebVTT.parse(Self.styledVTT)
+            await Snapshots.render(SubtitleSample(cues: WebVTT.active(at: 5.1, in: styled.sorted { $0.start < $1.start }), clock: 5.1),
+                                   size: size, name: "subtitles-styles", settle: .milliseconds(300))
             await Snapshots.render(screen(CategoryGridView(category: .popular)), size: size, name: "category", settle: settle)
             if let show {
                 await Snapshots.render(screen(AnimeDetailView(anime: show)), size: size, name: "detail", settle: settle + .seconds(2))
@@ -182,6 +214,7 @@ enum Snapshots {
 /// lays them out.
 private struct SubtitleSample: View {
     let cues: [WebVTT.Cue]
+    var clock: Double = 0
 
     var body: some View {
         ZStack {
@@ -193,7 +226,7 @@ private struct SubtitleSample: View {
                 .ignoresSafeArea()
         }
         .overlay {
-            SubtitleOverlay(cues: cues, videoSize: CGSize(width: 1920, height: 1080), fill: false, scale: 1, bottomInset: 14)
+            SubtitleOverlay(cues: cues, clock: clock, videoSize: CGSize(width: 1920, height: 1080), fill: false, scale: 1, bottomInset: 14)
         }
     }
 }

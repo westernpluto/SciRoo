@@ -204,6 +204,124 @@ struct SubtitlesTests {
         #expect(WebVTT.active(at: 14, in: cues).isEmpty)
     }
 
+    /// What an ASS file says beyond words and places: fades, a sign moving, see-through-ness,
+    /// stretch and angle, underline and strikeout, letter spacing, soft edges, a boxed style,
+    /// side margins.
+    @Test func keepsWhatASSSays() throws {
+        let file = #"""
+        [Script Info]
+        PlayResX: 640
+        PlayResY: 360
+
+        [V4+ Styles]
+        Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+        Style: Default,Arial,24,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,64,32,18,1
+        Style: Box,Arial,24,&H00FFFFFF,&H000000FF,&H80000000,&H00000000,0,0,0,0,120,90,2,5,3,2,0,1,10,10,10,1
+
+        [Events]
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+        Dialogue: 0,0:00:10.00,0:00:12.00,Default,,0,0,0,,{\fad(200,500)}Fades
+        Dialogue: 0,0:00:20.00,0:00:24.00,Default,,0,0,0,,{\move(0,180,640,180)}Slides
+        Dialogue: 0,0:00:30.00,0:00:32.00,Default,,0,0,0,,{\move(0,0,640,360,1000,3000)}Slides later
+        Dialogue: 0,0:00:40.00,0:00:42.00,Default,,0,0,0,,{\alpha&H80&\fscx150\fscy50\frz30\fsp4\blur2}Styled
+        Dialogue: 0,0:00:50.00,0:00:52.00,Default,,0,0,0,,{\u1}Under{\u0} and {\s1}struck{\s0}
+        Dialogue: 0,0:01:00.00,0:01:02.00,Box,,0,0,0,,In a box
+        Dialogue: 0,0:01:10.00,0:01:12.00,Default,,0100,0200,0,,Own margins
+        """#
+        let cues = Subtitles.parse(file)
+        #expect(cues.count == 7)
+
+        let fades = cues[0].look
+        #expect(fades.isAnimated)
+        #expect(fades.opacity(after: 0) == 0)
+        #expect(abs(fades.opacity(after: 0.1) - 0.5) < 0.001) // halfway into a 200 ms fade-in
+        #expect(fades.opacity(after: 1) == 1)
+        #expect(abs(fades.opacity(after: 1.75) - 0.5) < 0.001) // halfway out of a 500 ms fade-out
+        #expect(fades.opacity(after: 2) == 0)
+
+        let slides = cues[1].look
+        #expect(slides.position(after: 0, of: 4) == SubtitleLook.Point(x: 0, y: 0.5))
+        #expect(slides.position(after: 2, of: 4) == SubtitleLook.Point(x: 0.5, y: 0.5))
+        #expect(slides.position(after: 4, of: 4) == SubtitleLook.Point(x: 1, y: 0.5))
+        let later = cues[2].look // still for its first second, then over the next two
+        #expect(later.position(after: 0.5, of: 2) == SubtitleLook.Point(x: 0, y: 0))
+        #expect(later.position(after: 2, of: 2) == SubtitleLook.Point(x: 0.5, y: 0.5))
+
+        let styled = cues[3].look
+        #expect(abs(styled.color.alpha - (1 - 128.0 / 255)) < 0.001)
+        #expect(styled.scaleX == 1.5)
+        #expect(styled.scaleY == 0.5)
+        #expect(styled.rotation == 30)
+        #expect(abs(styled.spacing - 4.0 / 360) < 0.0001)
+        #expect(abs(styled.blur - 2.0 / 360) < 0.0001)
+
+        let marked = try #require(cues[4].look.spans)
+        let underlined = marked.map { $0.underline }, struck = marked.map { $0.strikeout }
+        #expect(underlined == [true, false, false])
+        #expect(struck == [false, false, true])
+
+        let box = cues[5].look
+        #expect(box.boxed)
+        #expect(box.alignment == 1)
+        #expect(box.scaleX == 1.2)
+        #expect(box.rotation == 5)
+        #expect(abs(box.outlineColor.alpha - (1 - 128.0 / 255)) < 0.001)
+
+        #expect(abs((cues[0].look.marginLeft ?? 0) - 64.0 / 640) < 0.0001) // the style's
+        #expect(abs((cues[6].look.marginLeft ?? 0) - 100.0 / 640) < 0.0001) // the line's own
+        #expect(abs((cues[6].look.marginRight ?? 0) - 200.0 / 640) < 0.0001)
+    }
+
+    /// What a WebVTT file says beyond words: italics, bold, underline and colours, and where a
+    /// cue goes (a line from the top, a percentage down, aligned to a side, at a position).
+    @Test func keepsWhatWebVTTSays() throws {
+        let file = """
+        WEBVTT
+
+        00:00:01.000 --> 00:00:02.000 line:0
+        A sign up top
+
+        00:00:03.000 --> 00:00:04.000 line:10% align:start
+        Up and to the left
+
+        00:00:05.000 --> 00:00:06.000 line:85% position:20% align:start
+        Low, a fifth across
+
+        00:00:07.000 --> 00:00:08.000
+        <i>Thinking…</i>
+
+        00:00:09.000 --> 00:00:10.000
+        <b>Loud</b> and <u>clear</u>, <c.cyan>in blue</c>
+
+        00:00:11.000 --> 00:00:12.000 line:-1
+        The bottom line
+        """
+        let cues = WebVTT.parse(file)
+        #expect(cues.count == 6)
+        #expect(cues[0].look.alignment == 8)
+        #expect(cues[0].look.margin == 0)
+        #expect(cues[1].look.alignment == 7)
+        #expect(cues[1].look.margin == 0.1)
+        #expect(cues[2].look.alignment == 1)
+        #expect(cues[2].look.position?.x == 0.2)
+        #expect(cues[3].look.italic) // all of it: the look says so, no spans
+        #expect(cues[3].look.spans == nil)
+        let spans = try #require(cues[4].look.spans)
+        let texts = spans.map { $0.text }, bold = spans.map { $0.bold }, underline = spans.map { $0.underline }
+        #expect(texts == ["Loud", " and ", "clear", ", ", "in blue"])
+        #expect(bold == [true, false, false, false, false])
+        #expect(underline == [false, false, true, false, false])
+        #expect(spans.last?.color == SubtitleLook.Color(red: 0, green: 1, blue: 1))
+        #expect(cues[5].look.alignment == 2)
+        #expect(cues[5].look.position == nil)
+    }
+
+    /// A download keeps the file as it came (ASS stays ASS, styling and all).
+    @Test func downloadsKeepTheFile() {
+        #expect(Subtitles.isASS(Self.crunchyroll))
+        #expect(!Subtitles.isASS("WEBVTT\n\n00:01.000 --> 00:02.000\nHi\n"))
+    }
+
     @Test func readsVTTAndSRT() {
         let vtt = "WEBVTT\n\n00:00:12.000 --> 00:00:14.000\nMom!\n"
         let srt = "1\n00:00:12,000 --> 00:00:14,000\nMom!\n\n2\n00:00:15,500 --> 00:00:17,000\nThanks.\n"

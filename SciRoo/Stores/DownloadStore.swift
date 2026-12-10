@@ -141,15 +141,17 @@ final class DownloadStore {
         }
     }
 
-    /// The subtitles as the player would show them (see `Subtitles`), saved as WebVTT.
+    /// The subtitles the player would show (see `Subtitles`), saved as they came.
     @concurrent
     private static func saveSubtitle(_ info: StreamInfo, id: String) async -> String? {
         let found = await Subtitles.choose(info.subtitles) { track in await Subtitles.load(track.url, for: info) }
         guard found.track != nil else { return nil }
-        let name = DownloadPaths.fileName(for: id, extension: "vtt")
+        // the file as it came (an ASS file keeps its styling and placement offline)
+        let body = found.body.isEmpty ? Subtitles.webVTT(found.cues) : found.body
+        let name = DownloadPaths.fileName(for: id, extension: Subtitles.isASS(body) ? "ass" : "vtt")
         do {
             try FileManager.default.createDirectory(at: DownloadPaths.folder, withIntermediateDirectories: true)
-            try Subtitles.webVTT(found.cues).write(to: DownloadPaths.folder.appending(path: name), atomically: true, encoding: .utf8)
+            try body.write(to: DownloadPaths.folder.appending(path: name), atomically: true, encoding: .utf8)
             return name
         } catch {
             return nil

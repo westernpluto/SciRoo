@@ -46,6 +46,8 @@ nonisolated enum Subtitles {
         var track: SubtitleTrack?
         var cues: [WebVTT.Cue] = []
         var problem: String?
+        /// The file as it came (a download keeps it, styling and all).
+        var body = ""
     }
 
     /// Of the tracks to try (see `ranked`), the first that loads with dialogue in it; a sparse
@@ -60,8 +62,8 @@ nonisolated enum Subtitles {
                 problem = fetched.problem ?? problem
                 continue
             }
-            if !isSparse(fetched.cues) { return Choice(track: track, cues: fetched.cues) }
-            if fetched.cues.count > best.cues.count { best = Choice(track: track, cues: fetched.cues) }
+            if !isSparse(fetched.cues) { return Choice(track: track, cues: fetched.cues, body: fetched.body) }
+            if fetched.cues.count > best.cues.count { best = Choice(track: track, cues: fetched.cues, body: fetched.body) }
         }
         if best.track == nil { best.problem = problem ?? (tracks.isEmpty ? "none listed" : nil) }
         return best
@@ -82,6 +84,14 @@ nonisolated enum Subtitles {
     nonisolated struct Fetched: Sendable {
         var cues: [WebVTT.Cue]
         var problem: String?
+        /// The file's text, as it came.
+        var body = ""
+    }
+
+    /// Whether a subtitle file is ASS/SSA (else WebVTT or SRT).
+    static func isASS(_ body: String) -> Bool {
+        let head = body.prefix(4000).lowercased()
+        return head.contains("[script info]") || head.contains("[events]") || body.contains("\nDialogue:")
     }
 
     /// Who to say is asking for a stream's subtitle file, tried in turn: the stream's own
@@ -109,8 +119,9 @@ nonisolated enum Subtitles {
     @concurrent
     static func load(_ url: URL, asking headerSets: [[String: String]]) async -> Fetched {
         if url.isFileURL {
-            let cues = parse(decode((try? Data(contentsOf: url)) ?? Data()))
-            return Fetched(cues: cues, problem: cues.isEmpty ? "the saved file is empty" : nil)
+            let body = decode((try? Data(contentsOf: url)) ?? Data())
+            let cues = parse(body)
+            return Fetched(cues: cues, problem: cues.isEmpty ? "the saved file is empty" : nil, body: body)
         }
         let host = url.host() ?? "its host"
         var problem: String?
@@ -136,7 +147,7 @@ nonisolated enum Subtitles {
                 continue
             }
             let cues = parse(text)
-            if !cues.isEmpty { return Fetched(cues: cues, problem: nil) }
+            if !cues.isEmpty { return Fetched(cues: cues, problem: nil, body: text) }
             let start = text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(24)
             problem = start.isEmpty ? "an empty file from \(host)" : "not a subtitle file (“\(start)…”)"
         }
@@ -163,9 +174,7 @@ nonisolated enum Subtitles {
 
     /// WebVTT and SRT (timing lines with `-->`), or ASS/SSA (`Dialogue:` lines).
     static func parse(_ body: String) -> [WebVTT.Cue] {
-        let head = body.prefix(4000).lowercased()
-        if head.contains("[script info]") || head.contains("[events]") || body.contains("\nDialogue:") { return parseASS(body) }
-        return WebVTT.parse(body)
+        isASS(body) ? parseASS(body) : WebVTT.parse(body)
     }
 
     /// ASS/SSA, styles and positions kept (see `ASS`).

@@ -147,10 +147,18 @@ struct HLSTests {
 struct WebVTTTests {
     let source = "\u{FEFF}WEBVTT\r\nX-TIMESTAMP-MAP=MPEGTS:900000,LOCAL:00:00:00.000\r\n\r\n1\r\n00:00:01.000 --> 00:00:03.500 align:center line:90%\r\n<i>Hello</i> &amp; welcome\r\n\r\n00:02.000 --> 00:04.000\r\n<c.yellow>Overlap</c> line\r\n\r\nNOTE a comment --> not a cue? no timing\r\n\r\n00:01:05.250 --> 00:01:07.000\r\nLine one\r\n<v Narrator>Line two\r\n"
 
-    @Test func parsesCuesAndStripsMarkup() {
+    @Test func parsesCuesAndStripsMarkup() throws {
         let cues = WebVTT.parse(source)
         #expect(cues.count == 3)
-        #expect(cues[0] == WebVTT.Cue(start: 1, end: 3.5, text: "Hello & welcome"))
+        #expect(cues[0].start == 1)
+        #expect(cues[0].end == 3.5)
+        #expect(cues[0].text == "Hello & welcome")
+        // its italics and placement kept: "Hello" in italics, near the bottom (line 90%), centred
+        let spans = try #require(cues[0].look.spans)
+        #expect(spans.map(\.text) == ["Hello", " & welcome"])
+        #expect(spans.map(\.italic) == [true, false])
+        #expect(cues[0].look.alignment == 2)
+        #expect(cues[1].look.spans?.first?.color == SubtitleLook.Color(red: 1, green: 1, blue: 0)) // <c.yellow>
         #expect(cues[1].text == "Overlap line")
         #expect(cues[2].start == 65.25)
         #expect(cues[2].text == "Line one\nLine two")
