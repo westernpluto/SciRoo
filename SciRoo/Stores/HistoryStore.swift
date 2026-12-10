@@ -11,7 +11,7 @@ final class HistoryStore {
     private let fileURL: URL
     @ObservationIgnored private var saveTask: Task<Void, Never>?
 
-    private struct Snapshot: Codable {
+    nonisolated private struct Snapshot: Codable, Sendable {
         var entries: [HistoryEntry]
         var progress: [String: EpisodeProgress]
     }
@@ -98,8 +98,15 @@ final class HistoryStore {
     func saveNow() {
         saveTask?.cancel()
         saveTask = nil
-        let snapshot = Snapshot(entries: entries, progress: progress)
-        let url = fileURL
+        let snapshot = Snapshot(entries: entries, progress: progress), url = fileURL
+        Self.writer.sync { Self.write(snapshot, to: url) }
+    }
+
+    /// Every write in the order it was made (a scheduled one, off the main thread, can't land
+    /// after a later one and put back older history).
+    nonisolated private static let writer = DispatchQueue(label: "dev.sciroo.history.write", qos: .utility)
+
+    nonisolated private static func write(_ snapshot: Snapshot, to url: URL) {
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(snapshot).write(to: url, options: [.atomic])
@@ -110,13 +117,17 @@ final class HistoryStore {
 
     /// At most one write every few seconds: playback reports progress continuously, and each
     /// write encodes the whole history. A pending save picks up every change made before it
-    /// runs; closing the player and leaving the app save at once.
+    /// runs; closing the player and leaving the app save at once. The writing (encoding the
+    /// whole history) is done off the main thread, so a save never holds up the picture or a
+    /// subtitle line while you watch.
     private func scheduleSave() {
         guard saveTask == nil else { return }
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(8))
-            guard !Task.isCancelled else { return }
-            self?.saveNow()
+            guard let self, !Task.isCancelled else { return }
+            self.saveTask = nil
+            let snapshot = Snapshot(entries: self.entries, progress: self.progress), url = self.fileURL
+            Self.writer.async { Self.write(snapshot, to: url) }
         }
     }
 

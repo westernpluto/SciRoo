@@ -27,6 +27,9 @@ final class PlayerModel {
     private(set) var activeCues: [WebVTT.Cue] = []
     /// Their text (for accessibility and the tests).
     var caption: String? { activeCues.isEmpty ? nil : activeCues.map(\.text).joined(separator: "\n") }
+    /// Where playback was (its own clock, less the subtitle timing) each time the lines on
+    /// screen changed, the last few: how the tests see that lines keep time.
+    @ObservationIgnored private(set) var captionChanges: [Double] = []
     /// The video's own size, to place subtitles on the picture.
     private(set) var videoSize: CGSize = .zero
     private(set) var selectedSubtitle: SubtitleTrack?
@@ -658,7 +661,14 @@ final class PlayerModel {
             clock = now.isFinite && pendingSeek == nil ? now : currentTime
         }
         let now = subtitlesEnabled ? WebVTT.active(at: clock - subtitleDelay, in: cues) : []
-        if now != activeCues { activeCues = now }
+        if now != activeCues {
+            activeCues = now
+            let played = player.currentTime().seconds
+            if played.isFinite, !isScrubbing {
+                captionChanges.append(played - subtitleDelay)
+                if captionChanges.count > 200 { captionChanges.removeFirst(captionChanges.count - 200) }
+            }
+        }
     }
 
     // MARK: Subtitle timing

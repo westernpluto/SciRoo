@@ -53,24 +53,25 @@ struct LivePlaybackTests {
                 return "“\(model.caption ?? "")” at \(TimeFormat.string(cue.start))"
             } detail: { $0 }
             // in time: as it plays, each line comes and goes within a frame or two of its cue
+            // (where playback was at each change, as the player recorded it, against the cues)
             await softStep(area, "subtitles keep time") {
                 let cues = try await WebVTT.load(track.url, referer: referer)
                 let edges = cues.flatMap { [$0.start, $0.end] }.sorted()
+                try await Task.sleep(for: .seconds(1)) // past the seek above
+                let before = model.captionChanges.count
+                try await Task.sleep(for: .seconds(15))
+                let changes = model.captionChanges.dropFirst(before)
                 var lags: [Double] = []
-                var shown = model.caption
-                let clock = ContinuousClock(), until = clock.now + .seconds(15)
-                while clock.now < until {
-                    try await Task.sleep(for: .milliseconds(4))
-                    guard model.isPlaying, model.caption != shown else { continue }
-                    shown = model.caption
-                    let now = model.player.currentTime().seconds - model.subtitleDelay
-                    // the line's start or end just passed
-                    if let edge = edges.last(where: { $0 <= now + 0.005 }), now - edge < 1 { lags.append(now - edge) }
+                for played in changes {
+                    if let edge = edges.last(where: { $0 <= played + 0.005 }), played - edge < 1 { lags.append(max(0, played - edge)) }
                 }
-                guard lags.count >= 2, let worst = lags.max() else { throw LiveFailure("only \(lags.count) lines came and went") }
-                guard worst < 0.1 else { throw LiveFailure("a line came \(Int(worst * 1000)) ms after its cue") }
-                return (lags.count, worst, lags.reduce(0, +) / Double(lags.count))
-            } detail: { "\($0.0) changes, at most \(Int($0.1 * 1000)) ms after their cue (\(Int($0.2 * 1000)) ms on average)" }
+                guard lags.count >= 2 else { throw LiveFailure("only \(lags.count) lines came and went") }
+                let sorted = lags.sorted()
+                let worst = sorted.last!, median = sorted[sorted.count / 2]
+                let detail = "\(lags.count) changes, \(Int(median * 1000)) ms after their cue (median), at most \(Int(worst * 1000)) ms"
+                guard worst < 0.1 else { throw LiveFailure(detail) }
+                return detail
+            } detail: { $0 }
         } else {
             LiveReport.shared.note("Player: hianime episode 1 came without subtitle tracks")
         }
