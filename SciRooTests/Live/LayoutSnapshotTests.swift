@@ -186,9 +186,11 @@ private struct SubtitleSample: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
+            // placed as the player's video is: centred on the whole screen, safe areas and all
             LinearGradient(colors: [Color(red: 0.55, green: 0.7, blue: 0.85), Color(red: 0.85, green: 0.8, blue: 0.7)],
                            startPoint: .top, endPoint: .bottom)
                 .aspectRatio(16 / 9, contentMode: .fit)
+                .ignoresSafeArea()
         }
         .overlay {
             SubtitleOverlay(cues: cues, videoSize: CGSize(width: 1920, height: 1080), fill: false, scale: 1, bottomInset: 14)

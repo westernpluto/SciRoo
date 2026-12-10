@@ -49,13 +49,15 @@ struct SubtitleLineView: View {
     let pictureHeight: CGFloat
     var scale: Double = 1
 
-    /// The standard look's size and outline: a line about 5.8% of the picture's height.
-    static let standardSize = 0.058
-    static let standardOutline = 0.0035
+    /// The standard look's size and outline: a line about 6.2% of the picture's height, bold,
+    /// outlined (as Crunchyroll's own subtitles are).
+    static let standardSize = 0.062
+    static let standardOutline = 0.0042
 
     var body: some View {
         let look = cue.look
-        let size = max(15, CGFloat(look.size ?? Self.standardSize) * pictureHeight * 0.92) * scale
+        // an ASS size is its line's height; the font's own size is a little less
+        let size = max(16, CGFloat(look.size.map { $0 * 0.92 } ?? Self.standardSize) * pictureHeight) * scale
         let outline = min(max(1.3, CGFloat(look.outline ?? Self.standardOutline) * pictureHeight), 5) * min(scale, 1.4)
         let shadow = CGFloat(look.shadow ?? 0) * pictureHeight
         Text(attributed)
@@ -88,7 +90,7 @@ struct SubtitleLineView: View {
     private func lineFont(_ look: SubtitleLook, size: CGFloat) -> Font {
         // the line's own font when the phone has it (Trebuchet MS, Arial…), else the system's
         if let name = look.font, !name.isEmpty { return .custom(name, size: size) }
-        return .system(size: size, weight: .semibold)
+        return .system(size: size, weight: cue.look == .standard ? .bold : .semibold)
     }
 }
 
