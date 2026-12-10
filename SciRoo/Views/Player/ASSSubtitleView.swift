@@ -3,14 +3,19 @@ import UIKit
 
 /// ASS subtitles as libass draws them (see `ASSRenderer`), over the player's picture: each
 /// screen refresh asks for the frame at the player's own time (as the picture shows it), and
-/// the image changes only when libass says it did. Fitted, the frame is the picture's (signs
-/// sit on what they translate); filled, it's the screen's (so dialogue isn't cut off).
+/// the image changes only when libass says it did. libass draws on the whole view, told where
+/// the picture is in it: fitted, everything stays on the picture; filled (the picture cut off
+/// at the edges), signs stay on what they translate and dialogue stays on screen.
 struct ASSSubtitleView: UIViewRepresentable {
     let renderer: ASSRenderer
     /// The video's own size (zero until known).
     let videoSize: CGSize
     let fill: Bool
     let visible: Bool
+    /// The text size asked for (dialogue only).
+    var textScale = 1.0
+    /// How far up from the picture's bottom dialogue sits, in points (clear of controls over it).
+    var bottomInset: CGFloat = 0
     /// The subtitles' clock: where playback is, less the subtitle timing (where you're
     /// scrubbing, while you scrub).
     let time: @MainActor () -> Double
@@ -18,7 +23,8 @@ struct ASSSubtitleView: UIViewRepresentable {
     func makeUIView(context: Context) -> ASSSubtitleUIView { ASSSubtitleUIView() }
 
     func updateUIView(_ view: ASSSubtitleUIView, context: Context) {
-        view.configure(renderer: renderer, videoSize: videoSize, fill: fill, visible: visible, time: time)
+        view.configure(renderer: renderer, videoSize: videoSize, fill: fill, visible: visible,
+                       textScale: textScale, bottomInset: bottomInset, time: time)
     }
 
     static func dismantleUIView(_ view: ASSSubtitleUIView, coordinator: ()) { view.stop() }
@@ -30,11 +36,13 @@ final class ASSSubtitleUIView: UIView {
     private var videoSize = CGSize.zero
     private var fill = false
     private var visible = true
+    private var textScale = 1.0
+    private var bottomInset: CGFloat = 0
     private var time: (@MainActor () -> Double)?
     private var link: CADisplayLink?
     private var drawing = false
     /// What the last frame was drawn for: a new size or renderer draws afresh.
-    private var drawnFor: (size: CGSize, renderer: ObjectIdentifier)?
+    private var drawnFor: (picture: CGRect, renderer: ObjectIdentifier)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -48,12 +56,14 @@ final class ASSSubtitleUIView: UIView {
     required init?(coder: NSCoder) { fatalError("not used from a storyboard") }
 
     func configure(renderer: ASSRenderer, videoSize: CGSize, fill: Bool, visible: Bool,
-                   time: @escaping @MainActor () -> Double) {
+                   textScale: Double, bottomInset: CGFloat, time: @escaping @MainActor () -> Double) {
         if self.renderer !== renderer { clear() }
         self.renderer = renderer
         self.videoSize = videoSize
         self.fill = fill
         self.visible = visible
+        self.textScale = textScale
+        self.bottomInset = bottomInset
         self.time = time
         if !visible { clear() }
         step()
@@ -84,23 +94,23 @@ final class ASSSubtitleUIView: UIView {
         drawnFor = nil
     }
 
-    /// Where the frame goes, in this view's points: the picture (fitted), else the view.
-    private var canvas: CGRect {
-        let bounds = self.bounds
-        guard !fill else { return bounds }
-        return SubtitleOverlay.pictureRect(video: videoSize, in: bounds.size, fill: false)
-    }
-
     @objc private func step() {
         guard visible, !drawing, let renderer, let time, bounds.width > 0, bounds.height > 0 else { return }
-        let canvas = self.canvas
+        let bounds = self.bounds
         let scale = window?.screen.scale ?? traitCollection.displayScale
-        let pixels = CGSize(width: (canvas.width * scale).rounded(), height: (canvas.height * scale).rounded())
-        let storage = videoSize.width > 0 ? videoSize : pixels
-        let key = (size: pixels, renderer: ObjectIdentifier(renderer))
-        let fresh = drawnFor.map { $0.size != key.size || $0.renderer != key.renderer } ?? true
+        let pixels = CGSize(width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
+        let shown = SubtitleOverlay.pictureRect(video: videoSize, in: bounds.size, fill: fill)
+        let picture = CGRect(x: shown.minX * scale, y: shown.minY * scale,
+                             width: shown.width * scale, height: shown.height * scale)
+        let storage = videoSize.width > 0 ? videoSize : picture.size
+        // the lift, as a share of the height dialogue is laid out in (the picture's part on screen)
+        let height = min(shown.maxY, bounds.height) - max(shown.minY, 0)
+        let options = ASSRenderer.Options(textScale: textScale,
+                                          lift: height > 0 ? Double(max(bottomInset, 0) / height * 100) : 0)
+        let key = (picture: picture, renderer: ObjectIdentifier(renderer))
+        let fresh = drawnFor.map { $0.picture != key.picture || $0.renderer != key.renderer } ?? true
         drawing = true
-        renderer.render(at: time(), frame: pixels, storage: storage) { [weak self] result in
+        renderer.render(at: time(), frame: pixels, picture: picture, storage: storage, options: options) { [weak self] result in
             guard let self else { return }
             self.drawing = false
             guard result.changed || fresh, self.renderer === renderer, self.visible else { return }
@@ -109,7 +119,7 @@ final class ASSSubtitleUIView: UIView {
             CATransaction.setDisableActions(true)
             if let frame = result.frame {
                 self.subtitles.contents = frame.image
-                self.subtitles.frame = CGRect(x: canvas.minX + frame.rect.minX / scale, y: canvas.minY + frame.rect.minY / scale,
+                self.subtitles.frame = CGRect(x: frame.rect.minX / scale, y: frame.rect.minY / scale,
                                               width: frame.rect.width / scale, height: frame.rect.height / scale)
             } else {
                 self.subtitles.contents = nil

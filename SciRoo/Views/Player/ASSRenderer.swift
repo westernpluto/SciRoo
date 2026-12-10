@@ -20,6 +20,14 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
         let rect: CGRect
     }
 
+    /// What the viewer asked for, applied to dialogue only (signs, placed on the picture, stay
+    /// as made): a text size, and a lift off the bottom (a share of the height, 0 to 100),
+    /// clear of controls over the picture.
+    struct Options: Sendable, Equatable {
+        var textScale = 1.0
+        var lift = 0.0
+    }
+
     /// A frame asked for: what's up (nil: nothing), and whether it differs from the last one.
     struct Result: Sendable {
         let frame: Frame?
@@ -32,6 +40,8 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
     private let track: UnsafeMutablePointer<ASS_Track>
     private var frameSize = (width: Int32(0), height: Int32(0))
     private var storageSize = (width: Int32(0), height: Int32(0))
+    private var margins = (top: Int32(0), bottom: Int32(0), left: Int32(0), right: Int32(0))
+    private var options = Options()
     private var last: Frame?
 
     /// The font for a style whose own the phone doesn't have.
@@ -47,6 +57,10 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
             return nil
         }
         ass_set_fonts(renderer, nil, Self.standInFamily, Int32(ASS_FONTPROVIDER_CORETEXT.rawValue), nil, 1)
+        // dialogue stays on the picture, not in the bars beside it
+        ass_set_use_margins(renderer, 0)
+        // the text size asked for goes to dialogue, not signs
+        ass_set_selective_style_override_enabled(renderer, Int32(ASS_OVERRIDE_BIT_SELECTIVE_FONT_SCALE.rawValue))
         var bytes = Array(content.utf8CString)
         let track = bytes.withUnsafeMutableBufferPointer { buffer in
             ass_read_memory(library, buffer.baseAddress, buffer.count - 1, nil)
@@ -71,22 +85,25 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
     }
 
     /// The subtitles `seconds` into the video, for a frame `frame` pixels big showing a video
-    /// `storage` pixels big (its own size: what sizes and outlines scale against), on the
-    /// renderer's queue; `completion` runs on the main queue.
-    func render(at seconds: Double, frame: CGSize, storage: CGSize,
+    /// `storage` pixels big (its own size: what sizes and outlines scale against) at `picture`
+    /// in it (nil: all of it; bigger than the frame when the video is zoomed to fill, so signs
+    /// stay on what they translate and dialogue on screen), with `options`, on the renderer's
+    /// queue; `completion` runs on the main queue.
+    func render(at seconds: Double, frame: CGSize, picture: CGRect? = nil, storage: CGSize, options: Options = Options(),
                 completion: @escaping @MainActor @Sendable (Result) -> Void) {
         queue.async { [self] in
-            let result = draw(at: seconds, frame: frame, storage: storage)
+            let result = draw(at: seconds, frame: frame, picture: picture, storage: storage, options: options)
             DispatchQueue.main.async { MainActor.assumeIsolated { completion(result) } }
         }
     }
 
     /// The same, at once (a snapshot, a test).
-    func renderNow(at seconds: Double, frame: CGSize, storage: CGSize) -> Result {
-        queue.sync { draw(at: seconds, frame: frame, storage: storage) }
+    func renderNow(at seconds: Double, frame: CGSize, picture: CGRect? = nil, storage: CGSize,
+                   options: Options = Options()) -> Result {
+        queue.sync { draw(at: seconds, frame: frame, picture: picture, storage: storage, options: options) }
     }
 
-    private func draw(at seconds: Double, frame: CGSize, storage: CGSize) -> Result {
+    private func draw(at seconds: Double, frame: CGSize, picture: CGRect?, storage: CGSize, options: Options) -> Result {
         let width = Int32(frame.width.rounded()), height = Int32(frame.height.rounded())
         guard width > 0, height > 0, seconds.isFinite else { return Result(frame: nil, changed: last != nil) }
         var resized = false
@@ -95,10 +112,25 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
             frameSize = (width, height)
             resized = true
         }
+        // how far the picture's edges are inside the frame (negative: cut off by it)
+        let picture = picture ?? CGRect(origin: .zero, size: frame)
+        let edges = (top: Int32(picture.minY.rounded()), bottom: Int32((frame.height - picture.maxY).rounded()),
+                     left: Int32(picture.minX.rounded()), right: Int32((frame.width - picture.maxX).rounded()))
+        if edges != margins {
+            ass_set_margins(renderer, edges.top, edges.bottom, edges.left, edges.right)
+            margins = edges
+            resized = true
+        }
         let videoWidth = Int32(storage.width.rounded()), videoHeight = Int32(storage.height.rounded())
         if videoWidth > 0, videoHeight > 0, (videoWidth, videoHeight) != storageSize {
             ass_set_storage_size(renderer, videoWidth, videoHeight)
             storageSize = (videoWidth, videoHeight)
+            resized = true
+        }
+        if options != self.options {
+            ass_set_font_scale(renderer, options.textScale)
+            ass_set_line_position(renderer, min(max(options.lift, 0), 100))
+            self.options = options
             resized = true
         }
         var changed: Int32 = 0

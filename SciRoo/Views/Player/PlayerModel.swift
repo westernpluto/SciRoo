@@ -561,6 +561,8 @@ final class PlayerModel {
         selectedSubtitle = track
         setSubtitlesEnabled(true)
         subtitleTask?.cancel()
+        assTask?.cancel()
+        assRenderer = nil
         cues = []
         activeCues = []
         subtitleTask = Task { [weak self] in

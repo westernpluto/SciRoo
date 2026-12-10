@@ -77,6 +77,62 @@ struct ASSRendererTests {
         #expect(later.rect.midX > start.rect.midX + 300)
     }
 
+    @Test func zoomedToFillKeepsDialogueOnScreenAndSignsOnThePicture() throws {
+        let file = #"""
+        [Script Info]
+        PlayResX: 640
+        PlayResY: 360
+
+        [V4+ Styles]
+        Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+        Style: Default,Arial,32,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1
+
+        [Events]
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+        Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Thank you so very much for everything you have done for all of us
+        Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\an4\pos(400,180)}Sign
+        """#
+        let renderer = try #require(ASSRenderer(content: file))
+        // a square screen showing a 16:9 picture zoomed to fill it: 280 pixels cut off each side
+        let screen = CGSize(width: 720, height: 720)
+        let picture = CGRect(x: -280, y: 0, width: 1280, height: 720)
+        let dialogue = try #require(renderer.renderNow(at: 1.5, frame: screen, picture: picture, storage: Self.video).frame)
+        #expect(dialogue.rect.minX >= 0 && dialogue.rect.maxX <= screen.width)
+        #expect(dialogue.rect.minY > screen.height / 2)
+        // the sign's left edge at 400 of 640 across the whole picture: 800 in, 520 on screen
+        let sign = try #require(renderer.renderNow(at: 3.5, frame: screen, picture: picture, storage: Self.video).frame)
+        #expect(abs(sign.rect.minX - 520) < 16)
+    }
+
+    @Test func theTextSizeAndLiftAskedForGoToDialogueNotSigns() throws {
+        let file = #"""
+        [Script Info]
+        PlayResX: 640
+        PlayResY: 360
+
+        [V4+ Styles]
+        Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+        Style: Default,Arial,24,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1
+
+        [Events]
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+        Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Dialogue
+        Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\pos(320,180)}Sign
+        """#
+        let plain = try #require(ASSRenderer(content: file))
+        let bigger = try #require(ASSRenderer(content: file))
+        let asked = ASSRenderer.Options(textScale: 1.5, lift: 20)
+        let line = try #require(plain.renderNow(at: 1.5, frame: Self.frame, storage: Self.video).frame)
+        let big = try #require(bigger.renderNow(at: 1.5, frame: Self.frame, storage: Self.video, options: asked).frame)
+        #expect(big.rect.height > line.rect.height * 1.3)
+        // lifted a fifth of the way up
+        #expect(big.rect.maxY < line.rect.maxY - Self.frame.height * 0.15)
+        let sign = try #require(plain.renderNow(at: 3.5, frame: Self.frame, storage: Self.video).frame)
+        let same = try #require(bigger.renderNow(at: 3.5, frame: Self.frame, storage: Self.video, options: asked).frame)
+        #expect(abs(same.rect.height - sign.rect.height) < 4)
+        #expect(abs(same.rect.midY - sign.rect.midY) < 4)
+    }
+
     @Test func notAnASSFile() {
         #expect(ASSRenderer(content: "WEBVTT\n\n00:01.000 --> 00:02.000\nHi\n") == nil)
     }

@@ -108,8 +108,12 @@ struct VideoStageView: View {
             // (everything it says), WebVTT and SRT by the app's own overlay (see SubtitleOverlay)
             Group {
                 if let ass = model.assRenderer {
+                    // the file's own margins already keep dialogue off the edge: lifted only
+                    // past controls over the picture
                     ASSSubtitleView(renderer: ass, videoSize: model.videoSize, fill: model.videoFill,
-                                    visible: model.subtitlesEnabled, time: { [weak model] in model?.subtitleTime() ?? 0 })
+                                    visible: model.subtitlesEnabled, textScale: subtitleScale,
+                                    bottomInset: max(captionLift - 14, 0),
+                                    time: { [weak model] in model?.subtitleTime() ?? 0 })
                         .ignoresSafeArea()
                 } else {
                     SubtitleLayer(model: model, scale: subtitleScale, bottomInset: captionLift)
