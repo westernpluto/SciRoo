@@ -61,6 +61,8 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
         var clip: ASSTags.Clip?
         var inverseClip: Bool
         var karaoke: [Int]
+        /// Fading: outlines lose what's under their fill (see `rasterize`).
+        var fading: Bool
         var mapping: Mapping
     }
 
@@ -284,7 +286,7 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
         let origin = placed.line.origin ?? (placed.anchorX, placed.anchorY)
         return RenderKey(layout: placed.layoutKey, alignment: placed.line.alignment, originX: placed.x, originY: placed.y,
                          turnX: origin.x, turnY: origin.y, clip: placed.line.clip, inverseClip: placed.line.inverseClip,
-                         karaoke: karaoke, mapping: mapping)
+                         karaoke: karaoke, fading: placed.line.fade > 0, mapping: mapping)
     }
 
     // MARK: Drawing a line
@@ -356,6 +358,10 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
                 }
 
                 let boxed = style.borderStyle == 3 || style.borderStyle == 4
+                // VSFilter's rules: an outline keeps what's under an opaque fill (no seam between
+                // them) unless the line's fading; a shadow takes in the fill unless it's invisible
+                let opaqueFill = style.primary.alpha == 0 && style.secondary.alpha == 0 && line.fade == 0
+                let fillInShadow = style.primary.alpha != 255 || boxed || segment.karaoke.map { $0.kind != .instant } == true
                 var fill = Self.raster(fillPath, embolden: embolden, limit: limit)
                 guard fill != nil || boxed else { continue }
                 if boxed {
@@ -369,17 +375,19 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
                     }
                 } else if borderX > 0 || borderY > 0 {
                     if let dilated = Self.raster(fillPath, embolden: embolden, border: (borderX, borderY), limit: limit).map(soften) {
-                        if outlineShown {
-                            var outline = dilated
-                            if let fill { outline.subtract(fill) }
-                            borders.append(Layer(mask: outline, color: style.outline))
+                        var hollow = dilated
+                        if let fill { hollow.subtract(fill) }
+                        if outlineShown { borders.append(Layer(mask: opaqueFill ? dilated : hollow, color: style.outline)) }
+                        if shadowX != 0 || shadowY != 0 {
+                            shadows.append(Layer(mask: (fillInShadow ? dilated : hollow).offset(dx: shadowX, dy: shadowY), color: style.back))
                         }
-                        if shadowX != 0 || shadowY != 0 { shadows.append(Layer(mask: dilated.offset(dx: shadowX, dy: shadowY), color: style.back)) }
                     }
                 } else {
                     // no outline: the fill itself is softened, and casts the shadow
                     fill = fill.map(soften)
-                    if let fill, shadowX != 0 || shadowY != 0 { shadows.append(Layer(mask: fill.offset(dx: shadowX, dy: shadowY), color: style.back)) }
+                    if let fill, fillInShadow, shadowX != 0 || shadowY != 0 {
+                        shadows.append(Layer(mask: fill.offset(dx: shadowX, dy: shadowY), color: style.back))
+                    }
                 }
                 guard let fill else { continue }
                 let softFill = !(borderX > 0 || borderY > 0) && !boxed
