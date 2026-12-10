@@ -47,7 +47,7 @@ nonisolated struct Miruro: Sendable {
             for (index, candidate) in servers.enumerated() {
                 group.addTask {
                     do {
-                        return (index, .success(try await Self.verify(candidate)))
+                        return (index, .success(try await Self.verify(candidate, mode: mode)))
                     } catch {
                         return (index, .failure(error))
                     }
@@ -93,14 +93,17 @@ nonisolated struct Miruro: Sendable {
     static let serverGrace: Duration = .milliseconds(1500)
 
     /// Loads the playlist (with the server's Referer/Origin) to make sure the server answers,
-    /// and reads its quality variants. Direct files (mp4) are taken as they are.
+    /// and reads its quality variants. Direct files (mp4) are taken as they are. A server whose
+    /// declared audio is only the other mode's (English only, offered as Sub) is turned away.
     @concurrent
-    private static func verify(_ candidate: StreamInfo) async throws -> StreamInfo {
+    private static func verify(_ candidate: StreamInfo, mode: AudioMode) async throws -> StreamInfo {
         guard candidate.variants.isEmpty else { return candidate }
         let headers = candidate.origin.map { ["Origin": $0] } ?? [:]
         let (playlist, finalURL) = try await ProviderHTTP.fetch(candidate.master, referer: candidate.referer, headers: headers)
         guard playlist.contains("#EXTM3U") else { throw ProviderError.badResponse("the stream host") }
-        var variants = HLSMasterPlaylist.parse(playlist, baseURL: finalURL).variants
+        let master = HLSMasterPlaylist.parse(playlist, baseURL: finalURL)
+        if AudioLanguage.contradicts(master.audio, mode: mode) { throw ProviderError.noSources(mode) }
+        var variants = master.variants
         if variants.isEmpty {
             guard playlist.contains("#EXTINF") else { throw ProviderError.badResponse("the stream host") }
             variants = [StreamVariant(height: 0, width: 0, bandwidth: 0, url: finalURL)]
@@ -229,6 +232,8 @@ nonisolated struct Miruro: Sendable {
                     }
                     for stream in serverValue.first("streams")?.array ?? [] {
                         guard let raw = stream["url"]?.string, !raw.isEmpty, let url = resolve(raw) else { continue }
+                        // a link that names the other mode ("…/dub/…" under sub) is filed wrong
+                        if let named = AudioLanguage.suggestedMode(of: url), named != mode { continue }
                         let format = stream["format"]?.string?.lowercased() ?? (url.pathExtension == "m3u8" ? "hls" : "")
                         let label = [providerName, name].filter { !$0.isEmpty }.joined(separator: " · ")
                         var variants: [StreamVariant] = []

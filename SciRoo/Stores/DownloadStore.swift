@@ -107,7 +107,7 @@ final class DownloadStore {
             if hls {
                 engine.startHLS(id: id, url: info.master, headers: info.httpHeaders,
                                 title: "\(anime.title) – Episode \(episode.number)",
-                                peakBitRate: preferred > 0 ? variant?.bandwidth : nil)
+                                peakBitRate: preferred > 0 ? variant?.bandwidth : nil, mode: mode)
             } else {
                 engine.startFile(id: id, url: variant?.url ?? info.master, headers: info.httpHeaders)
                 mirrors[id] = info.fallbacks.map { (url: $0.variants.first?.url ?? $0.master, headers: $0.httpHeaders) }
@@ -256,6 +256,8 @@ nonisolated final class DownloadEngine: NSObject, AVAssetDownloadDelegate, URLSe
 
     private let lock = NSLock()
     private var tasks: [String: URLSessionTask] = [:]
+    /// Cancelled before their task started (an HLS download reads its tracks first).
+    private var cancelledBeforeStart: Set<String> = []
     private var hlsLocations: [String: URL] = [:]
     private var fileResults: [String: Result<String, DownloadError>] = [:]
     private var hlsSession: AVAssetDownloadURLSession!
@@ -275,17 +277,40 @@ nonisolated final class DownloadEngine: NSObject, AVAssetDownloadDelegate, URLSe
         fileSession = URLSession(configuration: files, delegate: self, delegateQueue: queue)
     }
 
-    func startHLS(id: String, url: URL, headers: [String: String], title: String, peakBitRate: Int?) {
+    /// An HLS download keeps one audio track: the mode's (the Japanese for Sub, the English for
+    /// Dub), not whichever the stream marks as its default (see `AudioLanguage`).
+    func startHLS(id: String, url: URL, headers: [String: String], title: String, peakBitRate: Int?, mode: AudioMode) {
         let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers,
                                                    AVURLAssetHTTPUserAgentKey: SafariHTTPClient.userAgent])
-        let configuration = AVAssetDownloadConfiguration(asset: asset, title: title)
-        if let peakBitRate, peakBitRate > 0 {
-            configuration.primaryContentConfiguration.variantQualifiers = [
-                AVAssetVariantQualifier(predicate: NSPredicate(format: "peakBitRate <= %@", NSNumber(value: peakBitRate))),
-            ]
+        lock.withLock { _ = cancelledBeforeStart.remove(id) }
+        Task {
+            let configuration = AVAssetDownloadConfiguration(asset: asset, title: title)
+            if let peakBitRate, peakBitRate > 0 {
+                configuration.primaryContentConfiguration.variantQualifiers = [
+                    AVAssetVariantQualifier(predicate: NSPredicate(format: "peakBitRate <= %@", NSNumber(value: peakBitRate))),
+                ]
+            }
+            if let selection = await Self.audioSelection(of: asset, for: mode) {
+                configuration.primaryContentConfiguration.mediaSelections = [selection]
+            }
+            // cancelled while its tracks were being read
+            guard !lock.withLock({ cancelledBeforeStart.remove(id) != nil }) else { return }
+            register(hlsSession.makeAssetDownloadTask(downloadConfiguration: configuration), id: id)
         }
-        let task = hlsSession.makeAssetDownloadTask(downloadConfiguration: configuration)
-        register(task, id: id)
+    }
+
+    /// The asset's media selection with the mode's audio track, when it has more than one.
+    private static func audioSelection(of asset: AVURLAsset, for mode: AudioMode) async -> AVMediaSelection? {
+        guard let group = try? await asset.loadMediaSelectionGroup(for: .audible), group.options.count > 1 else { return nil }
+        let tracks = group.options.map { option in
+            AudioLanguage.Track(language: option.extendedLanguageTag ?? option.locale?.identifier, name: option.displayName)
+        }
+        guard let index = AudioLanguage.pick(tracks, for: mode),
+              let preferred = try? await asset.load(.preferredMediaSelection),
+              let selection = preferred.mutableCopy() as? AVMutableMediaSelection
+        else { return nil }
+        selection.select(group.options[index], in: group)
+        return selection
     }
 
     func startFile(id: String, url: URL, headers: [String: String]) {
@@ -302,7 +327,11 @@ nonisolated final class DownloadEngine: NSObject, AVAssetDownloadDelegate, URLSe
     }
 
     func cancel(_ id: String) {
-        let task = lock.withLock { tasks.removeValue(forKey: id) }
+        let task = lock.withLock {
+            let task = tasks.removeValue(forKey: id)
+            if task == nil { cancelledBeforeStart.insert(id) }
+            return task
+        }
         task?.cancel()
     }
 

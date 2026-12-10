@@ -260,6 +260,58 @@ struct AuditTests {
         audit.finish()
     }
 
+    // MARK: Audio: Sub is the original audio, Dub the English
+
+    /// Shows with dubs, each source's Sub and Dub of episode 1: neither is only the other's
+    /// audio, a stream with several audio tracks has the one each mode plays, and Sub and Dub
+    /// aren't one stream the app couldn't tell apart (Sasaki and Peeps Season 2's dub stream
+    /// carries both tracks and defaults to English: Sub played English until the player chose).
+    @Test func subAndDubPlayWhatTheySay() async throws {
+        let audit = Audit("Audio", "Sub plays the original audio, Dub the English, on each source")
+        let shows = ["Sasaki and Peeps Season 2", "Frieren", "Solo Leveling", "Dandadan", "Spy x Family", "Kaiju No. 8"]
+        for query in shows {
+            let results = (try? await Catalog.search(query, in: .hianime)) ?? []
+            guard let show = results.first(where: { Anime.matchKey($0.title) == Anime.matchKey(query) }) ?? results.first,
+                  let first = try? await Catalog.episodes(for: show).episodes.first
+            else {
+                audit.unchecked("\(query): not found")
+                continue
+            }
+            for source in Source.allCases where source.hasDub {
+                var played: [AudioMode: (master: URL, audio: [AudioLanguage.Track])] = [:]
+                for mode in AudioMode.allCases {
+                    guard let result = try? await Catalog.stream(on: source, for: first, of: show, mode: mode) else { continue }
+                    let audio = await Self.declaredAudio(of: result.info)
+                    played[mode] = (result.info.master, audio)
+                    let names = audio.map { $0.name ?? $0.language ?? "?" }.joined(separator: ", ")
+                    if AudioLanguage.contradicts(audio, mode: mode) {
+                        audit.found("\(show.title) on \(source.name): \(mode.label) is only the other audio (\(names))")
+                    } else if audio.count > 1, AudioLanguage.pick(audio, for: mode) == nil {
+                        audit.found("\(show.title) on \(source.name): \(mode.label) has no track of its own among \(names)")
+                    }
+                }
+                guard let sub = played[.sub], let dub = played[.dub] else {
+                    audit.unchecked("\(show.title) on \(source.name): not both")
+                    continue
+                }
+                audit.checked += 1
+                if sub.master == dub.master, sub.audio.count < 2 {
+                    audit.found("\(show.title) on \(source.name): Sub and Dub are one stream, its audio not told apart")
+                }
+            }
+        }
+        audit.finish()
+    }
+
+    /// The audio tracks a stream's master playlist declares (none for a file, or audio inside
+    /// the video).
+    static func declaredAudio(of info: StreamInfo) async -> [AudioLanguage.Track] {
+        guard DownloadPlan.isHLS(info) else { return [] }
+        let headers = info.origin.map { ["Origin": $0] } ?? [:]
+        guard let (playlist, url) = try? await ProviderHTTP.fetch(info.master, referer: info.referer, headers: headers) else { return [] }
+        return HLSMasterPlaylist.parse(playlist, baseURL: url).audio
+    }
+
     // MARK: Schedule
 
     @Test func scheduleIsSane() async throws {

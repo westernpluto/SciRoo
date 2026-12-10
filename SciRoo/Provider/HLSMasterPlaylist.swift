@@ -1,20 +1,30 @@
 import Foundation
 
-/// Minimal HLS master playlist reader: just enough to list the quality variants.
+/// Minimal HLS master playlist reader: the quality variants, and the audio tracks it declares.
 /// Playback itself always uses the master URL, so AVPlayer keeps adaptive bitrate and any
 /// separate audio renditions (the bug ani-cli 5.1 fixed for mpv with `audio-file`).
 nonisolated struct HLSMasterPlaylist: Sendable {
     let variants: [StreamVariant]   // best first, one per resolution
+    /// Separate audio renditions (`#EXT-X-MEDIA:TYPE=AUDIO`): a stream with both the Japanese and
+    /// the English audio lists both. Empty when the audio is inside the video, as it usually is.
+    var audio: [AudioLanguage.Track] = []
 
     static func parse(_ text: String, baseURL: URL) -> HLSMasterPlaylist {
         var found: [StreamVariant] = []
+        var audio: [AudioLanguage.Track] = []
         var pending: [String: String]?
 
         for rawLine in text.split(whereSeparator: \.isNewline) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             guard !line.isEmpty else { continue }
 
-            if line.hasPrefix("#EXT-X-STREAM-INF:") {
+            if line.hasPrefix("#EXT-X-MEDIA:") {
+                let media = attributes(String(line.dropFirst("#EXT-X-MEDIA:".count)))
+                if media["TYPE"]?.uppercased() == "AUDIO" {
+                    audio.append(AudioLanguage.Track(language: media["LANGUAGE"], name: media["NAME"],
+                                                     isDefault: media["DEFAULT"]?.uppercased() == "YES"))
+                }
+            } else if line.hasPrefix("#EXT-X-STREAM-INF:") {
                 pending = attributes(String(line.dropFirst("#EXT-X-STREAM-INF:".count)))
             } else if line.hasPrefix("#") {
                 continue   // I-frame playlists, media groups, comments
@@ -36,7 +46,7 @@ nonisolated struct HLSMasterPlaylist: Sendable {
         let sorted = best.values.sorted {
             ($0.height, $0.bandwidth) > ($1.height, $1.bandwidth)
         }
-        return HLSMasterPlaylist(variants: sorted)
+        return HLSMasterPlaylist(variants: sorted, audio: audio)
     }
 
     /// Parses an attribute list such as `BANDWIDTH=1,CODECS="avc1.64001f,mp4a.40.2",RESOLUTION=1280x720`.

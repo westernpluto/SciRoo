@@ -156,6 +156,45 @@ struct LivePlaybackTests {
         LiveReport.shared.note("Start-up, best of 2: " + StartStrategy.allCases.map { "\($0.rawValue) \(best[$0].map { String(format: "%.2f s", $0) } ?? "failed")" }.joined(separator: "; "))
     }
 
+    /// A stream with both the Japanese and the English audio, English its default (Sasaki and
+    /// Peeps Season 2's dub stream): Sub plays the Japanese track and Dub the English, as the
+    /// player chooses them on the phone.
+    @Test func subAndDubTakeTheirAudioTrack() async throws {
+        let area = "Audio"
+        let info = try await step(area, "a stream with two audio tracks") {
+            let results = try await Catalog.search("Sasaki and Peeps Season 2", in: .hianime)
+            guard let show = results.first(where: { $0.title.contains("2") }) ?? results.first,
+                  let episode = try await Catalog.episodes(for: show).episodes.first
+            else { throw LiveFailure("no Sasaki and Peeps Season 2") }
+            return try await Catalog.stream(on: .hianime, for: episode, of: show, mode: .dub).info
+        } detail: { describe($0) }
+        let asset = PreparedAssets.make(info)
+        guard let group = try await asset.loadMediaSelectionGroup(for: .audible), group.options.count > 1 else {
+            LiveReport.shared.note("Audio: Sasaki and Peeps Season 2's dub stream has one audio track now; the choice wasn't checked")
+            return
+        }
+        for (mode, language) in [(AudioMode.sub, "ja"), (.dub, "en")] {
+            try await step(area, "\(mode.label) takes the \(language == "ja" ? "Japanese" : "English") track") {
+                let item = AVPlayerItem(asset: asset)
+                let player = AVPlayer(playerItem: item)
+                player.isMuted = true
+                AudioSelection.prefer(mode, in: player)
+                let result = await AudioSelection.apply(mode, to: item, of: asset)
+                guard let chosen = result.chosen else { throw LiveFailure("none chosen of \(group.options.map(\.displayName))") }
+                let tag = chosen.extendedLanguageTag ?? chosen.locale?.identifier ?? "?"
+                guard tag.hasPrefix(language) else { throw LiveFailure("chose \(chosen.displayName) (\(tag))") }
+                let selected = await waitUntil(timeout: .seconds(5)) {
+                    item.currentMediaSelection.selectedMediaOption(in: group) == chosen
+                }
+                guard selected else {
+                    throw LiveFailure("\(chosen.displayName) chosen but not selected in the item")
+                }
+                withExtendedLifetime(player) {}
+                return "\(chosen.displayName) (\(tag)) of \(group.options.map(\.displayName).joined(separator: ", "))"
+            } detail: { $0 }
+        }
+    }
+
     /// A real download of each kind, until it's clearly moving (then removed).
     @Test func downloads() async throws {
         let area = "Downloads"

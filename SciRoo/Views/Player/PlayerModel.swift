@@ -50,6 +50,7 @@ final class PlayerModel {
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var subtitleTask: Task<Void, Never>?
+    @ObservationIgnored private var audioTask: Task<Void, Never>?
     @ObservationIgnored private var skipTask: Task<Void, Never>?
     @ObservationIgnored private var sourceTask: Task<Void, Never>?
     /// Skip times saved with a download (played offline, so AniSkip isn't asked).
@@ -296,6 +297,7 @@ final class PlayerModel {
         let asset = PreparedAssets.asset(for: info)
         let item = AVPlayerItem(asset: asset)
         applyQuality(to: item)
+        chooseAudio(in: item, of: asset)
         observe(item)
         player.replaceCurrentItem(with: item)
         if pendingSeek == nil { player.play() }
@@ -312,6 +314,21 @@ final class PlayerModel {
         history.record(anime, episode: episode, mode: mode)
         loadSubtitles(for: info)
         if !switchingServer { loadSkipTimes(for: info, episode: episode) }
+    }
+
+    /// Sub plays the original audio and Dub the English, whatever the stream marks as its
+    /// default: some streams carry both and default to English (see `AudioLanguage`). The
+    /// player prefers the mode's language from the start; once the stream's tracks are known,
+    /// the right one is chosen outright.
+    private func chooseAudio(in item: AVPlayerItem, of asset: AVURLAsset) {
+        let mode = self.mode
+        AudioSelection.prefer(mode, in: player)
+        audioTask?.cancel()
+        audioTask = Task { [weak self] in
+            let result = await AudioSelection.apply(mode, to: item, of: asset)
+            guard !Task.isCancelled, result.contradicts else { return }
+            self?.flash(mode == .sub ? "This copy only has English audio" : "This copy has no English audio")
+        }
     }
 
     private func observe(_ item: AVPlayerItem) {

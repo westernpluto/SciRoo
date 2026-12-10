@@ -10,7 +10,7 @@ nonisolated enum ProviderError: LocalizedError, Equatable, Sendable {
         case .cloudflare: "Blocked by Cloudflare. Verify in the browser, or try again later or on another network."
         case .http(let code): "Request failed (HTTP \(code))."
         case .network(let msg): "Connection error: \(msg)."
-        case .noSources(let mode): "No \(mode.rawValue) sources found for this episode."
+        case .noSources(let mode): mode == .sub ? "No source has this episode subbed." : "No source has this episode dubbed."
         case .badResponse(let what): "Unexpected response from \(what). The site may have changed — check ani-cli for an update."
         case .notReleased: "This episode isn't available yet."
         case .unavailable(let message): message
@@ -75,7 +75,7 @@ nonisolated struct HiAnime: Sendable {
 
         // the backup server starts too if the first is slow (an answer from the first still wins)
         let attempts: [@Sendable () async throws -> StreamInfo?] = embeds.map { url in
-            { try await stream(fromEmbed: url) }
+            { try await stream(fromEmbed: url, mode: mode) }
         }
         return try await firstEmbed(attempts, mode: mode)
     }
@@ -104,7 +104,7 @@ nonisolated struct HiAnime: Sendable {
     func stream(malID: Int, episode: Int, mode: AudioMode) async throws -> StreamInfo {
         let attempts: [@Sendable () async throws -> StreamInfo?] = Self.embedURLs(malID: malID, episode: episode, mode: mode).map { url in
             {
-                var info = try await stream(fromEmbed: url)
+                var info = try await stream(fromEmbed: url, mode: mode)
                 info.server = url.query()?.contains("backup") == true ? "ZokoStream" : "ZokoAnime"
                 return info
             }
@@ -130,7 +130,7 @@ nonisolated struct HiAnime: Sendable {
 
     /// Reads one embed player page and verifies its master playlist (or the backup playlist) loads.
     @concurrent
-    private func stream(fromEmbed embedURL: URL) async throws -> StreamInfo {
+    private func stream(fromEmbed embedURL: URL, mode: AudioMode) async throws -> StreamInfo {
         guard let host = embedURL.host() else { throw ProviderError.badResponse("the server list") }
 
         // the stream host wants the embed site as referer
@@ -149,7 +149,10 @@ nonisolated struct HiAnime: Sendable {
             do {
                 // quality variants are listed (often relatively) in the master playlist
                 let (playlist, finalURL) = try await fetch(candidate, referer: referer)
-                var variants = HLSMasterPlaylist.parse(playlist, baseURL: finalURL).variants
+                let master = HLSMasterPlaylist.parse(playlist, baseURL: finalURL)
+                // its declared audio only the other mode's: the embed's sub and dub are mixed up
+                if AudioLanguage.contradicts(master.audio, mode: mode) { throw ProviderError.noSources(mode) }
+                var variants = master.variants
                 if variants.isEmpty {
                     guard playlist.contains("#EXTINF") else { throw ProviderError.badResponse("the stream host") }
                     // a plain media playlist: a single quality
