@@ -12,7 +12,8 @@ name: SciRoo · Xcode 27 · iPhone Duo
 #
 # Two channels in one AltStore source:
 #   - every push publishes "SciRoo (Testing)" (dev.sciroo.SciRoo.testing, "SciRoo β"), a
-#     separate app that installs next to the release, to the rolling "testing" prerelease;
+#     separate app that installs next to the release, to a prerelease of its own
+#     ("testing-<run number>"; the last few are kept);
 #   - a v* tag, or Run workflow with a version, publishes the "SciRoo" release.
 
 on:
@@ -561,39 +562,54 @@ jobs:
           # the source lives on the latest release (that's the URL people add); start from it
           latest="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)"
           gh release download --repo "$GITHUB_REPOSITORY" --pattern altsource.json --output previous.json 2>/dev/null \
-            || gh release download testing --repo "$GITHUB_REPOSITORY" --pattern altsource.json --output previous.json 2>/dev/null \
             || echo "No source yet; starting one."
           cp SciRoo/Assets.xcassets/AppIcon-Testing.appiconset/AppIcon-Testing.png icon-testing.png
-          python3 scripts/altsource.py --ipa SciRoo-Testing.ipa --channel testing --repo "$GITHUB_REPOSITORY" \
-            --tag testing --previous previous.json --commit "$GITHUB_SHA" --notes "${NOTES:-}" --out altsource.json
 
-          # the rolling "testing" prerelease hosts the latest testing build: deleted and made
-          # again on this commit. GitHub can still be finishing the delete when the create comes
-          # ("a release with the same tag name already exists"), so the create is tried again a
-          # few times; failing that, the release there is refreshed in place
-          notes="Latest testing build, from ${GITHUB_SHA:0:7}. Installs next to the release as \"SciRoo β\"."
-          published=no
-          for attempt in 1 2 3 4 5; do
-            gh release delete testing --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
-            sleep $((attempt * 3))
-            if gh release create testing SciRoo-Testing.ipa icon-testing.png altsource.json \
+          # each testing build on a prerelease of its own: made fresh, so nothing has to be
+          # deleted or changed first. (A single rolling "testing" release stopped taking
+          # deletes and edits: GitHub answered 500 for it, and every publish failed.)
+          tag="testing-$GITHUB_RUN_NUMBER"
+          python3 scripts/altsource.py --ipa SciRoo-Testing.ipa --channel testing --repo "$GITHUB_REPOSITORY" \
+            --tag "$tag" --previous previous.json --commit "$GITHUB_SHA" --notes "${NOTES:-}" --out altsource.json
+          notes="Testing build from ${GITHUB_SHA:0:7}. Installs next to the release as \"SciRoo β\"."
+          made=no
+          for attempt in 1 2 3; do
+            if gh release create "$tag" SciRoo-Testing.ipa icon-testing.png altsource.json \
                  --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
-                 --title "SciRoo (Testing)" --notes "$notes"; then
-              published=yes
+                 --title "SciRoo (Testing) build $GITHUB_RUN_NUMBER" --notes "$notes"; then
+              made=yes
               break
             fi
-            echo "Making the testing release didn't take (attempt $attempt); trying again."
+            # a try that failed halfway can leave the release behind: its files then go up again
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+               && gh release upload "$tag" SciRoo-Testing.ipa icon-testing.png altsource.json \
+                    --repo "$GITHUB_REPOSITORY" --clobber; then
+              made=yes
+              break
+            fi
+            echo "Publishing $tag didn't take (attempt $attempt); trying again."
+            sleep $((attempt * 5))
           done
-          if [ "$published" = no ]; then
-            echo "Refreshing the testing release in place."
-            gh release upload testing SciRoo-Testing.ipa icon-testing.png altsource.json \
-              --repo "$GITHUB_REPOSITORY" --clobber
-            gh release edit testing --repo "$GITHUB_REPOSITORY" --notes "$notes"
-          fi
-          # refresh the source where AltStore reads it
+          [ "$made" = yes ] || { echo "::error::Couldn't publish $tag"; exit 1; }
+
+          # the source where AltStore reads it (the latest release), now that the build is there
           if [ -n "$latest" ]; then
-            gh release upload "$latest" altsource.json --repo "$GITHUB_REPOSITORY" --clobber
+            for attempt in 1 2 3; do
+              gh release upload "$latest" altsource.json --repo "$GITHUB_REPOSITORY" --clobber && break
+              [ "$attempt" = 3 ] && { echo "::error::Couldn't update the AltStore source on $latest"; exit 1; }
+              sleep $((attempt * 5))
+            done
           fi
+
+          # tidy up: older testing builds beyond the last three, and the old rolling release
+          # (best effort: a release GitHub won't delete is reported, never fails the publish)
+          old=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '.[].tagName' \
+                  | { grep -E '^testing-[0-9]+$' || true; } | sort -t- -k2 -nr | tail -n +4) || old=""
+          for stale in $old testing; do
+            gh release view "$stale" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || continue
+            gh release delete "$stale" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag \
+              || echo "::warning::Couldn't delete the release $stale (left as it is)"
+          done
           {
             echo "### Published SciRoo (Testing) $(python3 -c 'import json;print([a["version"] for a in json.load(open("altsource.json"))["apps"] if a["bundleIdentifier"].endswith(".testing")][0])')"
             echo "AltStore / SideStore source: https://github.com/$GITHUB_REPOSITORY/releases/latest/download/altsource.json"
