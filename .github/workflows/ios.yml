@@ -567,12 +567,29 @@ jobs:
           python3 scripts/altsource.py --ipa SciRoo-Testing.ipa --channel testing --repo "$GITHUB_REPOSITORY" \
             --tag testing --previous previous.json --commit "$GITHUB_SHA" --notes "${NOTES:-}" --out altsource.json
 
-          # the rolling "testing" prerelease hosts the latest testing build
-          gh release delete testing --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
-          gh release create testing SciRoo-Testing.ipa icon-testing.png altsource.json \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "SciRoo (Testing)" \
-            --notes "Latest testing build, from ${GITHUB_SHA:0:7}. Installs next to the release as \"SciRoo β\"."
+          # the rolling "testing" prerelease hosts the latest testing build: deleted and made
+          # again on this commit. GitHub can still be finishing the delete when the create comes
+          # ("a release with the same tag name already exists"), so the create is tried again a
+          # few times; failing that, the release there is refreshed in place
+          notes="Latest testing build, from ${GITHUB_SHA:0:7}. Installs next to the release as \"SciRoo β\"."
+          published=no
+          for attempt in 1 2 3 4 5; do
+            gh release delete testing --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
+            sleep $((attempt * 3))
+            if gh release create testing SciRoo-Testing.ipa icon-testing.png altsource.json \
+                 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+                 --title "SciRoo (Testing)" --notes "$notes"; then
+              published=yes
+              break
+            fi
+            echo "Making the testing release didn't take (attempt $attempt); trying again."
+          done
+          if [ "$published" = no ]; then
+            echo "Refreshing the testing release in place."
+            gh release upload testing SciRoo-Testing.ipa icon-testing.png altsource.json \
+              --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit testing --repo "$GITHUB_REPOSITORY" --notes "$notes"
+          fi
           # refresh the source where AltStore reads it
           if [ -n "$latest" ]; then
             gh release upload "$latest" altsource.json --repo "$GITHUB_REPOSITORY" --clobber
