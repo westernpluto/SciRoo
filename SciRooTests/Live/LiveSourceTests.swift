@@ -404,6 +404,9 @@ struct LiveCombinedTests {
     @Test func seriesPosters() async throws {
         let area = "Posters"
         let titles = ["The Eminence in Shadow", "The Eminence in Shadow Season 2", "Jujutsu Kaisen (TV)", "Frieren: Beyond Journey's End"]
+        // a background lookup: it gives way when AniList's minute is nearly spent (the audits
+        // before it spend plenty), so wait for the minute as the app's would
+        await AniListPace.wait()
         let ids = try await step(area, "MAL ids by name, in one request") {
             let found = await SeriesPosters.matches(for: titles.map { SeriesPosters.Lookup(Anime(id: $0, title: $0)) })
             let ids = found.compactMapValues { $0?.malID }

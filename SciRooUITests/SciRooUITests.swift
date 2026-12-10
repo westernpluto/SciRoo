@@ -243,11 +243,11 @@ final class SciRooUITests: XCTestCase {
             return false
         }
         // the Movies row's first card (the row is lazy: cards further along don't exist yet),
-        // scrolled to a little at a time, so the row isn't flung past
+        // once the rows are in (they come from AniList after the page), brought fully into view
         let movie = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier == 'franchise.card' AND value == 'Movies'")).firstMatch
-        for _ in 0..<10 where !(movie.exists && movie.isHittable) { tour.nudge(up: true) }
-        guard movie.exists, movie.isHittable else {
+        _ = current.waitForExistence(timeout: 30)
+        guard tour.scrollIntoView(movie) else {
             tour.shot("One Piece, no movie")
             tour.problem("One Piece's page has no movie to open")
             return tour.finish()
@@ -262,8 +262,7 @@ final class SciRooUITests: XCTestCase {
         tour.shot("A One Piece movie")
         let series = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier == 'franchise.card' AND label ==[c] 'ONE PIECE'")).firstMatch
-        for _ in 0..<10 where !(series.exists && series.isHittable) { tour.nudge(up: false) }
-        guard series.exists, series.isHittable else {
+        guard tour.scrollIntoView(series) else {
             tour.shot("A One Piece movie, no way back")
             tour.problem("\(name)'s page has no way back to One Piece")
             return tour.finish()
@@ -430,6 +429,24 @@ struct Tour {
         }
         shot("\(name) didn't open")
         problem("\(name) didn't open")
+        return false
+    }
+
+    /// Scrolls until `element` is wholly on screen (not just its edge: a tap lands in its middle),
+    /// a third of a screen at a time; it may not exist until scrolled to. False if it never shows.
+    func scrollIntoView(_ element: XCUIElement, attempts: Int = 14) -> Bool {
+        let screen = app.windows.firstMatch.frame
+        for _ in 0..<attempts {
+            if element.exists {
+                let frame = element.frame
+                if frame.minY >= screen.minY + screen.height * 0.08, frame.maxY <= screen.maxY - screen.height * 0.08 {
+                    return element.isHittable
+                }
+                nudge(up: frame.midY > screen.midY)
+            } else {
+                nudge(up: true)
+            }
+        }
         return false
     }
 
