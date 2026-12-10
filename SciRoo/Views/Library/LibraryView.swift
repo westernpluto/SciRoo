@@ -126,7 +126,7 @@ private struct DownloadRow: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         case .queued, .downloading:
-            ProgressView(value: item.progress)
+            ProgressView(value: DownloadStore.shared.progress(of: item))
                 .progressViewStyle(.linear)
                 .frame(maxWidth: 220)
         case .failed:
@@ -145,7 +145,7 @@ private struct DownloadRow: View {
                 .font(.title2)
                 .foregroundStyle(.tint)
         case .queued, .downloading:
-            Text("\(Int(item.progress * 100))%")
+            Text("\(Int(DownloadStore.shared.progress(of: item) * 100))%")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
         case .failed:

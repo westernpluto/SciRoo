@@ -11,6 +11,10 @@ final class DownloadStore {
     static let shared = DownloadStore()
 
     private(set) var items: [String: DownloadItem] = [:]
+    /// Live progress of the downloads under way, kept apart from `items` so that its ticks
+    /// (every second) redraw only the progress bars, not every view and open menu that reads
+    /// a download's state.
+    private(set) var liveProgress: [String: Double] = [:]
     @ObservationIgnored private let engine = DownloadEngine()
     @ObservationIgnored private var poller: Task<Void, Never>?
     /// A file download's other mirrors, still to try (in memory only: after a relaunch an
@@ -55,6 +59,11 @@ final class DownloadStore {
     var totalBytes: Int64 { items.values.reduce(0) { $0 + $1.bytes } }
 
     /// The episode as a local stream, if it's downloaded (and still on disk).
+    /// How far a download has got: its live progress while it's under way.
+    func progress(of item: DownloadItem) -> Double {
+        liveProgress[item.id] ?? item.progress
+    }
+
     func localStream(for anime: Anime, episode: Episode, mode: AudioMode) -> (info: StreamInfo, skips: [AniSkip.Interval])? {
         guard let item = item(anime, episode, mode), item.state == .finished, let url = item.fileURL else { return nil }
         guard FileManager.default.fileExists(atPath: url.path()) else {
@@ -82,6 +91,7 @@ final class DownloadStore {
 
     func remove(_ id: String) {
         guard let item = items.removeValue(forKey: id) else { return }
+        liveProgress[id] = nil
         engine.cancel(id)
         for url in [item.fileURL, item.subtitleURL].compactMap({ $0 }) {
             try? FileManager.default.removeItem(at: url)
@@ -168,10 +178,12 @@ final class DownloadStore {
             items[id]?.location = location
             items[id]?.bytes = bytes
             items[id]?.progress = 1
+            liveProgress[id] = nil
             items[id]?.state = .finished
             items[id]?.message = nil
         case .failed(let message):
             if tryNextMirror(id) { break }
+            liveProgress[id] = nil
             items[id]?.state = .failed
             items[id]?.message = message
         }
@@ -186,6 +198,7 @@ final class DownloadStore {
         engine.cancel(id)
         engine.startFile(id: id, url: next.url, headers: next.headers)
         items[id]?.progress = 0
+        liveProgress[id] = 0
         items[id]?.state = .downloading
         items[id]?.message = nil
         lastMoved[id] = (0, .now)
@@ -210,8 +223,8 @@ final class DownloadStore {
                 let active = self.items.values.filter { $0.state == .downloading }
                 if active.isEmpty { break }
                 for item in active {
-                    if let fraction = self.engine.progress(item.id), fraction != item.progress {
-                        self.items[item.id]?.progress = fraction
+                    if let fraction = self.engine.progress(item.id), fraction != self.progress(of: item) {
+                        self.liveProgress[item.id] = fraction
                         self.lastMoved[item.id] = (fraction, .now)
                     } else if let moved = self.lastMoved[item.id], Date.now.timeIntervalSince(moved.date) > Self.stallLimit,
                               self.tryNextMirror(item.id) {
@@ -229,7 +242,12 @@ final class DownloadStore {
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
             guard let self, !Task.isCancelled else { return }
-            let snapshot = Array(self.items.values)
+            // the latest progress goes to disk with each download
+            let snapshot = self.items.values.map { item in
+                var item = item
+                if let live = self.liveProgress[item.id] { item.progress = live }
+                return item
+            }
             do {
                 try FileManager.default.createDirectory(at: DownloadPaths.folder, withIntermediateDirectories: true)
                 var folder = DownloadPaths.folder

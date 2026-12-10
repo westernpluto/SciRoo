@@ -441,7 +441,8 @@ struct ShowPage: View {
             case .finished?:
                 Label("Downloaded", systemImage: "checkmark.circle.fill")
             case .downloading?, .queued?:
-                Label("Downloading \(Int((item?.progress ?? 0) * 100))%", systemImage: "arrow.down.circle.dotted")
+                // no live percentage in a menu: its ticks would redraw the menu while it's open
+                Label("Downloading…", systemImage: "arrow.down.circle.dotted")
             default:
                 Label("Download", systemImage: "arrow.down.circle")
             }

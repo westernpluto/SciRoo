@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking // URLRequest on Linux
+#endif
 
 /// Which subtitle track to show, and loading it so that it shows. A track can be listed and
 /// still show nothing: its host turns away the stream's referer, it's ASS rather than WebVTT, or
@@ -67,61 +70,48 @@ nonisolated enum Subtitles {
     /// none) until one is answered with something readable. Empty when none is.
     @concurrent
     static func load(_ url: URL, referers: [String?]) async -> [WebVTT.Cue] {
-        if url.isFileURL { return parse((try? String(contentsOf: url, encoding: .utf8)) ?? "") }
+        if url.isFileURL { return parse(decode((try? Data(contentsOf: url)) ?? Data())) }
         var tried = Set<String>()
         for referer in referers where tried.insert(referer ?? "").inserted {
-            guard let (body, status, _) = try? await SafariHTTPClient.shared.fetch(url, referer: referer, accept: "text/vtt,*/*;q=0.8"),
-                  (200..<300).contains(status)
+            var request = URLRequest(url: url, timeoutInterval: 15)
+            request.setValue("text/vtt,text/x-ssa,*/*;q=0.8", forHTTPHeaderField: "Accept")
+            request.setValue(SafariHTTPClient.userAgent, forHTTPHeaderField: "User-Agent")
+            if let referer { request.setValue(referer, forHTTPHeaderField: "Referer") }
+            RequestLog.shared.record(url)
+            guard let (data, response) = try? await SafariHTTPClient.shared.session.data(for: request),
+                  let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status)
             else { continue }
-            let cues = parse(body)
+            let cues = parse(decode(data))
             if !cues.isEmpty { return cues }
         }
         return []
     }
 
+    /// A subtitle file's text: UTF-8 (with or without its byte-order mark), UTF-16 either way
+    /// round (ASS files often are), else Windows-1252.
+    static func decode(_ data: Data) -> String {
+        let bytes = [UInt8](data.prefix(4))
+        if bytes.starts(with: [0xFF, 0xFE]) { return String(data: data, encoding: .utf16LittleEndian).map { String($0.drop { $0 == "\u{FEFF}" }) } ?? "" }
+        if bytes.starts(with: [0xFE, 0xFF]) { return String(data: data, encoding: .utf16BigEndian).map { String($0.drop { $0 == "\u{FEFF}" }) } ?? "" }
+        // UTF-16 without a mark: every other byte of plain text is zero
+        let sample = [UInt8](data.prefix(400))
+        if sample.count >= 8 {
+            let evenZeros = stride(from: 0, to: sample.count, by: 2).filter { sample[$0] == 0 }.count
+            let oddZeros = stride(from: 1, to: sample.count, by: 2).filter { sample[$0] == 0 }.count
+            if oddZeros > sample.count / 4, let text = String(data: data, encoding: .utf16LittleEndian) { return text }
+            if evenZeros > sample.count / 4, let text = String(data: data, encoding: .utf16BigEndian) { return text }
+        }
+        if let text = String(data: data, encoding: .utf8) { return text }
+        return String(data: data, encoding: .windowsCP1252) ?? String(decoding: data, as: UTF8.self)
+    }
+
     /// WebVTT and SRT (timing lines with `-->`), or ASS/SSA (`Dialogue:` lines).
     static func parse(_ body: String) -> [WebVTT.Cue] {
-        if body.contains("[Events]") || body.contains("\nDialogue:") { return parseASS(body) }
+        let head = body.prefix(4000).lowercased()
+        if head.contains("[script info]") || head.contains("[events]") || body.contains("\nDialogue:") { return parseASS(body) }
         return WebVTT.parse(body)
     }
 
-    /// ASS/SSA: each `Dialogue:` line by its `Format:` (start, end, then the text after the
-    /// last of its commas), styling tags dropped, `\N` a line break, vector drawings skipped.
-    static func parseASS(_ body: String) -> [WebVTT.Cue] {
-        var fields = ["layer", "start", "end", "style", "name", "marginl", "marginr", "marginv", "effect", "text"]
-        var cues: [WebVTT.Cue] = []
-        for raw in body.split(whereSeparator: \.isNewline) {
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("Format:") {
-                let named = line.dropFirst("Format:".count).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
-                if named.contains("text") { fields = named }
-                continue
-            }
-            guard line.hasPrefix("Dialogue:") else { continue }
-            let values = line.dropFirst("Dialogue:".count).split(separator: ",", maxSplits: fields.count - 1,
-                                                                   omittingEmptySubsequences: false)
-            guard values.count == fields.count,
-                  let startIndex = fields.firstIndex(of: "start"), let endIndex = fields.firstIndex(of: "end"),
-                  let textIndex = fields.firstIndex(of: "text"),
-                  let start = assTime(values[startIndex]), let end = assTime(values[endIndex]), end > start
-            else { continue }
-            var text = String(values[textIndex])
-            if text.range(of: #"\\p[1-9]"#, options: .regularExpression) != nil { continue } // a drawing
-            text = text.replacingOccurrences(of: #"\{[^}]*\}"#, with: "", options: .regularExpression)
-                .replacingOccurrences(of: "\\N", with: "\n").replacingOccurrences(of: "\\n", with: "\n")
-                .replacingOccurrences(of: "\\h", with: " ")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty { cues.append(WebVTT.Cue(start: start, end: end, text: text)) }
-        }
-        return cues.sorted { $0.start < $1.start }
-    }
-
-    /// `0:01:02.34` (hours, minutes, seconds and hundredths).
-    private static func assTime<S: StringProtocol>(_ value: S) -> Double? {
-        let parts = value.trimmingCharacters(in: .whitespaces).split(separator: ":")
-        guard parts.count == 3, let hours = Double(parts[0]), let minutes = Double(parts[1]),
-              let seconds = Double(parts[2])
-        else { return nil }
-        return hours * 3600 + minutes * 60 + seconds
-    }
+    /// ASS/SSA, styles and positions kept (see `ASS`).
+    static func parseASS(_ body: String) -> [WebVTT.Cue] { ASS.parse(body) }
 }

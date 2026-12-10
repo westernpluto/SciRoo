@@ -7,6 +7,8 @@ nonisolated enum WebVTT {
         let start: Double
         let end: Double
         let text: String
+        /// How it's placed and drawn: an ASS line's style; the standard look for WebVTT and SRT.
+        var look: SubtitleLook = .standard
     }
 
     /// One pass over the lines: a cue is its timing line and the text lines after it, up to a
@@ -109,6 +111,24 @@ nonisolated enum WebVTT {
             if !insideTag { output.append(scalar) }
         }
         return String(output).htmlDecoded.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Every cue visible at `time` (cues are sorted by start), drawn in order: by layer, then
+    /// by start.
+    static func active(at time: Double, in cues: [Cue]) -> [Cue] {
+        var low = 0, high = cues.count
+        while low < high {
+            let mid = (low + high) / 2
+            if cues[mid].start <= time { low = mid + 1 } else { high = mid }
+        }
+        var active: [Cue] = []
+        var index = low - 1
+        // a sign can stay up a while, but not minutes: stop looking well before that
+        while index >= 0, time - cues[index].start < 120 {
+            if cues[index].end > time { active.append(cues[index]) }
+            index -= 1
+        }
+        return active.reversed().sorted { ($0.look.layer, $0.start) < ($1.look.layer, $1.start) }
     }
 
     /// Text of every cue visible at `time` (cues are sorted by start).

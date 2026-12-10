@@ -58,6 +58,14 @@ struct LayoutSnapshotTests {
                                    size: size, name: "root", settle: settle)
             await Snapshots.render(screen(HomeView()), size: size, name: "home", settle: settle)
             await Snapshots.render(screen(BrowseView()), size: size, name: "browse", settle: settle)
+            // subtitles as the player draws them, over a 16:9 picture: ASS dialogue, a sign
+            // along the top and one placed over the picture, italics; and WebVTT's standard look
+            let ass = Subtitles.parse(SubtitlesTests.crunchyroll)
+            for (name, time) in [("subtitles-dialogue", 13.0), ("subtitles-sign", 16.0), ("subtitles-italics", 20.0)] {
+                await Snapshots.render(SubtitleSample(cues: WebVTT.active(at: time, in: ass)), size: size, name: name, settle: .milliseconds(300))
+            }
+            let vtt = [WebVTT.Cue(start: 0, end: 1, text: "When I entered elementary school,\nmy dad left home.")]
+            await Snapshots.render(SubtitleSample(cues: vtt), size: size, name: "subtitles-webvtt", settle: .milliseconds(300))
             await Snapshots.render(screen(CategoryGridView(category: .popular)), size: size, name: "category", settle: settle)
             if let show {
                 await Snapshots.render(screen(AnimeDetailView(anime: show)), size: size, name: "detail", settle: settle + .seconds(2))
@@ -166,6 +174,24 @@ enum Snapshots {
             written += 1
         } catch {
             LiveReport.shared.note("Couldn't write \(file.lastPathComponent): \(error)")
+        }
+    }
+}
+
+/// A 16:9 picture (a gradient standing in for video) with subtitle lines on it, as the player
+/// lays them out.
+private struct SubtitleSample: View {
+    let cues: [WebVTT.Cue]
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            LinearGradient(colors: [Color(red: 0.55, green: 0.7, blue: 0.85), Color(red: 0.85, green: 0.8, blue: 0.7)],
+                           startPoint: .top, endPoint: .bottom)
+                .aspectRatio(16 / 9, contentMode: .fit)
+        }
+        .overlay {
+            SubtitleOverlay(cues: cues, videoSize: CGSize(width: 1920, height: 1080), fill: false, scale: 1, bottomInset: 14)
         }
     }
 }

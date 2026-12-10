@@ -23,7 +23,12 @@ final class PlayerModel {
     private(set) var duration: Double = 0
     private(set) var isPlaying = false
     private(set) var isBuffering = false
-    private(set) var caption: String?
+    /// The subtitle lines on screen now (several at once: dialogue and a sign).
+    private(set) var activeCues: [WebVTT.Cue] = []
+    /// Their text (for accessibility and the tests).
+    var caption: String? { activeCues.isEmpty ? nil : activeCues.map(\.text).joined(separator: "\n") }
+    /// The video's own size, to place subtitles on the picture.
+    private(set) var videoSize: CGSize = .zero
     private(set) var selectedSubtitle: SubtitleTrack?
     private(set) var activeSkip: AniSkip.Interval?
     private(set) var quality: Int
@@ -245,7 +250,7 @@ final class PlayerModel {
 
         stream = nil
         cues = []
-        caption = nil
+        activeCues = []
         selectedSubtitle = nil
         inStreamSubtitles = nil
         skipIntervals = []
@@ -335,6 +340,13 @@ final class PlayerModel {
     }
 
     private func observe(_ item: AVPlayerItem) {
+        item.publisher(for: \.presentationSize)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] size in
+                if size.width > 0, size.height > 0, self?.videoSize != size { self?.videoSize = size }
+            }
+            .store(in: &itemObservers)
+
         item.publisher(for: \.status)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] status in self?.itemStatusChanged(status) }
@@ -511,7 +523,7 @@ final class PlayerModel {
         setSubtitlesEnabled(true)
         subtitleTask?.cancel()
         cues = []
-        caption = nil
+        activeCues = []
         let referers = Self.subtitleReferers(for: info)
         subtitleTask = Task { [weak self] in
             let loaded = await Subtitles.load(track.url, referers: referers)
@@ -529,7 +541,7 @@ final class PlayerModel {
     private func loadSubtitles(for info: StreamInfo) {
         subtitleTask?.cancel()
         cues = []
-        caption = nil
+        activeCues = []
         selectedSubtitle = Subtitles.ranked(info.subtitles).first
         let tracks = info.subtitles, referers = Self.subtitleReferers(for: info)
         subtitleTask = Task { [weak self] in
@@ -570,8 +582,8 @@ final class PlayerModel {
     }
 
     private func updateCaption() {
-        let text = subtitlesEnabled ? WebVTT.text(at: displayTime, in: cues) : nil
-        if text != caption { caption = text }
+        let now = subtitlesEnabled ? WebVTT.active(at: displayTime, in: cues) : []
+        if now != activeCues { activeCues = now }
     }
 
     // MARK: AniSkip

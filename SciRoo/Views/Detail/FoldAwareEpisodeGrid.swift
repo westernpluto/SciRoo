@@ -327,7 +327,7 @@ struct EpisodeDownloadBadge: View {
                 .padding(5)
         case .downloading?, .queued?:
             Circle()
-                .trim(from: 0, to: max(download?.progress ?? 0, 0.04))
+                .trim(from: 0, to: max(download.map { DownloadStore.shared.progress(of: $0) } ?? 0, 0.04))
                 .stroke(.tint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .background(Circle().stroke(.quaternary, lineWidth: 2))

@@ -103,14 +103,12 @@ struct VideoStageView: View {
                     .allowsHitTesting(false)
             }
         }
-        .overlay(alignment: .bottom) {
-            if let caption = model.caption {
-                SubtitleText(text: caption, scale: subtitleScale)
-                    .padding(.horizontal, 28)
-                    .padding(.bottom, captionLift)
-                    .allowsHitTesting(false)
-                    .animation(.easeInOut(duration: 0.2), value: captionLift)
-            }
+        .overlay {
+            // on the picture, styled as the subtitles describe (see SubtitleOverlay)
+            SubtitleOverlay(cues: model.activeCues, videoSize: model.videoSize, fill: model.videoFill,
+                            scale: subtitleScale, bottomInset: captionLift)
+                .allowsHitTesting(false)
+                .animation(.easeInOut(duration: 0.2), value: captionLift)
         }
         .contentShape(.rect)
         .gesture(MagnifyGesture().onEnded { value in
@@ -119,21 +117,12 @@ struct VideoStageView: View {
     }
 }
 
-/// Subtitle styling shared by the player and the Settings preview.
+/// The standard subtitle look (the Settings preview): a line as the player draws it.
 struct SubtitleText: View {
     let text: String
     var scale: Double = 1
-    @ScaledMetric(relativeTo: .title3) private var baseSize: CGFloat = 19
 
     var body: some View {
-        Text(text)
-            .font(.system(size: baseSize * scale, weight: .semibold))
-            .multilineTextAlignment(.center)
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.9), radius: 1.5, x: 0, y: 1)
-            .shadow(color: .black.opacity(0.6), radius: 6)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(.black.opacity(0.35), in: .rect(cornerRadius: 6))
+        SubtitleLineView(cue: WebVTT.Cue(start: 0, end: 1, text: text), pictureHeight: 320, scale: scale)
     }
 }

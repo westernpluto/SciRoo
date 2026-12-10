@@ -244,64 +244,16 @@ private struct PlayerTopBar: View {
     }
 }
 
+/// The subtitles and playback menus, and Picture in Picture. Each menu is its own view, reading
+/// only what it shows, so a change elsewhere (a download's progress, the time) never redraws a
+/// menu while it's open.
 private struct PlayerOptions: View {
     let model: PlayerModel
 
     var body: some View {
         HStack(spacing: 8) {
-            Menu {
-                Toggle("Show Subtitles", systemImage: "captions.bubble", isOn: Binding(
-                    get: { model.subtitlesEnabled },
-                    set: { model.setSubtitlesEnabled($0) }))
-                if model.subtitleTracks.count > 1 {
-                    Picker("Track", selection: Binding(
-                        get: { model.selectedSubtitle },
-                        set: { if let track = $0 { model.selectSubtitle(track) } })) {
-                        ForEach(model.subtitleTracks) { track in
-                            Text(track.label).tag(Optional(track))
-                        }
-                    }
-                }
-            } label: {
-                Label("Subtitles", systemImage: model.subtitlesEnabled ? "captions.bubble.fill" : "captions.bubble")
-            }
-            .disabled(model.subtitleTracks.isEmpty)
-
-            Menu {
-                Picker("Quality", selection: Binding(get: { model.quality }, set: { model.setQuality($0) })) {
-                    Text("Auto").tag(0)
-                    ForEach(model.variants.filter { $0.height > 0 }) { variant in
-                        Text(variant.label).tag(variant.height)
-                    }
-                }
-                Picker("Audio", selection: Binding(get: { model.mode }, set: { model.switchMode(to: $0) })) {
-                    ForEach(AudioMode.allCases) { Text($0.label).tag($0) }
-                }
-                // another source's copy of this episode, from where you are (missing subtitles…)
-                Picker("Source", selection: Binding(get: { model.currentSource }, set: { model.switchSource(to: $0) })) {
-                    ForEach(model.sourceChoices) { Text($0.name).tag($0) }
-                }
-                .pickerStyle(.menu)
-                Toggle("Zoom to Fill", systemImage: "arrow.up.left.and.arrow.down.right", isOn: Binding(
-                    get: { model.videoFill },
-                    set: { model.videoFill = $0 }))
-                if model.canSwitchServer {
-                    Button("Try Another Server", systemImage: "arrow.triangle.2.circlepath") {
-                        model.switchServer()
-                    }
-                }
-                switch model.download?.state {
-                case .finished?:
-                    Label("Downloaded", systemImage: "arrow.down.circle.fill")
-                case .downloading?, .queued?:
-                    Label("Downloading \(Int((model.download?.progress ?? 0) * 100))%", systemImage: "arrow.down.circle")
-                default:
-                    Button("Download Episode", systemImage: "arrow.down.circle") { model.downloadEpisode() }
-                }
-            } label: {
-                Label("Playback Options (\(model.qualityLabel))", systemImage: "gearshape")
-            }
-
+            SubtitlesMenu(model: model)
+            PlaybackMenu(model: model)
             if model.canUsePictureInPicture {
                 Button { model.togglePictureInPicture() } label: {
                     Label("Picture in Picture", systemImage: model.isPictureInPictureActive ? "pip.exit" : "pip.enter")
@@ -312,6 +264,72 @@ private struct PlayerOptions: View {
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
         .controlSize(.large)
+    }
+}
+
+private struct SubtitlesMenu: View {
+    let model: PlayerModel
+
+    var body: some View {
+        Menu {
+            Toggle("Show Subtitles", systemImage: "captions.bubble", isOn: Binding(
+                get: { model.subtitlesEnabled },
+                set: { model.setSubtitlesEnabled($0) }))
+            if model.subtitleTracks.count > 1 {
+                Picker("Track", selection: Binding(
+                    get: { model.selectedSubtitle },
+                    set: { if let track = $0 { model.selectSubtitle(track) } })) {
+                    ForEach(model.subtitleTracks) { track in
+                        Text(track.label).tag(Optional(track))
+                    }
+                }
+            }
+        } label: {
+            Label("Subtitles", systemImage: model.subtitlesEnabled ? "captions.bubble.fill" : "captions.bubble")
+        }
+        .disabled(model.subtitleTracks.isEmpty)
+    }
+}
+
+private struct PlaybackMenu: View {
+    let model: PlayerModel
+
+    var body: some View {
+        Menu {
+            Picker("Quality", selection: Binding(get: { model.quality }, set: { model.setQuality($0) })) {
+                Text("Auto").tag(0)
+                ForEach(model.variants.filter { $0.height > 0 }) { variant in
+                    Text(variant.label).tag(variant.height)
+                }
+            }
+            Picker("Audio", selection: Binding(get: { model.mode }, set: { model.switchMode(to: $0) })) {
+                ForEach(AudioMode.allCases) { Text($0.label).tag($0) }
+            }
+            // another source's copy of this episode, from where you are (missing subtitles…)
+            Picker("Source", selection: Binding(get: { model.currentSource }, set: { model.switchSource(to: $0) })) {
+                ForEach(model.sourceChoices) { Text($0.name).tag($0) }
+            }
+            .pickerStyle(.menu)
+            Toggle("Zoom to Fill", systemImage: "arrow.up.left.and.arrow.down.right", isOn: Binding(
+                get: { model.videoFill },
+                set: { model.videoFill = $0 }))
+            if model.canSwitchServer {
+                Button("Try Another Server", systemImage: "arrow.triangle.2.circlepath") {
+                    model.switchServer()
+                }
+            }
+            // the download's state, never its live percentage (its ticks would redraw the menu)
+            switch model.download?.state {
+            case .finished?:
+                Label("Downloaded", systemImage: "arrow.down.circle.fill")
+            case .downloading?, .queued?:
+                Label("Downloading…", systemImage: "arrow.down.circle")
+            default:
+                Button("Download Episode", systemImage: "arrow.down.circle") { model.downloadEpisode() }
+            }
+        } label: {
+            Label("Playback Options (\(model.qualityLabel))", systemImage: "gearshape")
+        }
     }
 }
 
