@@ -1,9 +1,10 @@
 import SwiftUI
 import UIKit
 
-/// ASS subtitles as libass draws them (see `ASSRenderer`), over the player's picture: each
-/// screen refresh asks for the frame at the player's own time (as the picture shows it), and
-/// the image changes only when libass says it did. libass draws on the whole view, told where
+/// ASS subtitles as SciRoo's renderer draws them (see `ASSRenderer`), over the player's
+/// picture: each screen refresh asks for the frame at the player's own time (as the picture
+/// shows it), and the image changes only when the renderer says it did. It draws on the whole
+/// view, told where
 /// the picture is in it: fitted, everything stays on the picture; filled (the picture cut off
 /// at the edges), signs stay on what they translate and dialogue stays on screen.
 struct ASSSubtitleView: UIViewRepresentable {

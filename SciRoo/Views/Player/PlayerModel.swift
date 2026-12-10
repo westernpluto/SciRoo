@@ -28,7 +28,7 @@ final class PlayerModel {
     /// Where playback is on the subtitles' clock, kept only while a line on screen fades or
     /// moves (so nothing else redraws thirty times a second).
     private(set) var subtitleClock: Double = 0
-    /// libass, for an ASS file: it draws everything the file says (see `ASSRenderer`). Nil
+    /// The ASS renderer, for an ASS file: it draws everything the file says (see `ASSRenderer`). Nil
     /// for WebVTT and SRT, which the app's own overlay draws.
     private(set) var assRenderer: ASSRenderer?
     @ObservationIgnored private var assTask: Task<Void, Never>?
@@ -572,7 +572,7 @@ final class PlayerModel {
                 self.flash("\(track.label) subtitles didn't load" + (loaded.problem.map { ": \($0)" } ?? ""))
             }
             self.cues = loaded.cues
-            self.useLibass(for: loaded.body)
+            self.useASSRenderer(for: loaded.body)
             self.updateCaption()
         }
     }
@@ -593,7 +593,7 @@ final class PlayerModel {
             if let track = found.track {
                 self.selectedSubtitle = track
                 self.cues = found.cues
-                self.useLibass(for: found.body)
+                self.useASSRenderer(for: found.body)
                 self.updateCaption()
             } else if await self.showInStreamSubtitles(), !Task.isCancelled {
                 self.selectedSubtitle = nil // the player draws these itself
@@ -641,10 +641,10 @@ final class PlayerModel {
         }
     }
 
-    /// An ASS file is drawn by libass, everything it says; WebVTT and SRT by the app's own
-    /// overlay. libass reads the file off the main thread; until it has (or if it can't), the
-    /// app's own overlay draws it.
-    private func useLibass(for body: String) {
+    /// An ASS file is drawn by the ASS renderer, everything it says; WebVTT and SRT by the
+    /// app's own overlay. The renderer reads the file off the main thread; until it has (or if
+    /// it can't), the overlay draws it.
+    private func useASSRenderer(for body: String) {
         assTask?.cancel()
         guard Subtitles.isASS(body) else {
             assRenderer = nil

@@ -26,6 +26,29 @@ struct LayoutSnapshotTests {
     Dialogue: 0,0:00:05.00,0:00:08.00,Default,,0,0,0,,{\fad(200,200)}I {\u1}never{\u0} said {\s1}that{\s0} this.
     """#
 
+    /// The harder parts: a karaoke sweep halfway through a syllable, a line turned in 3D, a soft
+    /// glow, a vector drawing, a clipped and slanted line, underline and strikeout.
+    static let effectsASS = #"""
+    [Script Info]
+    PlayResX: 640
+    PlayResY: 360
+    ScaledBorderAndShadow: yes
+
+    [V4+ Styles]
+    Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+    Style: Default,Arial,26,&H00FFFFFF,&H00B0B0B0,&H00202020,&H80000000,-1,0,0,0,100,100,0,0,1,2,2,2,30,30,20,1
+    Style: Kara,Trebuchet MS,28,&H0040C0FF,&H00FFFFFF,&H00602000,&H00000000,-1,0,0,0,100,100,0,0,1,2,0,8,30,30,16,1
+
+    [Events]
+    Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+    Dialogue: 0,0:00:00.00,0:00:05.00,Kara,,0,0,0,,{\kf100}Ka{\kf100}ra{\kf100}o{\kf100}ke
+    Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{\pos(150,150)\frx30\fry-25\fs36\c&H66CCFF&}Turned
+    Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{\pos(480,150)\blur3\bord4\3c&H0000FF&}Soft glow
+    Dialogue: 1,0:00:00.00,0:00:05.00,Default,,0,0,0,,{\an7\pos(40,40)\p1\c&H3399FF&\bord1}m 0 0 l 60 0 60 30 0 30{\p0}
+    Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{\pos(320,230)\clip(240,200,400,260)\fs40\fax-0.3}Clipped slant
+    Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,I {\u1}underline{\u0} and {\s1}strike{\s0} this
+    """#
+
     static let styledVTT = """
     WEBVTT
 
@@ -98,10 +121,10 @@ struct LayoutSnapshotTests {
             let styled = Subtitles.parse(Self.styledASS) + WebVTT.parse(Self.styledVTT)
             await Snapshots.render(SubtitleSample(cues: WebVTT.active(at: 5.1, in: styled.sorted { $0.start < $1.start }), clock: 5.1),
                                    size: size, name: "subtitles-styles", settle: .milliseconds(300))
-            // the same ASS as libass draws it, as the player shows it
-            for (name, file, time) in [("libass-dialogue", SubtitlesTests.crunchyroll, 13.0), ("libass-sign", SubtitlesTests.crunchyroll, 16.0),
-                                       ("libass-styles", Self.styledASS, 5.1)] {
-                await Snapshots.render(LibassSample(file: file, time: time), size: size, name: "subtitles-\(name)", settle: .milliseconds(300))
+            // the same ASS as SciRoo's renderer draws it, as the player shows it
+            for (name, file, time) in [("ass-dialogue", SubtitlesTests.crunchyroll, 13.0), ("ass-sign", SubtitlesTests.crunchyroll, 16.0),
+                                       ("ass-styles", Self.styledASS, 5.1), ("ass-effects", Self.effectsASS, 2.5)] {
+                await Snapshots.render(ASSSample(file: file, time: time), size: size, name: "subtitles-\(name)", settle: .milliseconds(300))
             }
             await Snapshots.render(screen(CategoryGridView(category: .popular)), size: size, name: "category", settle: settle)
             if let show {
@@ -236,8 +259,8 @@ private struct SubtitleSample: View {
     }
 }
 
-/// A 16:9 picture with ASS drawn on it by libass, placed as the player places it.
-private struct LibassSample: View {
+/// A 16:9 picture with ASS drawn on it by SciRoo's renderer, placed as the player places it.
+private struct ASSSample: View {
     let file: String
     let time: Double
 

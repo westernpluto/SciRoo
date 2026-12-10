@@ -24,13 +24,7 @@ I = {k: oid("SciRoo." + k) for k in [
     "proxy", "dependency", "projectConfigs", "appConfigs", "testConfigs",
     "projectDebug", "projectRelease", "appDebug", "appRelease", "testDebug", "testRelease",
     "uiTestsGroup", "uiTestProduct", "uiTestTarget", "uiTestSources", "uiTestFrameworks", "uiTestResources",
-    "uiProxy", "uiDependency", "uiTestConfigs", "uiTestDebug", "uiTestRelease",
-    "libassPackage", "libassProduct", "libassBuildFile"]}
-
-# libass, the subtitle renderer mpv, VLC and the web players (JASSUB) use, with FreeType, FriBidi
-# and HarfBuzz, as prebuilt XCFrameworks (swift-libass): ASS subtitles drawn as written
-LIBASS_URL = "https://github.com/mihai8804858/swift-libass"
-LIBASS_VERSION = "1.5.0"
+    "uiProxy", "uiDependency", "uiTestConfigs", "uiTestDebug", "uiTestRelease"]}
 
 BUNDLE_ID = "dev.sciroo.SciRoo"
 
@@ -197,12 +191,12 @@ def config(key, name, d):
 \t\t\tname = {name};
 \t\t}};"""
 
-def phase(key, isa, name, files=""):
+def phase(key, isa, name):
     return f"""\t\t{I[key]} /* {name} */ = {{
 \t\t\tisa = {isa};
 \t\t\tbuildActionMask = 2147483647;
 \t\t\tfiles = (
-{files}\t\t\t);
+\t\t\t);
 \t\t\trunOnlyForDeploymentPostprocessing = 0;
 \t\t}};"""
 
@@ -217,8 +211,6 @@ def configlist(key, comment, debug, release):
 \t\t\tdefaultConfigurationName = Release;
 \t\t}};"""
 
-LIBASS_IN_FRAMEWORKS = f"\t\t\t\t{I['libassBuildFile']} /* SwiftLibass in Frameworks */,\n"
-
 pbx = f"""// !$*UTF8*$!
 {{
 \tarchiveVersion = 1;
@@ -226,10 +218,6 @@ pbx = f"""// !$*UTF8*$!
 \t}};
 \tobjectVersion = 77;
 \tobjects = {{
-
-/* Begin PBXBuildFile section */
-\t\t{I['libassBuildFile']} /* SwiftLibass in Frameworks */ = {{isa = PBXBuildFile; productRef = {I['libassProduct']} /* SwiftLibass */; }};
-/* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
 \t\t{I['proxy']} /* PBXContainerItemProxy */ = {{
@@ -286,7 +274,7 @@ pbx = f"""// !$*UTF8*$!
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
-{phase('appFrameworks', 'PBXFrameworksBuildPhase', 'Frameworks', LIBASS_IN_FRAMEWORKS)}
+{phase('appFrameworks', 'PBXFrameworksBuildPhase', 'Frameworks')}
 {phase('testFrameworks', 'PBXFrameworksBuildPhase', 'Frameworks')}
 {phase('uiTestFrameworks', 'PBXFrameworksBuildPhase', 'Frameworks')}
 /* End PBXFrameworksBuildPhase section */
@@ -332,7 +320,6 @@ pbx = f"""// !$*UTF8*$!
 \t\t\t);
 \t\t\tname = SciRoo;
 \t\t\tpackageProductDependencies = (
-\t\t\t\t{I['libassProduct']} /* SwiftLibass */,
 \t\t\t);
 \t\t\tproductName = SciRoo;
 \t\t\tproductReference = {I['appProduct']} /* SciRoo.app */;
@@ -416,9 +403,6 @@ pbx = f"""// !$*UTF8*$!
 \t\t\t);
 \t\t\tmainGroup = {I['mainGroup']};
 \t\t\tminimizedProjectReferenceProxies = 1;
-\t\t\tpackageReferences = (
-\t\t\t\t{I['libassPackage']} /* XCRemoteSwiftPackageReference "swift-libass" */,
-\t\t\t);
 \t\t\tpreferredProjectObjectVersion = 77;
 \t\t\tproductRefGroup = {I['productsGroup']} /* Products */;
 \t\t\tprojectDirPath = "";
@@ -473,25 +457,6 @@ pbx = f"""// !$*UTF8*$!
 {configlist('testConfigs', 'PBXNativeTarget "SciRooTests"', 'testDebug', 'testRelease')}
 {configlist('uiTestConfigs', 'PBXNativeTarget "SciRooUITests"', 'uiTestDebug', 'uiTestRelease')}
 /* End XCConfigurationList section */
-
-/* Begin XCRemoteSwiftPackageReference section */
-\t\t{I['libassPackage']} /* XCRemoteSwiftPackageReference "swift-libass" */ = {{
-\t\t\tisa = XCRemoteSwiftPackageReference;
-\t\t\trepositoryURL = "{LIBASS_URL}";
-\t\t\trequirement = {{
-\t\t\t\tkind = exactVersion;
-\t\t\t\tversion = {LIBASS_VERSION};
-\t\t\t}};
-\t\t}};
-/* End XCRemoteSwiftPackageReference section */
-
-/* Begin XCSwiftPackageProductDependency section */
-\t\t{I['libassProduct']} /* SwiftLibass */ = {{
-\t\t\tisa = XCSwiftPackageProductDependency;
-\t\t\tpackage = {I['libassPackage']} /* XCRemoteSwiftPackageReference "swift-libass" */;
-\t\t\tproductName = SwiftLibass;
-\t\t}};
-/* End XCSwiftPackageProductDependency section */
 \t}};
 \trootObject = {I['project']} /* Project object */;
 }}

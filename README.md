@@ -37,10 +37,13 @@ The source lists two apps:
   URLSession, so they carry on in the background; each download keeps its subtitles and skip
   times. Downloaded episodes play from the file. Library → Downloads lists them by show.
 - **History**, like ani-cli's histfile, plus resume positions for each episode and "Resume Episode N".
-- **Subtitles as their files say.** ASS (Miruro's, Crunchyroll's) is drawn by
-  [libass](https://github.com/libass/libass), the renderer mpv, VLC and the web's players use,
-  through [swift-libass](https://github.com/mihai8804858/swift-libass): every override tag,
-  fonts the file embeds, collisions and shaping, frame-synced to the picture. The size setting
+- **Subtitles as their files say.** ASS (Miruro's, Crunchyroll's) is drawn by SciRoo's own
+  renderer, written for the app on CoreText and CoreGraphics with no third-party code: every
+  override tag (`\pos`, `\move`, `\t` animation, 3D turns about `\org`, slants, karaoke,
+  fades, `\clip`/`\iclip`, vector drawings, blur), the four colours and their see-through-ness,
+  outlines, shadows and boxes, fonts the file embeds, VSFilter's font sizing, the script's wrap
+  styles, lines making room for each other, right-to-left text and fallback fonts,
+  frame-synced to the picture. The size setting
   and the lift above on-screen controls reach dialogue only, and zoomed to fill, signs stay on
   what they translate while dialogue stays on screen. WebVTT and SRT
   keep their italics, colours and placement. A timing control (Earlier/Later) fixes a file

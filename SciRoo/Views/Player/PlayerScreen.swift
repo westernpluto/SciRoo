@@ -104,7 +104,7 @@ struct VideoStageView: View {
             }
         }
         .overlay {
-            // on the picture, as the subtitles describe: an ASS file as libass draws it
+            // on the picture, as the subtitles describe: an ASS file as SciRoo's ASS renderer draws it
             // (everything it says), WebVTT and SRT by the app's own overlay (see SubtitleOverlay)
             Group {
                 if let ass = model.assRenderer {

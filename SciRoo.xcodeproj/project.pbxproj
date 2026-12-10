@@ -6,10 +6,6 @@
 	objectVersion = 77;
 	objects = {
 
-/* Begin PBXBuildFile section */
-		B0B89D5E39D938417F0C7A0D /* SwiftLibass in Frameworks */ = {isa = PBXBuildFile; productRef = B28DC38F0DD6B67DF5855C07 /* SwiftLibass */; };
-/* End PBXBuildFile section */
-
 /* Begin PBXContainerItemProxy section */
 		DC3F7F6FB7F70AD2C35DBBC6 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -69,7 +65,6 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				B0B89D5E39D938417F0C7A0D /* SwiftLibass in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -130,7 +125,6 @@
 			);
 			name = SciRoo;
 			packageProductDependencies = (
-				B28DC38F0DD6B67DF5855C07 /* SwiftLibass */,
 			);
 			productName = SciRoo;
 			productReference = 25C81423826DFF71A39F1ED0 /* SciRoo.app */;
@@ -214,9 +208,6 @@
 			);
 			mainGroup = 7B2B13EA6200809E15DB07FF;
 			minimizedProjectReferenceProxies = 1;
-			packageReferences = (
-				614444376FE2A7BF6A5B1D33 /* XCRemoteSwiftPackageReference "swift-libass" */,
-			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = D133818A1954C431F15EDC04 /* Products */;
 			projectDirPath = "";
@@ -607,25 +598,6 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
-
-/* Begin XCRemoteSwiftPackageReference section */
-		614444376FE2A7BF6A5B1D33 /* XCRemoteSwiftPackageReference "swift-libass" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/mihai8804858/swift-libass";
-			requirement = {
-				kind = exactVersion;
-				version = 1.5.0;
-			};
-		};
-/* End XCRemoteSwiftPackageReference section */
-
-/* Begin XCSwiftPackageProductDependency section */
-		B28DC38F0DD6B67DF5855C07 /* SwiftLibass */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 614444376FE2A7BF6A5B1D33 /* XCRemoteSwiftPackageReference "swift-libass" */;
-			productName = SwiftLibass;
-		};
-/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 8B22C589FAA40B3FF24C4B0E /* Project object */;
 }
