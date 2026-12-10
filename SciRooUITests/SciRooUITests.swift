@@ -246,7 +246,9 @@ final class SciRooUITests: XCTestCase {
         // once the rows are in (they come from AniList after the page), brought fully into view
         let movie = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier == 'franchise.card' AND value == 'Movies'")).firstMatch
-        _ = app.descendants(matching: .any).matching(identifier: "franchise.card").firstMatch.waitForExistence(timeout: 30)
+        // (the UI tests follow the live suites, which spend AniList's minute: the page asks again
+        // once it lets requests through, about a minute on)
+        _ = app.descendants(matching: .any).matching(identifier: "franchise.card").firstMatch.waitForExistence(timeout: 80)
         guard tour.scrollIntoView(movie) else {
             tour.shot("One Piece, no movie")
             tour.problem("One Piece's page has no movie to open")

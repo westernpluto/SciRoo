@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking // URLRequest on Linux
+#endif
 
 /// AnimeGG (animegg.org): subbed and dubbed episodes as MP4 files in 360p–1080p. Plain HTML,
 /// checked on 2026-12-07:
@@ -37,9 +40,13 @@ nonisolated struct AnimeGG: Sendable {
         let sources = Self.parseVideoSources(embed)
         guard !sources.isEmpty else { throw ProviderError.badResponse("AnimeGG") }
 
-        // the preferred quality (or the best), then the rest as fallbacks
+        // the files that answer (a quality's link can be gone: HTTP 404), asked together; then
+        // the preferred quality (or the best), and the rest as fallbacks
+        let statuses = await Self.statuses(of: sources.map(\.url), referer: embedURL.absoluteString)
+        let answering = Self.answering(sources, statuses: statuses)
+        guard !answering.isEmpty else { throw ProviderError.noSources(mode) }
         let preferred = UserDefaults.standard.integer(forKey: Prefs.preferredQuality)
-        let ordered = sources.sorted { a, b in
+        let ordered = answering.sorted { a, b in
             let fitA = preferred == 0 || a.height <= preferred, fitB = preferred == 0 || b.height <= preferred
             return fitA != fitB ? fitA : a.height > b.height
         }
@@ -51,6 +58,34 @@ nonisolated struct AnimeGG: Sendable {
         var best = streams.removeFirst()
         best.fallbacks = streams
         return best
+    }
+
+    /// Each file's HTTP status for its first two bytes (nil: no answer in a few seconds).
+    @concurrent
+    private static func statuses(of urls: [URL], referer: String) async -> [URL: Int] {
+        await withTaskGroup(of: (URL, Int?).self) { group in
+            for url in urls {
+                group.addTask {
+                    var request = URLRequest(url: url, timeoutInterval: 3)
+                    request.setValue("bytes=0-1", forHTTPHeaderField: "Range")
+                    request.setValue(referer, forHTTPHeaderField: "Referer")
+                    request.setValue(SafariHTTPClient.userAgent, forHTTPHeaderField: "User-Agent")
+                    let response = try? await SafariHTTPClient.shared.session.data(for: request).1
+                    return (url, (response as? HTTPURLResponse)?.statusCode)
+                }
+            }
+            var found: [URL: Int] = [:]
+            for await (url, status) in group { if let status { found[url] = status } }
+            return found
+        }
+    }
+
+    /// The files not known to be gone: a 4xx answer drops one; no answer (a slow host) keeps it.
+    static func answering(_ sources: [(url: URL, height: Int)], statuses: [URL: Int]) -> [(url: URL, height: Int)] {
+        sources.filter { source in
+            guard let status = statuses[source.url] else { return true }
+            return !(400..<500).contains(status)
+        }
     }
 
     private static func siteSlug(of anime: Anime) -> String? {

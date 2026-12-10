@@ -117,6 +117,15 @@ struct ShowInfoTests {
         #expect(gate.reserveReached)
     }
 
+    /// A show page asks AniList again only while it's holding requests back: otherwise, at once,
+    /// nothing (no request).
+    @Test func askingAgainOnlyWhileAniListHoldsBack() async {
+        guard AniListGate.shared.blockedUntil < .now else { return } // a live suite's block: not this test's case
+        let started = Date.now
+        #expect(await Catalog.showInfoOnceAniListAllows(for: Anime(id: "x", title: "X")) == nil)
+        #expect(Date.now.timeIntervalSince(started) < 1)
+    }
+
     /// One Piece's movies and specials hang off it as side stories and recaps; crossovers
     /// (CHARACTER) and other adaptations (ALTERNATIVE) aren't part of it.
     @Test func whatHangsOffASeries() throws {

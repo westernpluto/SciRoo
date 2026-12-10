@@ -185,6 +185,15 @@ nonisolated enum Catalog {
         return await ShowInfoProvider.info(malID: malID)
     }
 
+    /// After AniList held requests back (too many in a minute: it says for how long), waits until
+    /// it lets them through and asks again: a walk it cut short isn't kept, so this answer is
+    /// whole. Nil when AniList isn't holding anything back, or the page went away meanwhile.
+    static func showInfoOnceAniListAllows(for anime: Anime) async -> ShowInfo? {
+        let wait = AniListGate.shared.blockedUntil.timeIntervalSinceNow
+        guard wait > 0, (try? await Task.sleep(for: .seconds(min(wait, 65) + 1))) != nil else { return nil }
+        return await showInfo(for: anime)
+    }
+
     /// Another season (or a movie) of a show, as a source lists it: searched by its titles on
     /// each source in turn and matched exactly (by MAL id where the source gives one, else by
     /// title), with its MAL id, so its episode guide and the MAL-keyed player work at once.

@@ -186,6 +186,13 @@ struct ShowPage: View {
                     info = fetched
                     infoFor = shown
                 }
+                // AniList was holding requests back (none, or its seasons and movies cut short):
+                // the whole answer once it lets them through, while the page is open
+                for _ in 0..<2 {
+                    guard let whole = await Catalog.showInfoOnceAniListAllows(for: show), shown == anime.id else { break }
+                    info = whole
+                    infoFor = shown
+                }
                 if art == nil, let malID = info?.malID { art = await EpisodeGuide.guide(malID: malID)?.art }
             }
             // alongside the info: the art doesn't wait for it

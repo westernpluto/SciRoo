@@ -145,6 +145,17 @@ struct AnimeGGTests {
         #expect(sources.first?.url.host() == "www.animegg.org")
     }
 
+    /// A quality whose file is gone (HTTP 404) isn't offered; a host slow to answer still is.
+    @Test func filesThatAreGoneAreLeftOut() {
+        let sources = AnimeGG.parseVideoSources(Self.embed)
+        let urls = sources.map(\.url)
+        let statuses = [urls[0]: 404, urls[1]: 206, urls[2]: 200] // the 360p didn't answer in time
+        #expect(AnimeGG.answering(sources, statuses: statuses).map(\.height) == [720, 480, 360])
+        #expect(AnimeGG.answering(sources, statuses: [:]).count == 4)
+        let gone = Dictionary(uniqueKeysWithValues: urls.map { ($0, 404) })
+        #expect(AnimeGG.answering(sources, statuses: gone).isEmpty)
+    }
+
     @Test func matchesAcrossSourcesByAltTitle() {
         // hianime calls it "Frieren: Beyond Journey's End"; AnimeGG lists that as an alt title
         let hianime = Anime(id: "frieren-beyond-journeys-end-481", title: "Frieren: Beyond Journey's End",
