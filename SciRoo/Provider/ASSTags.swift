@@ -322,7 +322,9 @@ nonisolated enum ASSTags {
         }
         guard sawDigit else { return nil }
         text = text[..<end]
-        return Double(text)
+        // nothing absurd reaches the renderer (a pixel count from 1e400 would overflow)
+        guard let value = Double(text), value.isFinite else { return nil }
+        return min(max(value, -1e7), 1e7)
     }
 
     private static func tag(_ name: String, _ rest: Substring) -> Tag? {

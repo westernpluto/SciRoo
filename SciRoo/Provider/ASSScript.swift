@@ -162,10 +162,10 @@ nonisolated struct ASSScript: Sendable {
             switch section {
             case "[script info]":
                 switch key {
-                case "playresx": playX = Double(value).flatMap { $0 > 0 ? $0 : nil }
-                case "playresy": playY = Double(value).flatMap { $0 > 0 ? $0 : nil }
-                case "layoutresx": layoutResX = Double(value).flatMap { $0 > 0 ? $0 : nil }
-                case "layoutresy": layoutResY = Double(value).flatMap { $0 > 0 ? $0 : nil }
+                case "playresx": playX = Self.size(value)
+                case "playresy": playY = Self.size(value)
+                case "layoutresx": layoutResX = Self.size(value)
+                case "layoutresy": layoutResY = Self.size(value)
                 case "wrapstyle": wrapStyle = min(max(Int(value) ?? 0, 0), 3)
                 case "scaledborderandshadow": scaledBorderAndShadow = value.lowercased().hasPrefix("yes") || value == "1"
                 case "collisions": reverseCollisions = value.lowercased().hasPrefix("reverse")
@@ -214,6 +214,18 @@ nonisolated struct ASSScript: Sendable {
                                      "angle", "borderstyle", "outline", "shadow", "alignment", "marginl", "marginr", "marginv",
                                      "encoding"]
 
+    /// A canvas size: positive and sane, else nil.
+    private static func size(_ value: String) -> Double? {
+        guard let number = Double(value), number.isFinite, number > 0, number < 100_000 else { return nil }
+        return number
+    }
+
+    /// A style's number: finite and within reason, else nil.
+    private static func number(_ value: String?) -> Double? {
+        guard let value, let number = Double(value), number.isFinite else { return nil }
+        return min(max(number, -1e6), 1e6)
+    }
+
     private static func fields(_ value: String) -> [String] {
         value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
     }
@@ -223,7 +235,7 @@ nonisolated struct ASSScript: Sendable {
         var style = Style()
         style.name = name
         if let font = fields["fontname"], !font.isEmpty { style.fontName = font }
-        if let size = Double(fields["fontsize"] ?? ""), size > 0 { style.fontSize = size }
+        if let size = number(fields["fontsize"]), size > 0 { style.fontSize = size }
         if let color = fields["primarycolour"].flatMap(Color.parse) { style.primary = color }
         if let color = fields["secondarycolour"].flatMap(Color.parse) { style.secondary = color }
         if let color = (fields["outlinecolour"] ?? fields["tertiarycolour"]).flatMap(Color.parse) { style.outline = color }
@@ -239,27 +251,27 @@ nonisolated struct ASSScript: Sendable {
         style.italic = flag(fields["italic"])
         style.underline = flag(fields["underline"])
         style.strikeOut = flag(fields["strikeout"])
-        if let scale = Double(fields["scalex"] ?? ""), scale >= 0 { style.scaleX = scale / 100 }
-        if let scale = Double(fields["scaley"] ?? ""), scale >= 0 { style.scaleY = scale / 100 }
-        if let spacing = Double(fields["spacing"] ?? "") { style.spacing = spacing }
-        if let angle = Double(fields["angle"] ?? "") { style.angle = angle }
+        if let scale = number(fields["scalex"]), scale >= 0 { style.scaleX = scale / 100 }
+        if let scale = number(fields["scaley"]), scale >= 0 { style.scaleY = scale / 100 }
+        if let spacing = number(fields["spacing"]) { style.spacing = spacing }
+        if let angle = number(fields["angle"]) { style.angle = angle }
         if let border = Int(fields["borderstyle"] ?? "") { style.borderStyle = border }
-        if let outline = Double(fields["outline"] ?? "") { style.outlineWidth = max(outline, 0) }
-        if let shadow = Double(fields["shadow"] ?? "") { style.shadowDepth = max(shadow, 0) }
+        if let outline = number(fields["outline"]) { style.outlineWidth = max(outline, 0) }
+        if let shadow = number(fields["shadow"]) { style.shadowDepth = max(shadow, 0) }
         if let alignment = Int(fields["alignment"] ?? "") {
             style.alignment = legacy ? numpad(fromLegacy: alignment) : (1...9).contains(alignment) ? alignment : 2
         }
-        if let margin = Double(fields["marginl"] ?? "") { style.marginL = margin }
-        if let margin = Double(fields["marginr"] ?? "") { style.marginR = margin }
-        if let margin = Double(fields["marginv"] ?? "") { style.marginV = margin }
+        if let margin = number(fields["marginl"]) { style.marginL = margin }
+        if let margin = number(fields["marginr"]) { style.marginR = margin }
+        if let margin = number(fields["marginv"]) { style.marginV = margin }
         return style
     }
 
     private static func event(_ fields: [String: Substring], index: Int) -> Event? {
         guard let start = time(fields["start"]), let end = time(fields["end"]), end > start, let text = fields["text"] else { return nil }
         func margin(_ key: String) -> Double? {
-            guard let value = Double(fields[key]?.trimmingCharacters(in: .whitespaces) ?? ""), value > 0 else { return nil }
-            return value
+            guard let value = Double(fields[key]?.trimmingCharacters(in: .whitespaces) ?? ""), value.isFinite, value > 0 else { return nil }
+            return min(value, 1e6)
         }
         // SSA's "Marked=N" in place of a layer
         let rawLayer = fields["layer"] ?? fields["marked"] ?? "0"
@@ -297,7 +309,8 @@ nonisolated struct ASSScript: Sendable {
         guard let raw else { return nil }
         let parts = raw.trimmingCharacters(in: .whitespaces).split(separator: ":")
         guard parts.count == 3, let hours = Double(parts[0]), let minutes = Double(parts[1]), let seconds = Double(parts[2]) else { return nil }
-        return hours * 3600 + minutes * 60 + seconds
+        let time = hours * 3600 + minutes * 60 + seconds
+        return time.isFinite ? time : nil
     }
 
     /// A hexadecimal number as ASS writes one (`&H00FFFF&`, `H80`, `&HFF`): its leading `&`

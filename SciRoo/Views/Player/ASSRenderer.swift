@@ -322,10 +322,12 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
                                       style: style, scaleX: scaleX, scaleY: scaleY,
                                       picture: CGPoint(x: mapping.pictureX, y: mapping.pictureY))
                 let fillPath = placement.map(piece.path)
-                let borderX = style.borderX * borderScaleX, borderY = style.borderY * borderScaleY
-                let shadowX = Int((style.shadowX * borderScaleX).rounded()), shadowY = Int((style.shadowY * borderScaleY).rounded())
-                let sigma = style.blur * borderScaleY
-                let passes = style.edgeBlur > 0 ? max(Int((style.edgeBlur * edgeScale).rounded()), 1) : 0
+                let borderX = min(style.borderX * borderScaleX, 1000), borderY = min(style.borderY * borderScaleY, 1000)
+                // within reason, whatever the file says
+                let shadowX = Int(min(max(style.shadowX * borderScaleX, -4000), 4000).rounded())
+                let shadowY = Int(min(max(style.shadowY * borderScaleY, -4000), 4000).rounded())
+                let sigma = min(style.blur * borderScaleY, 100)
+                let passes = style.edgeBlur > 0 ? min(max(Int(min(style.edgeBlur * edgeScale, 1000).rounded()), 1), 100) : 0
                 let spread = Int((sigma * 3).rounded(.up)) + passes + 2
                 let limit = frameBounds.insetBy(dx: -CGFloat(spread + abs(shadowX)), dy: -CGFloat(spread + abs(shadowY)))
                 let embolden = piece.embolden * CGFloat(scaleY)
