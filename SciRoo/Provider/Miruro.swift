@@ -73,10 +73,7 @@ nonisolated struct Miruro: Sendable {
         try Task.checkCancellation()
 
         let working = checked.compactMap { try? $0.1.get() }
-        let ranked = working.enumerated().sorted { a, b in
-            let (ha, hb) = (a.element.variants.first?.height ?? 0, b.element.variants.first?.height ?? 0)
-            return ha != hb ? ha > hb : a.offset < b.offset
-        }.map { $0.element }
+        let ranked = Self.rank(working, mode: mode)
         guard var best = ranked.first else {
             let errors: [any Error] = checked.compactMap { entry -> (any Error)? in
                 if case .failure(let error) = entry.1 { return error }
@@ -87,6 +84,21 @@ nonisolated struct Miruro: Sendable {
         }
         best.fallbacks = Array(ranked.dropFirst())
         return best
+    }
+
+    /// The servers that answered, best first: for Sub, a copy made for it (its audio inside the
+    /// video, or Japanese only) before a dub's copy that carries a Japanese track too (whose
+    /// separate track can glitch, and whose subtitles are often the dub's signs); then by
+    /// quality, then in the page's order.
+    static func rank(_ working: [StreamInfo], mode: AudioMode) -> [StreamInfo] {
+        func dubCopy(_ info: StreamInfo) -> Bool {
+            mode == .sub && info.audioTracks.contains { AudioLanguage.spoken($0) == .english }
+        }
+        return working.enumerated().sorted { a, b in
+            if dubCopy(a.element) != dubCopy(b.element) { return !dubCopy(a.element) }
+            let (ha, hb) = (a.element.variants.first?.height ?? 0, b.element.variants.first?.height ?? 0)
+            return ha != hb ? ha > hb : a.offset < b.offset
+        }.map(\.element)
     }
 
     /// How long the other servers get once one has answered.
@@ -108,9 +120,11 @@ nonisolated struct Miruro: Sendable {
             guard playlist.contains("#EXTINF") else { throw ProviderError.badResponse("the stream host") }
             variants = [StreamVariant(height: 0, width: 0, bandwidth: 0, url: finalURL)]
         }
-        return StreamInfo(master: finalURL, variants: variants, referer: candidate.referer,
-                          subtitles: candidate.subtitles, malID: candidate.malID,
-                          origin: candidate.origin, source: candidate.source, server: candidate.server)
+        var verified = StreamInfo(master: finalURL, variants: variants, referer: candidate.referer,
+                                  subtitles: candidate.subtitles, malID: candidate.malID,
+                                  origin: candidate.origin, source: candidate.source, server: candidate.server)
+        verified.audioTracks = master.audio
+        return verified
     }
 
     /// `/watch/<id>/x?ep=N`. Miruro's ids can change, so when the stored one stops working the

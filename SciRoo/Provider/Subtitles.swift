@@ -41,17 +41,29 @@ nonisolated enum Subtitles {
         return (last.end - first.start) / Double(cues.count) > 12
     }
 
+    /// What choosing found: the track and its cues, or (with none) why the last try failed.
+    nonisolated struct Choice: Sendable {
+        var track: SubtitleTrack?
+        var cues: [WebVTT.Cue] = []
+        var problem: String?
+    }
+
     /// Of the tracks to try (see `ranked`), the first that loads with dialogue in it; a sparse
-    /// one only when nothing fuller loads. `load` reads a track (empty: it didn't load).
+    /// one only when nothing fuller loads. `load` reads a track.
     static func choose(_ tracks: [SubtitleTrack], tries: Int = 4,
-                       load: (SubtitleTrack) async -> [WebVTT.Cue]) async -> (track: SubtitleTrack, cues: [WebVTT.Cue])? {
-        var best: (track: SubtitleTrack, cues: [WebVTT.Cue])?
+                       load: (SubtitleTrack) async -> Fetched) async -> Choice {
+        var best = Choice()
+        var problem: String?
         for track in ranked(tracks).prefix(tries) {
-            let cues = await load(track)
-            guard !cues.isEmpty else { continue }
-            if !isSparse(cues) { return (track, cues) }
-            if cues.count > best?.cues.count ?? 0 { best = (track, cues) }
+            let fetched = await load(track)
+            guard !fetched.cues.isEmpty else {
+                problem = fetched.problem ?? problem
+                continue
+            }
+            if !isSparse(fetched.cues) { return Choice(track: track, cues: fetched.cues) }
+            if fetched.cues.count > best.cues.count { best = Choice(track: track, cues: fetched.cues) }
         }
+        if best.track == nil { best.problem = problem ?? (tracks.isEmpty ? "none listed" : nil) }
         return best
     }
 
@@ -66,25 +78,69 @@ nonisolated enum Subtitles {
 
     // MARK: Loading
 
-    /// The track's cues, asking with each referer in turn (the stream's, the source site's,
-    /// none) until one is answered with something readable. Empty when none is.
+    /// A subtitle file read: its cues, or why there are none.
+    nonisolated struct Fetched: Sendable {
+        var cues: [WebVTT.Cue]
+        var problem: String?
+    }
+
+    /// Who to say is asking for a stream's subtitle file, tried in turn: the stream's own
+    /// headers (its Referer and Origin: what its hosts check, and what ani-cli sends), its
+    /// Referer alone, the source site's, no one.
+    static func headerSets(for info: StreamInfo) -> [[String: String]] {
+        let site = SiteAddress.current(for: info.source)
+        var siteOrigin = "\(site.scheme ?? "https")://\(site.host() ?? "")"
+        if let port = site.port { siteOrigin += ":\(port)" }
+        var sets: [[String: String]] = [info.httpHeaders]
+        if !info.referer.isEmpty { sets.append(["Referer": info.referer]) }
+        sets.append(["Referer": site.absoluteString, "Origin": siteOrigin])
+        sets.append([:])
+        return sets
+    }
+
+    /// A stream's subtitle file (see `headerSets`).
     @concurrent
-    static func load(_ url: URL, referers: [String?]) async -> [WebVTT.Cue] {
-        if url.isFileURL { return parse(decode((try? Data(contentsOf: url)) ?? Data())) }
-        var tried = Set<String>()
-        for referer in referers where tried.insert(referer ?? "").inserted {
+    static func load(_ url: URL, for info: StreamInfo) async -> Fetched {
+        await load(url, asking: headerSets(for: info))
+    }
+
+    /// The file's cues, asking with each set of headers in turn until one is answered with
+    /// something readable; else why not (its status, a browser check, not a subtitle file).
+    @concurrent
+    static func load(_ url: URL, asking headerSets: [[String: String]]) async -> Fetched {
+        if url.isFileURL {
+            let cues = parse(decode((try? Data(contentsOf: url)) ?? Data()))
+            return Fetched(cues: cues, problem: cues.isEmpty ? "the saved file is empty" : nil)
+        }
+        let host = url.host() ?? "its host"
+        var problem: String?
+        var tried = Set<[String: String]>()
+        for headers in headerSets where tried.insert(headers).inserted {
             var request = URLRequest(url: url, timeoutInterval: 15)
             request.setValue("text/vtt,text/x-ssa,*/*;q=0.8", forHTTPHeaderField: "Accept")
             request.setValue(SafariHTTPClient.userAgent, forHTTPHeaderField: "User-Agent")
-            if let referer { request.setValue(referer, forHTTPHeaderField: "Referer") }
+            for (name, value) in headers where !value.isEmpty { request.setValue(value, forHTTPHeaderField: name) }
             RequestLog.shared.record(url)
-            guard let (data, response) = try? await SafariHTTPClient.shared.session.data(for: request),
-                  let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status)
-            else { continue }
-            let cues = parse(decode(data))
-            if !cues.isEmpty { return cues }
+            guard let (data, response) = try? await SafariHTTPClient.shared.session.data(for: request) else {
+                problem = "\(host) didn't answer"
+                continue
+            }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200..<300).contains(status) else {
+                problem = "HTTP \(status) from \(host)"
+                continue
+            }
+            let text = decode(data)
+            if ProviderHTTP.isCloudflareInterstitial(text) {
+                problem = "\(host) asked for a browser check"
+                continue
+            }
+            let cues = parse(text)
+            if !cues.isEmpty { return Fetched(cues: cues, problem: nil) }
+            let start = text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(24)
+            problem = start.isEmpty ? "an empty file from \(host)" : "not a subtitle file (“\(start)…”)"
         }
-        return []
+        return Fetched(cues: [], problem: problem)
     }
 
     /// A subtitle file's text: UTF-8 (with or without its byte-order mark), UTF-16 either way

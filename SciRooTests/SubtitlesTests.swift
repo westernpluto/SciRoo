@@ -33,19 +33,53 @@ struct SubtitlesTests {
     }
 
     /// The first track that loads with dialogue; one that doesn't load, or is signs only though
-    /// labelled plainly, is passed over; signs only when nothing fuller loads.
+    /// labelled plainly, is passed over; signs only when nothing fuller loads; with nothing,
+    /// why the last try failed.
     @Test func theTrackThatShowsDialogueWins() async {
         let tracks = [Self.track("English", "en-broken", isDefault: true), Self.track("English", "en-signs"),
                       Self.track("English CC", "en-full")]
-        let loads: [String: [WebVTT.Cue]] = ["en-broken": [], "en-signs": Self.signs, "en-full": Self.dialogue]
-        let chosen = await Subtitles.choose(tracks) { loads[$0.url.deletingPathExtension().lastPathComponent] ?? [] }
-        #expect(chosen?.track.label == "English CC")
-        #expect(chosen?.cues.count == 500)
+        let loads: [String: Subtitles.Fetched] = [
+            "en-broken": .init(cues: [], problem: "HTTP 403 from subs.example"),
+            "en-signs": .init(cues: Self.signs), "en-full": .init(cues: Self.dialogue),
+        ]
+        let chosen = await Subtitles.choose(tracks) { loads[$0.url.deletingPathExtension().lastPathComponent] ?? .init(cues: []) }
+        #expect(chosen.track?.label == "English CC")
+        #expect(chosen.cues.count == 500)
 
-        let onlySigns = await Subtitles.choose([Self.track("English", "en-signs")]) { _ in Self.signs }
-        #expect(onlySigns?.cues.count == 40)
-        let nothing = await Subtitles.choose([Self.track("English", "en")]) { _ in [] }
-        #expect(nothing == nil)
+        let onlySigns = await Subtitles.choose([Self.track("English", "en-signs")]) { _ in .init(cues: Self.signs) }
+        #expect(onlySigns.cues.count == 40)
+        let nothing = await Subtitles.choose([Self.track("English", "en")]) { _ in .init(cues: [], problem: "HTTP 403 from subs.example") }
+        #expect(nothing.track == nil)
+        #expect(nothing.problem == "HTTP 403 from subs.example")
+    }
+
+    /// A subtitle file is asked for as the stream is: its Referer and its Origin (what ani-cli
+    /// sends for Miruro, whose subtitle hosts check the Origin); then the Referer alone, the
+    /// source site's, no one.
+    @Test func askedForAsTheStreamIs() {
+        let info = StreamInfo(master: URL(string: "https://cdn.example/m.m3u8")!, variants: [], referer: "https://megaplay.example/",
+                              subtitles: [], malID: nil, origin: "https://megaplay.example", source: .miruro)
+        let sets = Subtitles.headerSets(for: info)
+        #expect(sets.first == ["Referer": "https://megaplay.example/", "Origin": "https://megaplay.example"])
+        #expect(sets[1] == ["Referer": "https://megaplay.example/"])
+        #expect(sets[2]["Origin"]?.hasPrefix("https://") == true)
+        #expect(sets.last == [:])
+    }
+
+    /// For Sub, a copy made for it comes before a dub's copy carrying a Japanese track too,
+    /// whatever their quality; for Dub, quality decides.
+    @Test func subsOwnCopyFirst() {
+        func copy(_ server: String, height: Int, audio: [AudioLanguage.Track] = []) -> StreamInfo {
+            var info = StreamInfo(master: URL(string: "https://cdn.example/\(server).m3u8")!,
+                                  variants: [StreamVariant(height: height, width: 0, bandwidth: 0, url: URL(string: "https://cdn.example/v.m3u8")!)],
+                                  referer: "", subtitles: [], malID: nil, source: .miruro, server: server)
+            info.audioTracks = audio
+            return info
+        }
+        let dual = copy("dual", height: 1080, audio: [.init(language: "ja", name: "Japanese"), .init(language: "en", name: "English")])
+        let own = copy("own", height: 720)
+        #expect(Miruro.rank([dual, own], mode: .sub).map(\.server) == ["own", "dual"])
+        #expect(Miruro.rank([dual, own], mode: .dub).map(\.server) == ["dual", "own"])
     }
 
     @Test func readsASS() {

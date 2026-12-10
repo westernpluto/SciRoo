@@ -286,13 +286,13 @@ struct AuditTests {
                     // the subtitles that come on with Sub: they load, and they're dialogue
                     if mode == .sub, !result.info.subtitles.isEmpty {
                         let info = result.info
-                        let referers: [String?] = [info.referer.isEmpty ? nil : info.referer,
-                                                   SiteAddress.current(for: info.source).absoluteString, nil]
-                        let found = await Subtitles.choose(info.subtitles) { await Subtitles.load($0.url, referers: referers) }
-                        if found == nil {
-                            audit.found("\(show.title) on \(source.name): Sub's \(info.subtitles.count) subtitle tracks don't load")
-                        } else if let found, Subtitles.isSparse(found.cues) {
-                            audit.found("\(show.title) on \(source.name): Sub's subtitles are signs only (\(found.track.label), \(found.cues.count) lines)")
+                        let found = await Subtitles.choose(info.subtitles) { await Subtitles.load($0.url, for: info) }
+                        if let track = found.track {
+                            if Subtitles.isSparse(found.cues) {
+                                audit.found("\(show.title) on \(source.name): Sub's subtitles are signs only (\(track.label), \(found.cues.count) lines)")
+                            }
+                        } else {
+                            audit.found("\(show.title) on \(source.name): Sub's \(info.subtitles.count) subtitle tracks don't load (\(found.problem ?? "?"))")
                         }
                     }
                     let names = audio.map { $0.name ?? $0.language ?? "?" }.joined(separator: ", ")

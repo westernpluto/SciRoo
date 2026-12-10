@@ -16,7 +16,11 @@ enum AudioSelection {
         guard let index = AudioLanguage.pick(tracks, for: mode) else {
             return (nil, AudioLanguage.contradicts(tracks, mode: mode))
         }
-        if options.count > 1 { item.select(options[index], in: group) }
+        // only when it isn't already the one playing: switching tracks restarts the audio, and
+        // a needless switch can be heard as a pop
+        if options.count > 1, item.currentMediaSelection.selectedMediaOption(in: group) != options[index] {
+            item.select(options[index], in: group)
+        }
         return (options[index], false)
     }
 

@@ -158,8 +158,10 @@ nonisolated struct HiAnime: Sendable {
                     // a plain media playlist: a single quality
                     variants = [StreamVariant(height: 0, width: 0, bandwidth: 0, url: finalURL)]
                 }
-                return StreamInfo(master: finalURL, variants: variants, referer: referer,
-                                  subtitles: config.subtitles, malID: malID)
+                var info = StreamInfo(master: finalURL, variants: variants, referer: referer,
+                                      subtitles: config.subtitles, malID: malID)
+                info.audioTracks = master.audio
+                return info
             } catch is CancellationError {
                 throw CancellationError()
             } catch {

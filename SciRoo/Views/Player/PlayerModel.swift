@@ -56,6 +56,8 @@ final class PlayerModel {
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var subtitleTask: Task<Void, Never>?
     @ObservationIgnored private var audioTask: Task<Void, Never>?
+    /// The episode whose subtitles were looked for on another copy (once an episode).
+    @ObservationIgnored private var subtitleRecoveryFor: String?
     /// The stream's own subtitles, shown by the player when no listed track loads.
     @ObservationIgnored private var inStreamSubtitles: (group: AVMediaSelectionGroup, option: AVMediaSelectionOption)?
     @ObservationIgnored private var skipTask: Task<Void, Never>?
@@ -184,21 +186,7 @@ final class PlayerModel {
         sourceTask = Task { [weak self] in
             do {
                 let result = try await Catalog.stream(on: target, for: episode, of: show, mode: mode)
-                guard let self, !Task.isCancelled,
-                      let newIndex = result.episodes.firstIndex(where: { $0.isSameNumber(as: episode) })
-                else { return }
-                var anime = result.anime
-                anime.merge(self.anime)
-                self.request.anime = anime
-                self.request.episodes = result.episodes
-                self.index = newIndex
-                self.saveProgress()
-                self.itemObservers.removeAll()
-                self.player.replaceCurrentItem(with: nil)
-                self.pendingSeek = position > 5 ? position : nil
-                self.phase = .loading
-                self.begin(result.info, episode: result.episodes[newIndex], switchingServer: true)
-                self.history.setChosenSource(target, for: anime)
+                guard let self, !Task.isCancelled, self.adopt(result, from: target, at: position) else { return }
                 self.flash("Playing from \(target.name)")
             } catch is CancellationError {
                 // superseded
@@ -211,6 +199,28 @@ final class PlayerModel {
                 self.flash(ProviderError(error).localizedDescription)
             }
         }
+    }
+
+    /// Plays another source's copy of this episode from `position`, carrying on with that
+    /// source's episode list. False when its list doesn't have this episode.
+    @discardableResult
+    private func adopt(_ result: (info: StreamInfo, episodes: [Episode], anime: Anime), from target: Source,
+                       at position: Double) -> Bool {
+        let episode = self.episode
+        guard let newIndex = result.episodes.firstIndex(where: { $0.isSameNumber(as: episode) }) else { return false }
+        var anime = result.anime
+        anime.merge(self.anime)
+        request.anime = anime
+        request.episodes = result.episodes
+        index = newIndex
+        saveProgress()
+        itemObservers.removeAll()
+        player.replaceCurrentItem(with: nil)
+        pendingSeek = position > 5 ? position : nil
+        phase = .loading
+        begin(result.info, episode: result.episodes[newIndex], switchingServer: true)
+        history.setChosenSource(target, for: anime)
+        return true
     }
 
     /// Other servers the source offered for this episode (Miruro lists several).
@@ -524,12 +534,13 @@ final class PlayerModel {
         subtitleTask?.cancel()
         cues = []
         activeCues = []
-        let referers = Self.subtitleReferers(for: info)
         subtitleTask = Task { [weak self] in
-            let loaded = await Subtitles.load(track.url, referers: referers)
+            let loaded = await Subtitles.load(track.url, for: info)
             guard let self, !Task.isCancelled else { return }
-            if loaded.isEmpty { self.flash("\(track.label) subtitles didn't load") }
-            self.cues = loaded
+            if loaded.cues.isEmpty {
+                self.flash("\(track.label) subtitles didn't load" + (loaded.problem.map { ": \($0)" } ?? ""))
+            }
+            self.cues = loaded.cues
             self.updateCaption()
         }
     }
@@ -543,27 +554,58 @@ final class PlayerModel {
         cues = []
         activeCues = []
         selectedSubtitle = Subtitles.ranked(info.subtitles).first
-        let tracks = info.subtitles, referers = Self.subtitleReferers(for: info)
+        let tracks = info.subtitles
         subtitleTask = Task { [weak self] in
-            let found = await Subtitles.choose(tracks) { track in await Subtitles.load(track.url, referers: referers) }
+            let found = await Subtitles.choose(tracks) { track in await Subtitles.load(track.url, for: info) }
             guard let self, !Task.isCancelled else { return }
-            if let found {
-                self.selectedSubtitle = found.track
+            if let track = found.track {
+                self.selectedSubtitle = track
                 self.cues = found.cues
                 self.updateCaption()
             } else if await self.showInStreamSubtitles(), !Task.isCancelled {
                 self.selectedSubtitle = nil // the player draws these itself
             } else if !Task.isCancelled {
                 self.selectedSubtitle = nil
-                if !tracks.isEmpty, self.mode == .sub { self.flash("This copy's subtitles didn't load") }
+                if !tracks.isEmpty, self.mode == .sub, !info.master.isFileURL {
+                    self.recoverSubtitles(problem: found.problem)
+                }
             }
         }
     }
 
-    /// Who to say is asking for a subtitle file: the stream's page, the source's site, no one
-    /// (hosts differ in which they let through).
-    private static func subtitleReferers(for info: StreamInfo) -> [String?] {
-        [info.referer.isEmpty ? nil : info.referer, SiteAddress.current(for: info.source).absoluteString, nil]
+    /// Sub's subtitles didn't load from this copy: another source's copy whose subtitles do
+    /// (or that has them burned in), from where you are, saying why. Once an episode.
+    private func recoverSubtitles(problem: String?) {
+        let from = currentSource, episode = self.episode, show = anime
+        let why = problem.map { " (\($0))" } ?? ""
+        guard subtitleRecoveryFor != episode.number else {
+            flash("\(from.name)'s subtitles didn't load\(why)")
+            return
+        }
+        subtitleRecoveryFor = episode.number
+        flash("\(from.name)'s subtitles didn't load\(why): finding another copy…")
+        sourceTask?.cancel()
+        sourceTask = Task { [weak self] in
+            for target in Catalog.order(for: show, preferring: from) where target != from {
+                guard let result = try? await Catalog.stream(on: target, for: episode, of: show, mode: .sub),
+                      !Task.isCancelled
+                else { continue }
+                let shows: Bool
+                if target.burnsInSubtitles {
+                    shows = true
+                } else {
+                    let found = await Subtitles.choose(result.info.subtitles) { await Subtitles.load($0.url, for: result.info) }
+                    shows = found.track != nil
+                }
+                guard shows, let self, !Task.isCancelled, self.episode.number == episode.number else { continue }
+                if self.adopt(result, from: target, at: self.currentTime) {
+                    self.flash("Playing from \(target.name): \(from.name)'s subtitles didn't load")
+                    return
+                }
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.flash("No other copy has subtitles that load\(why)")
+        }
     }
 
     /// The stream's own English subtitles (not forced ones), shown by the player itself.

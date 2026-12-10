@@ -29,6 +29,8 @@ nonisolated enum Source: String, Codable, CaseIterable, Identifiable, Sendable {
     }
     /// Whether the source has English dubs at all.
     var hasDub: Bool { self != .animeheaven }
+    /// Its sub's subtitles are part of the picture (no track to load, nothing to fail).
+    var burnsInSubtitles: Bool { self == .animeheaven || self == .animegg }
 }
 
 /// The same show on another source.
@@ -262,6 +264,9 @@ nonisolated struct StreamInfo: Sendable {
     var fallbacks: [StreamInfo] = []
     /// Fetched a few minutes ago (see `StreamStore`): if it doesn't play, fetch it again.
     var fromCache = false
+    /// The audio tracks its playlist declares (none when the audio is inside the video): a dub's
+    /// copy carries the Japanese and the English, a sub's own copy neither.
+    var audioTracks: [AudioLanguage.Track] = []
 
     /// The track tried first (see `Subtitles.ranked`): English dialogue, the default one first.
     var subtitleURL: URL? { Subtitles.ranked(subtitles).first?.url }
