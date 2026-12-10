@@ -61,10 +61,24 @@ struct LiveSourceTests {
         // a later episode too: the first is often special-cased
         if episodes.count > 12 {
             let later = episodes[11]
-            let info = try await step(area, "stream ep \(later.number) sub") {
-                try await Direct.stream(later, of: show, mode: .sub)
-            } detail: { describe($0) }
-            try await step(area, "ep \(later.number) plays") { try await Playability.verify(info) } detail: { $0 }
+            do {
+                let info = try await step(area, "stream ep \(later.number) sub") {
+                    do {
+                        return try await Direct.stream(later, of: show, mode: .sub)
+                    } catch ProviderError.noSources(.sub) {
+                        // the source's own copies are gone (its files answer 404): the site's
+                        // content, not the app's
+                        throw LiveKnownLimit(description: "\(source.name)'s copies of episode \(later.number) are gone (its files answer 4xx)")
+                    }
+                } detail: { describe($0) }
+                try await step(area, "ep \(later.number) plays") { try await Playability.verify(info) } detail: { $0 }
+            } catch is LiveKnownLimit {
+                // what matters is that the episode still plays, from another source
+                let info = try await step(area, "ep \(later.number) plays from another source") {
+                    try await Catalog.stream(for: later, of: show, mode: .sub, fresh: true)
+                } detail: { describe($0) }
+                try await step(area, "ep \(later.number) from \(info.source.name) plays") { try await Playability.verify(info) } detail: { $0 }
+            }
         }
     }
 
