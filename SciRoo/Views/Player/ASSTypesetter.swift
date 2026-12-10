@@ -238,7 +238,14 @@ nonisolated enum ASSTypesetter {
             guard let range = group, range.length > 0 else { group = nil; return }
             group = nil
             let line = CTLineCreateWithAttributedString(string.attributedSubstring(from: range) as CFAttributedString)
-            for run in (CTLineGetGlyphRuns(line) as? [CTRun]) ?? [] {
+            // runs left to right as they show (right-to-left text included)
+            let runs = ((CTLineGetGlyphRuns(line) as? [CTRun]) ?? []).map { run -> (run: CTRun, left: CGFloat) in
+                let count = CTRunGetGlyphCount(run)
+                var positions = [CGPoint](repeating: .zero, count: max(count, 1))
+                if count > 0 { CTRunGetPositions(run, CFRange(location: 0, length: 0), &positions) }
+                return (run, positions.map(\.x).min() ?? 0)
+            }.sorted { $0.left < $1.left }.map(\.run)
+            for run in runs {
                 let attributes = CTRunGetAttributes(run) as NSDictionary
                 guard let segment = (attributes[segmentKey.rawValue] as? NSNumber)?.intValue else { continue }
                 let metrics = metricsFor(segment)
@@ -289,11 +296,14 @@ nonisolated enum ASSTypesetter {
         CTRunGetPositions(run, CFRange(location: 0, length: 0), &positions)
         CTRunGetAdvances(run, CFRange(location: 0, length: 0), &advances)
         let path = CGMutablePath()
-        let origin = positions[0].x
+        // glyphs by where they show (a right-to-left run keeps them in reading order)
+        let origin = positions.map(\.x).min() ?? 0
+        var rank = [Int](repeating: 0, count: count)
+        for (place, index) in (0..<count).sorted(by: { positions[$0].x < positions[$1].x }).enumerated() { rank[index] = place }
         let shear = metrics.face.slanted ? slant * metrics.scaleX : 0
         for index in 0..<count {
             var transform = CGAffineTransform(a: metrics.scaleX, b: 0, c: shear, d: -metrics.scaleY,
-                                              tx: (positions[index].x - origin) * metrics.scaleX + CGFloat(index) * metrics.spacing,
+                                              tx: (positions[index].x - origin) * metrics.scaleX + CGFloat(rank[index]) * metrics.spacing,
                                               ty: -positions[index].y * metrics.scaleY)
             if let glyph = CTFontCreatePathForGlyph(font, glyphs[index], &transform) { path.addPath(glyph) }
         }
