@@ -127,6 +127,7 @@ struct FranchiseRow: View {
                             .buttonStyle(.plain)
                             .disabled(opening != nil && opening != entry.id)
                             .accessibilityLabel(entry.title)
+                            .accessibilityValue(title) // which row: "Movies", "Seasons"
                             .accessibilityIdentifier("franchise.card")
                             .task {
                                 // in view for a moment (not scrolled past): ready it for a tap

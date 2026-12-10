@@ -242,9 +242,11 @@ final class SciRooUITests: XCTestCase {
             }
             return false
         }
+        // the Movies row's first card (the row is lazy: cards further along don't exist yet),
+        // scrolled to a little at a time, so the row isn't flung past
         let movie = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier == 'franchise.card' AND label CONTAINS[c] 'Film'")).firstMatch
-        for _ in 0..<6 where !(movie.exists && movie.isHittable) { app.swipeUp() }
+            .matching(NSPredicate(format: "identifier == 'franchise.card' AND value == 'Movies'")).firstMatch
+        for _ in 0..<10 where !(movie.exists && movie.isHittable) { tour.nudge(up: true) }
         guard movie.exists, movie.isHittable else {
             tour.shot("One Piece, no movie")
             tour.problem("One Piece's page has no movie to open")
@@ -260,7 +262,7 @@ final class SciRooUITests: XCTestCase {
         tour.shot("A One Piece movie")
         let series = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier == 'franchise.card' AND label ==[c] 'ONE PIECE'")).firstMatch
-        for _ in 0..<4 where !(series.exists && series.isHittable) { app.swipeDown() }
+        for _ in 0..<10 where !(series.exists && series.isHittable) { tour.nudge(up: false) }
         guard series.exists, series.isHittable else {
             tour.shot("A One Piece movie, no way back")
             tour.problem("\(name)'s page has no way back to One Piece")
@@ -429,6 +431,13 @@ struct Tour {
         shot("\(name) didn't open")
         problem("\(name) didn't open")
         return false
+    }
+
+    /// Scrolls the page by about a third of the screen, without a fling.
+    func nudge(up: Bool) {
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: up ? 0.7 : 0.35))
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: up ? 0.35 : 0.7))
+        from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.2)
     }
 
     func goBack() {
