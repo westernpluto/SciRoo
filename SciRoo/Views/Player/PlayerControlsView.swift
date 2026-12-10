@@ -284,6 +284,16 @@ private struct SubtitlesMenu: View {
                     }
                 }
             }
+            // for a file that's off from its video: a quarter second a tap, the menu staying open
+            Section("Timing: \(SubtitleTiming.describe(model.subtitleDelay))") {
+                Button("Earlier", systemImage: "backward") { model.nudgeSubtitles(by: -SubtitleTiming.step) }
+                    .menuActionDismissBehavior(.disabled)
+                Button("Later", systemImage: "forward") { model.nudgeSubtitles(by: SubtitleTiming.step) }
+                    .menuActionDismissBehavior(.disabled)
+                if model.subtitleDelay != 0 {
+                    Button("On Time", systemImage: "arrow.counterclockwise") { model.setSubtitleDelay(0) }
+                }
+            }
         } label: {
             Label("Subtitles", systemImage: model.subtitlesEnabled ? "captions.bubble.fill" : "captions.bubble")
         }

@@ -52,6 +52,25 @@ struct LivePlaybackTests {
                 guard await waitUntil(timeout: .seconds(10), { model.caption != nil }) else { throw LiveFailure("no caption at \(cue.start)") }
                 return "“\(model.caption ?? "")” at \(TimeFormat.string(cue.start))"
             } detail: { $0 }
+            // in time: as it plays, each line comes and goes within a frame or two of its cue
+            await softStep(area, "subtitles keep time") {
+                let cues = try await WebVTT.load(track.url, referer: referer)
+                let edges = cues.flatMap { [$0.start, $0.end] }.sorted()
+                var lags: [Double] = []
+                var shown = model.caption
+                let clock = ContinuousClock(), until = clock.now + .seconds(15)
+                while clock.now < until {
+                    try await Task.sleep(for: .milliseconds(4))
+                    guard model.isPlaying, model.caption != shown else { continue }
+                    shown = model.caption
+                    let now = model.player.currentTime().seconds - model.subtitleDelay
+                    // the line's start or end just passed
+                    if let edge = edges.last(where: { $0 <= now + 0.005 }), now - edge < 1 { lags.append(now - edge) }
+                }
+                guard lags.count >= 2, let worst = lags.max() else { throw LiveFailure("only \(lags.count) lines came and went") }
+                guard worst < 0.1 else { throw LiveFailure("a line came \(Int(worst * 1000)) ms after its cue") }
+                return (lags.count, worst, lags.reduce(0, +) / Double(lags.count))
+            } detail: { "\($0.0) changes, at most \(Int($0.1 * 1000)) ms after their cue (\(Int($0.2 * 1000)) ms on average)" }
         } else {
             LiveReport.shared.note("Player: hianime episode 1 came without subtitle tracks")
         }

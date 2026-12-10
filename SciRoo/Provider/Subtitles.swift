@@ -171,3 +171,37 @@ nonisolated enum Subtitles {
     /// ASS/SSA, styles and positions kept (see `ASS`).
     static func parseASS(_ body: String) -> [WebVTT.Cue] { ASS.parse(body) }
 }
+
+/// A show's subtitle timing on a source, remembered: how much later than its file says (in
+/// seconds; negative is earlier). For a file that's off from its video by a fixed amount.
+nonisolated enum SubtitleTiming {
+    /// One nudge from the menu.
+    static let step = 0.25
+    static let limit = 10.0
+    private static let defaultsKey = "subtitleDelays"
+
+    static func key(showID: String, source: Source) -> String { "\(showID)|\(source.rawValue)" }
+
+    /// To the nearest twentieth of a second, within ten seconds either way.
+    static func normalized(_ value: Double) -> Double {
+        let rounded = (value * 20).rounded() / 20
+        return min(max(rounded == 0 ? 0 : rounded, -limit), limit)
+    }
+
+    /// "on time", "0.25 s later", "1.5 s earlier".
+    static func describe(_ delay: Double) -> String {
+        guard delay != 0 else { return "on time" }
+        let amount = abs(delay).formatted(.number.precision(.fractionLength(0...2)))
+        return "\(amount) s \(delay > 0 ? "later" : "earlier")"
+    }
+
+    static func saved(showID: String, source: Source, in defaults: UserDefaults = .standard) -> Double {
+        (defaults.dictionary(forKey: defaultsKey)?[key(showID: showID, source: source)] as? Double) ?? 0
+    }
+
+    static func save(_ delay: Double, showID: String, source: Source, in defaults: UserDefaults = .standard) {
+        var all = defaults.dictionary(forKey: defaultsKey) ?? [:]
+        all[key(showID: showID, source: source)] = delay == 0 ? nil : delay
+        defaults.set(all, forKey: defaultsKey)
+    }
+}

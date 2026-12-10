@@ -176,6 +176,34 @@ struct SubtitlesTests {
         }
     }
 
+    /// A file off from its video by a fixed amount: nudged a quarter second at a time, kept to
+    /// a twentieth of a second and ten seconds either way, remembered per show and source.
+    @Test func subtitleTiming() {
+        #expect(SubtitleTiming.normalized(0.26) == 0.25)
+        #expect(SubtitleTiming.normalized(-0.249) == -0.25)
+        #expect(SubtitleTiming.normalized(42) == 10)
+        #expect(SubtitleTiming.normalized(0.01) == 0)
+        #expect(SubtitleTiming.describe(0) == "on time")
+        #expect(SubtitleTiming.describe(0.25) == "0.25 s later")
+        #expect(SubtitleTiming.describe(-1.5) == "1.5 s earlier")
+        let defaults = UserDefaults(suiteName: "subtitle-timing-\(UUID().uuidString)")!
+        SubtitleTiming.save(0.5, showID: "frieren-481", source: .miruro, in: defaults)
+        #expect(SubtitleTiming.saved(showID: "frieren-481", source: .miruro, in: defaults) == 0.5)
+        #expect(SubtitleTiming.saved(showID: "frieren-481", source: .hianime, in: defaults) == 0) // per source
+        SubtitleTiming.save(0, showID: "frieren-481", source: .miruro, in: defaults)
+        #expect(SubtitleTiming.saved(showID: "frieren-481", source: .miruro, in: defaults) == 0)
+    }
+
+    /// A line is on screen from its start up to (not at) its end, to the frame.
+    @Test func linesComeAndGoOnTheirTimes() {
+        let cues = [WebVTT.Cue(start: 10, end: 12.5, text: "One"), WebVTT.Cue(start: 12.5, end: 14, text: "Two")]
+        #expect(WebVTT.active(at: 9.99, in: cues).isEmpty)
+        #expect(WebVTT.active(at: 10, in: cues).map(\.text) == ["One"])
+        #expect(WebVTT.active(at: 12.49, in: cues).map(\.text) == ["One"])
+        #expect(WebVTT.active(at: 12.5, in: cues).map(\.text) == ["Two"]) // no overlap at the hand-over
+        #expect(WebVTT.active(at: 14, in: cues).isEmpty)
+    }
+
     @Test func readsVTTAndSRT() {
         let vtt = "WEBVTT\n\n00:00:12.000 --> 00:00:14.000\nMom!\n"
         let srt = "1\n00:00:12,000 --> 00:00:14,000\nMom!\n\n2\n00:00:15,500 --> 00:00:17,000\nThanks.\n"

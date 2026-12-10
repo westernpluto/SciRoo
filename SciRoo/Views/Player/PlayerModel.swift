@@ -53,6 +53,11 @@ final class PlayerModel {
     @ObservationIgnored private var skipIntervalsDuration: Double = -1
     @ObservationIgnored private var skippedIntervals: Set<AniSkip.Interval> = []
     @ObservationIgnored private var timeObserver: Any?
+    /// Subtitles' own clock (see `start`).
+    @ObservationIgnored private var subtitleObserver: Any?
+    /// How much later (+) or earlier (−) than their file says subtitles show: this show's, on
+    /// this source (see `SubtitleTiming`).
+    private(set) var subtitleDelay: Double = 0
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var subtitleTask: Task<Void, Never>?
     @ObservationIgnored private var audioTask: Task<Void, Never>?
@@ -118,6 +123,13 @@ final class PlayerModel {
             let seconds = time.seconds
             MainActor.assumeIsolated { self.tick(seconds) }
         }
+        // subtitles keep finer time than the controls' clock (four times a second): read from
+        // the player thirty times a second, a line comes and goes within a frame or so of its cue
+        subtitleObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
+            guard let self else { return }
+            let seconds = time.seconds
+            MainActor.assumeIsolated { self.tickSubtitles(seconds) }
+        }
 
         player.publisher(for: \.timeControlStatus)
             .receive(on: DispatchQueue.main)
@@ -134,6 +146,10 @@ final class PlayerModel {
         if let timeObserver {
             player.removeTimeObserver(timeObserver)
             self.timeObserver = nil
+        }
+        if let subtitleObserver {
+            player.removeTimeObserver(subtitleObserver)
+            self.subtitleObserver = nil
         }
         itemObservers.removeAll()
         playerObservers.removeAll()
@@ -330,6 +346,7 @@ final class PlayerModel {
             flash("Playing from \(info.source.name)")
         }
         history.record(anime, episode: episode, mode: mode)
+        subtitleDelay = SubtitleTiming.saved(showID: anime.id, source: info.source)
         loadSubtitles(for: info)
         if !switchingServer { loadSkipTimes(for: info, episode: episode) }
     }
@@ -467,7 +484,7 @@ final class PlayerModel {
         currentTime = target
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
                     toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 0.25, preferredTimescale: 600))
-        updateCaption()
+        updateCaption(at: target)
         updateSkip()
         updateNowPlaying()
     }
@@ -623,9 +640,38 @@ final class PlayerModel {
         return true
     }
 
-    private func updateCaption() {
-        let now = subtitlesEnabled ? WebVTT.active(at: displayTime, in: cues) : []
+    private func tickSubtitles(_ seconds: Double) {
+        guard seconds.isFinite, !isScrubbing, pendingSeek == nil, !cues.isEmpty else { return }
+        updateCaption(at: seconds)
+    }
+
+    /// The lines for `time` (the player's own position when not given; where you're scrubbing
+    /// while you scrub), shifted by the show's subtitle timing.
+    private func updateCaption(at time: Double? = nil) {
+        let clock: Double
+        if isScrubbing {
+            clock = scrubTime
+        } else if let time {
+            clock = time
+        } else {
+            let now = player.currentTime().seconds
+            clock = now.isFinite && pendingSeek == nil ? now : currentTime
+        }
+        let now = subtitlesEnabled ? WebVTT.active(at: clock - subtitleDelay, in: cues) : []
         if now != activeCues { activeCues = now }
+    }
+
+    // MARK: Subtitle timing
+
+    /// Subtitles a step later (positive) or earlier (negative): for a file that's off from its
+    /// video, remembered for this show on this source.
+    func nudgeSubtitles(by step: Double) { setSubtitleDelay(subtitleDelay + step) }
+
+    func setSubtitleDelay(_ value: Double) {
+        subtitleDelay = SubtitleTiming.normalized(value)
+        SubtitleTiming.save(subtitleDelay, showID: anime.id, source: currentSource)
+        updateCaption()
+        flash(subtitleDelay == 0 ? "Subtitles on time" : "Subtitles \(SubtitleTiming.describe(subtitleDelay))")
     }
 
     // MARK: AniSkip
@@ -683,7 +729,7 @@ final class PlayerModel {
         if duration <= 0, let total = player.currentItem?.duration.seconds, total.isFinite, total > 0 {
             duration = total
         }
-        updateCaption()
+        updateCaption(at: seconds)
         updateSkip()
         if abs(seconds - lastSavedTime) >= 5 { saveProgress() }
         prefetchNextIfNearEnd()
