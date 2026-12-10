@@ -233,6 +233,27 @@ struct ASSEngineTests {
         } else { Issue.record("not \\t") }
     }
 
+    // MARK: Wrapping
+
+    @Test func wrapsAsTheScriptSays() {
+        // words 20 wide with a 10-wide space after each, the last without
+        func words(_ count: Int) -> [(width: Double, trailing: Double)] {
+            (0..<count).map { $0 == count - 1 ? (20, 0) : (30, 10) }
+        }
+        // at the end of the line (1): as many as fit, then the rest
+        #expect(ASSWrapping.rows(words(4), width: 100, style: 1) == [0..<3, 3..<4])
+        // evened out (0): two and two; the top row wider when it can't be even
+        #expect(ASSWrapping.rows(words(4), width: 100, style: 0) == [0..<2, 2..<4])
+        #expect(ASSWrapping.rows(words(5), width: 100, style: 0) == [0..<3, 3..<5])
+        // evened out, the bottom row wider (3)
+        #expect(ASSWrapping.rows(words(5), width: 100, style: 3) == [0..<2, 2..<5])
+        // no wrapping (2), and a line that fits
+        #expect(ASSWrapping.rows(words(5), width: 100, style: 2) == [0..<5])
+        #expect(ASSWrapping.rows(words(3), width: 100, style: 0) == [0..<3])
+        // a word wider than the line gets a row of its own
+        #expect(ASSWrapping.rows([(30, 10), (300, 10), (20, 0)], width: 100, style: 1) == [0..<1, 1..<2, 2..<3])
+    }
+
     // MARK: Drawings
 
     @Test func drawsShapes() throws {
