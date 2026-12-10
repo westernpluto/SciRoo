@@ -104,10 +104,19 @@ struct VideoStageView: View {
             }
         }
         .overlay {
-            // on the picture, styled as the subtitles describe (see SubtitleOverlay)
-            SubtitleLayer(model: model, scale: subtitleScale, bottomInset: captionLift)
-                .allowsHitTesting(false)
-                .animation(.easeInOut(duration: 0.2), value: captionLift)
+            // on the picture, as the subtitles describe: an ASS file as libass draws it
+            // (everything it says), WebVTT and SRT by the app's own overlay (see SubtitleOverlay)
+            Group {
+                if let ass = model.assRenderer {
+                    ASSSubtitleView(renderer: ass, videoSize: model.videoSize, fill: model.videoFill,
+                                    visible: model.subtitlesEnabled, time: { [weak model] in model?.subtitleTime() ?? 0 })
+                        .ignoresSafeArea()
+                } else {
+                    SubtitleLayer(model: model, scale: subtitleScale, bottomInset: captionLift)
+                }
+            }
+            .allowsHitTesting(false)
+            .animation(.easeInOut(duration: 0.2), value: captionLift)
         }
         .contentShape(.rect)
         .gesture(MagnifyGesture().onEnded { value in

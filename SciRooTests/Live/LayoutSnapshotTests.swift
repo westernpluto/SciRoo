@@ -98,6 +98,11 @@ struct LayoutSnapshotTests {
             let styled = Subtitles.parse(Self.styledASS) + WebVTT.parse(Self.styledVTT)
             await Snapshots.render(SubtitleSample(cues: WebVTT.active(at: 5.1, in: styled.sorted { $0.start < $1.start }), clock: 5.1),
                                    size: size, name: "subtitles-styles", settle: .milliseconds(300))
+            // the same ASS as libass draws it, as the player shows it
+            for (name, file, time) in [("libass-dialogue", SubtitlesTests.crunchyroll, 13.0), ("libass-sign", SubtitlesTests.crunchyroll, 16.0),
+                                       ("libass-styles", Self.styledASS, 5.1)] {
+                await Snapshots.render(LibassSample(file: file, time: time), size: size, name: "subtitles-\(name)", settle: .milliseconds(300))
+            }
             await Snapshots.render(screen(CategoryGridView(category: .popular)), size: size, name: "category", settle: settle)
             if let show {
                 await Snapshots.render(screen(AnimeDetailView(anime: show)), size: size, name: "detail", settle: settle + .seconds(2))
@@ -228,5 +233,31 @@ private struct SubtitleSample: View {
         .overlay {
             SubtitleOverlay(cues: cues, clock: clock, videoSize: CGSize(width: 1920, height: 1080), fill: false, scale: 1, bottomInset: 14)
         }
+    }
+}
+
+/// A 16:9 picture with ASS drawn on it by libass, placed as the player places it.
+private struct LibassSample: View {
+    let file: String
+    let time: Double
+
+    var body: some View {
+        GeometryReader { proxy in
+            let picture = SubtitleOverlay.pictureRect(video: CGSize(width: 1920, height: 1080), in: proxy.size, fill: false)
+            ZStack(alignment: .topLeading) {
+                Color.black
+                LinearGradient(colors: [Color(red: 0.55, green: 0.7, blue: 0.85), Color(red: 0.85, green: 0.8, blue: 0.7)],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(width: picture.width, height: picture.height)
+                    .offset(x: picture.minX, y: picture.minY)
+                if let renderer = ASSRenderer(content: file),
+                   let frame = renderer.renderNow(at: time, frame: CGSize(width: picture.width * 2, height: picture.height * 2),
+                                                  storage: CGSize(width: 1920, height: 1080)).frame {
+                    Image(decorative: frame.image, scale: 2)
+                        .offset(x: picture.minX + frame.rect.minX / 2, y: picture.minY + frame.rect.minY / 2)
+                }
+            }
+        }
+        .ignoresSafeArea()
     }
 }

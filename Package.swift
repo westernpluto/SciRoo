@@ -42,8 +42,8 @@ let package = Package(
             name: "SciRooTests",
             dependencies: ["SciRoo"],
             path: "SciRooTests",
-            // these drive the app's UI and player (UIKit, AVFoundation): Xcode only
-            exclude: ["Live/LayoutSnapshotTests.swift", "Live/LivePlaybackTests.swift"],
+            // these drive the app's UI and player (UIKit, AVFoundation) or libass: Xcode only
+            exclude: ["Live/LayoutSnapshotTests.swift", "Live/LivePlaybackTests.swift", "Device"],
             swiftSettings: settings
         ),
     ]

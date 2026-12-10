@@ -37,6 +37,12 @@ The source lists two apps:
   URLSession, so they carry on in the background; each download keeps its subtitles and skip
   times. Downloaded episodes play from the file. Library → Downloads lists them by show.
 - **History**, like ani-cli's histfile, plus resume positions for each episode and "Resume Episode N".
+- **Subtitles as their files say.** ASS (Miruro's, Crunchyroll's) is drawn by
+  [libass](https://github.com/libass/libass), the renderer mpv, VLC and the web's players use,
+  through [swift-libass](https://github.com/mihai8804858/swift-libass): every override tag,
+  fonts the file embeds, collisions and shaping, frame-synced to the picture. WebVTT and SRT
+  keep their italics, colours and placement. A timing control (Earlier/Later) fixes a file
+  that's off from its video.
 - **Quality** picker (adaptive, 1080p, 720p, and so on), **subtitles** with an adjustable size,
   **AniSkip** "Skip Opening/Ending" buttons with optional auto-skip, autoplay of the next episode,
   **Picture in Picture**, and lock-screen controls.

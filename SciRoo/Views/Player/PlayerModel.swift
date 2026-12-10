@@ -28,6 +28,10 @@ final class PlayerModel {
     /// Where playback is on the subtitles' clock, kept only while a line on screen fades or
     /// moves (so nothing else redraws thirty times a second).
     private(set) var subtitleClock: Double = 0
+    /// libass, for an ASS file: it draws everything the file says (see `ASSRenderer`). Nil
+    /// for WebVTT and SRT, which the app's own overlay draws.
+    private(set) var assRenderer: ASSRenderer?
+    @ObservationIgnored private var assTask: Task<Void, Never>?
     /// Their text (for accessibility and the tests).
     var caption: String? { activeCues.isEmpty ? nil : activeCues.map(\.text).joined(separator: "\n") }
     /// Where playback was (its own clock, less the subtitle timing) each time the lines on
@@ -285,6 +289,8 @@ final class PlayerModel {
         activeCues = []
         selectedSubtitle = nil
         inStreamSubtitles = nil
+        assTask?.cancel()
+        assRenderer = nil
         skipIntervals = []
         rawSkipIntervals = []
         skipIntervalsDuration = -1
@@ -564,6 +570,7 @@ final class PlayerModel {
                 self.flash("\(track.label) subtitles didn't load" + (loaded.problem.map { ": \($0)" } ?? ""))
             }
             self.cues = loaded.cues
+            self.useLibass(for: loaded.body)
             self.updateCaption()
         }
     }
@@ -584,6 +591,7 @@ final class PlayerModel {
             if let track = found.track {
                 self.selectedSubtitle = track
                 self.cues = found.cues
+                self.useLibass(for: found.body)
                 self.updateCaption()
             } else if await self.showInStreamSubtitles(), !Task.isCancelled {
                 self.selectedSubtitle = nil // the player draws these itself
@@ -629,6 +637,30 @@ final class PlayerModel {
             guard let self, !Task.isCancelled else { return }
             self.flash("No other copy has subtitles that load\(why)")
         }
+    }
+
+    /// An ASS file is drawn by libass, everything it says; WebVTT and SRT by the app's own
+    /// overlay. libass reads the file off the main thread; until it has (or if it can't), the
+    /// app's own overlay draws it.
+    private func useLibass(for body: String) {
+        assTask?.cancel()
+        guard Subtitles.isASS(body) else {
+            assRenderer = nil
+            return
+        }
+        let episode = self.episode.number
+        assTask = Task { [weak self] in
+            let renderer = await Task.detached(priority: .userInitiated) { ASSRenderer(content: body) }.value
+            guard let self, !Task.isCancelled, self.episode.number == episode else { return }
+            self.assRenderer = renderer
+        }
+    }
+
+    /// The subtitles' clock: where playback is (as the picture shows it), or where you're
+    /// scrubbing, less the subtitle timing.
+    func subtitleTime() -> Double {
+        let now = player.currentTime().seconds
+        return (isScrubbing ? scrubTime : (now.isFinite ? now : currentTime)) - subtitleDelay
     }
 
     /// The stream's own English subtitles (not forced ones), shown by the player itself.
