@@ -1,0 +1,19 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 640
+PlayResY: 360
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+YCbCr Matrix: None
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Sign,Liberation Sans,30,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,2,1,5,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:04.00,Sign,,0,0,0,,{\move(80,60,560,60)}Moving
+Dialogue: 0,0:00:00.00,0:00:04.00,Sign,,0,0,0,,{\pos(320,180)\fad(1000,1000)\fs36}Fading
+Dialogue: 0,0:00:00.00,0:00:04.00,Sign,,0,0,0,,{\pos(160,280)\t(0,4000,\frz360\fs50\c&H0000FF&)}Spinning
+Dialogue: 0,0:00:00.00,0:00:04.00,Sign,,0,0,0,,{\pos(480,280)\org(480,180)\frz30}Orbit
+Dialogue: 0,0:00:00.00,0:00:04.00,Sign,,0,0,0,,{\pos(480,130)\frx40\fry30\fs40\c&H40C0FF&}3D tilt

@@ -1,0 +1,11 @@
+[
+  {"script": "dialogue", "times": [1.0, 3.0, 5.0, 7.0]},
+  {"script": "signs", "times": [2.0]},
+  {"script": "motion", "times": [0.6, 2.0, 3.2]},
+  {"script": "karaoke", "times": [0.72, 1.92, 3.12]},
+  {"script": "drawing", "times": [1.0]},
+  {"script": "wrap", "times": [1.0, 3.0]},
+  {"script": "effects", "times": [1.0, 2.0]},
+  {"script": "layout", "times": [1.0]},
+  {"script": "box", "times": [1.0]}
+]

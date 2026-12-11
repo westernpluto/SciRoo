@@ -51,6 +51,11 @@ The source lists two apps:
   what they translate while dialogue stays on screen. WebVTT and SRT
   keep their italics, colours and placement. A timing control (Earlier/Later) fixes a file
   that's off from its video.
+- **Checked against libass.** `SciRooTests/Reference` holds scripts covering dialogue, signs,
+  motion, karaoke, drawings and clips, wrapping, effects, layout and boxes, with frames libass
+  drew of them (made by `scripts/ass_references.py`, in shared open-licence fonts). A test on the
+  phone draws the same frames with SciRoo's renderer and fails if they part (ink within two
+  pixels of libass's, colours close); the end-to-end run saves each pair side by side.
 - **Quality** picker (adaptive, 1080p, 720p, and so on), **subtitles** with an adjustable size,
   **AniSkip** "Skip Opening/Ending" buttons with optional auto-skip, autoplay of the next episode,
   **Picture in Picture**, and lock-screen controls.

@@ -1,0 +1,20 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 640
+PlayResY: 360
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+YCbCr Matrix: None
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Sign,Liberation Sans,30,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:04.00,Sign,,0,0,0,,{\an7\pos(40,40)\p1\c&H3399FF&\bord2}m 0 0 l 120 0 120 60 0 60{\p0}
+Dialogue: 0,0:00:00.00,0:00:04.00,Sign,,0,0,0,,{\an7\pos(200,40)\p1\c&H66FF66&\bord1}m 0 30 b 0 0 60 0 60 30 b 60 60 0 60 0 30{\p0}
+Dialogue: 0,0:00:00.00,0:00:04.00,Sign,,0,0,0,,{\an7\pos(300,40)\p2\c&HFF66CC&}m 0 0 l 200 0 100 160{\p0}
+Dialogue: 0,0:00:00.00,0:00:04.00,Sign,,0,0,0,,{\pos(320,220)\clip(240,190,400,250)\fs50\bord2}Clipped text here
+Dialogue: 0,0:00:00.00,0:00:04.00,Sign,,0,0,0,,{\pos(320,300)\iclip(m 280 270 l 360 270 360 330 280 330)\fs44\bord2}Inverse clipped
+Dialogue: 0,0:00:00.00,0:00:04.00,Sign,,0,0,0,,{\pos(540,110)\clip(m 490 60 l 590 60 540 170)\fs60\c&H00FFFF&}VVV

@@ -43,7 +43,7 @@ let package = Package(
             dependencies: ["SciRoo"],
             path: "SciRooTests",
             // these drive the app's UI and player (UIKit, AVFoundation) or the ASS renderer (CoreText): Xcode only
-            exclude: ["Live/LayoutSnapshotTests.swift", "Live/LivePlaybackTests.swift", "Device"],
+            exclude: ["Live/LayoutSnapshotTests.swift", "Live/LivePlaybackTests.swift", "Device", "Reference"],
             swiftSettings: settings
         ),
     ]

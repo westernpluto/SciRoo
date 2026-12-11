@@ -1,0 +1,20 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+YCbCr Matrix: None
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Sign,Liberation Sans,60,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:05.00,Sign,,0,0,0,,{\pos(480,300)\frz15\c&H2A2AE0&\fs90\b1\bord3}Ramen Shop
+Dialogue: 0,0:00:00.00,0:00:05.00,Sign,,0,0,0,,{\pos(1440,260)\fscx140\fscy80\fsp8\bord4\3c&H402010&\c&HF0F0F0&}WIDE SIGN
+Dialogue: 0,0:00:00.00,0:00:05.00,Sign,,0,0,0,,{\an7\pos(160,560)\fnLiberation Serif\fs64\blur4\bord2\c&HD0E8FF&}Blurred serif
+Dialogue: 0,0:00:00.00,0:00:05.00,Sign,,0,0,0,,{\an9\pos(1760,560)\be3\bord3\shad4\4a&H60&\c&H60FF60&}Edge blur
+Dialogue: 0,0:00:00.00,0:00:05.00,Sign,,0,0,0,,{\pos(960,880)\fax0.3\fs70\alpha&H40&\c&HFFFF00&\bord2}Slanted and see-through
+Dialogue: 0,0:00:00.00,0:00:05.00,Sign,,0,0,0,,{\pos(960,450)\fnLiberation Mono\fs54\c&H202020&\3c&HFFFFFF&\bord5}MONO 0123

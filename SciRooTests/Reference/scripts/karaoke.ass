@@ -1,0 +1,17 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 640
+PlayResY: 360
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+YCbCr Matrix: None
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Kara,Liberation Sans,30,&H0000C0FF,&H00FFFFFF,&H00602000,&H00000000,-1,0,0,0,100,100,0,0,1,2,0,8,20,20,20,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:06.00,Kara,,0,0,0,,{\k50}Ka{\k50}ra{\k50}o{\k50}ke {\k100}time
+Dialogue: 0,0:00:00.00,0:00:06.00,Kara,,0,0,0,,{\an2\kf80}swee{\kf80}ping {\kf120}syl{\kf120}la{\kf100}bles
+Dialogue: 0,0:00:00.00,0:00:06.00,Kara,,0,0,0,,{\an5\ko60}out{\ko60}line {\ko80}ka{\ko80}ra

@@ -1,0 +1,23 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 640
+PlayResY: 360
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+YCbCr Matrix: None
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Liberation Sans,24,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,2,1,2,40,40,18,1
+Style: Top,Liberation Sans,24,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,2,1,8,40,40,18,1
+Style: Italic,Liberation Sans,24,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,-1,0,0,100,100,0,0,1,2,1,2,40,40,18,1
+Style: Serif,Liberation Serif,26,&H00E0F0FF,&H000000FF,&H00301010,&H80000000,0,0,0,0,100,100,0,0,1,2.5,2,2,40,40,18,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,I never thought I'd see you here again, not after everything that happened last summer.
+Dialogue: 0,0:00:02.00,0:00:04.00,Default,,0,0,0,,Wait!\NDon't go yet.
+Dialogue: 0,0:00:02.00,0:00:04.00,Top,,0,0,0,,(The shop bell rings)
+Dialogue: 0,0:00:04.00,0:00:06.00,Italic,,0,0,0,,I {\i0}really{\i1} mean it, you know.
+Dialogue: 0,0:00:04.00,0:00:06.00,Default,,0,0,0,,Another line, pushed up above it
+Dialogue: 0,0:00:06.00,0:00:08.00,Serif,,0,0,0,,A softer serif look, {\b1}bold{\b0} and {\u1}underlined{\u0}.

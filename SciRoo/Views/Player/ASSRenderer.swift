@@ -100,12 +100,13 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
     /// The 3D camera's distance (canvas units), as VSFilter's.
     fileprivate static let cameraDistance = 20000.0
 
-    /// Reads the file (nil if it isn't ASS, or has no lines).
-    init?(content: String) {
+    /// Reads the file (nil if it isn't ASS, or has no lines), with `fonts` (font files) as if
+    /// it carried them too.
+    init?(content: String, fonts extra: [Data] = []) {
         guard let script = ASSScript(content), !script.events.isEmpty else { return nil }
         self.script = script
         items = script.events.map { ASSTags.items($0.text) }
-        fonts = ASSFontLibrary(embedded: script.fonts)
+        fonts = ASSFontLibrary(embedded: script.fonts + extra)
         // the styles' fonts found now (this runs off the main thread), not on the first frame
         for style in script.styles { _ = fonts.face(named: style.fontName, weight: style.weight, italic: style.italic) }
     }

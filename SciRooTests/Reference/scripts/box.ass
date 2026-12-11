@@ -1,0 +1,17 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 640
+PlayResY: 360
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+YCbCr Matrix: None
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Box,Liberation Sans,22,&H00FFFFFF,&H000000FF,&H80301010,&H00000000,0,0,0,0,100,100,0,0,3,4,2,2,30,30,20,1
+Style: Whole,Liberation Sans,22,&H00FFFFFF,&H000000FF,&H00000000,&HA0102030,0,0,0,0,100,100,0,0,4,4,0,8,30,30,20,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:02.00,Box,,0,0,0,,Boxed per run\Nwith a shadow behind
+Dialogue: 0,0:00:00.00,0:00:02.00,Whole,,0,0,0,,One box behind\Nthe whole line
