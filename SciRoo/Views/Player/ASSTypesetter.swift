@@ -136,7 +136,7 @@ nonisolated enum ASSTypesetter {
         }
         return Metrics(face: face, font: font,
                        scaleX: CGFloat(style.scaleX) * stretch, scaleY: CGFloat(style.scaleY),
-                       spacing: CGFloat(style.spacing), size: size, underline: style.underline, strikeOut: style.strikeOut,
+                       spacing: CGFloat(style.spacing) * stretch, size: size, underline: style.underline, strikeOut: style.strikeOut,
                        vertical: vertical,
                        baselineOffset: CGFloat(style.baselineOffset))
     }

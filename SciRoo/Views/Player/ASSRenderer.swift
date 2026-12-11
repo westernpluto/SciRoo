@@ -238,10 +238,9 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
         }
         let wrapWidth = (dialogue ? area.width : canvas.width) - line.marginL - line.marginR
         // the script's own pixel aspect (LayoutResX/Y), where it gives one
-        var stretch = 1.0
-        if let layoutX = script.layoutResX, let layoutY = script.layoutResY {
-            stretch = (scaleY / scaleX) * (layoutX / script.playResX) / (layoutY / script.playResY)
-        }
+        // letters keep their shape whatever the canvas's (as up, so across), unless the script
+        // says it was made for a picture of another shape (LayoutResX/Y)
+        let stretch = (scaleY / scaleX) * pixelAspect(mapping)
         let layoutKey = LayoutKey(segments: line.segments, wrapWidth: Int((wrapWidth * 4).rounded()), wrapStyle: line.wrapStyle,
                                   stretch: stretch)
         let block: ASSTypesetter.Block
@@ -299,6 +298,13 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
                       direction: direction, collides: collides, band: band)
     }
 
+    /// How much wider than tall a pixel of the script's own picture shows: 1, unless the
+    /// script was made for a picture of another shape than this one (LayoutResX/Y).
+    private func pixelAspect(_ mapping: Mapping) -> Double {
+        guard let layoutX = script.layoutResX, let layoutY = script.layoutResY else { return 1 }
+        return (mapping.pictureWidth / mapping.pictureHeight) / (layoutX / layoutY)
+    }
+
     /// What a line's drawing depends on now: the same key, the same masks.
     private func renderKey(_ placed: Placed, at seconds: Double, mapping: Mapping) -> RenderKey {
         let now = seconds - placed.event.start
@@ -324,8 +330,9 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
         let now = seconds - placed.event.start
         let scaleX = mapping.pictureWidth / script.playResX, scaleY = mapping.pictureHeight / script.playResY
         // outlines and shadows: with the canvas, or in the video's own pixels
-        let borderScaleX = script.scaledBorderAndShadow ? scaleX : mapping.pictureWidth / mapping.storageWidth
+        // (as letters do: as much across as up)
         let borderScaleY = script.scaledBorderAndShadow ? scaleY : mapping.pictureHeight / mapping.storageHeight
+        let borderScaleX = borderScaleY * pixelAspect(mapping)
         let edgeScale = mapping.pictureHeight / mapping.storageHeight
         let origin = line.origin ?? (placed.anchorX, placed.anchorY)
         let frameBounds = CGRect(x: 0, y: 0, width: mapping.frameWidth, height: mapping.frameHeight)
