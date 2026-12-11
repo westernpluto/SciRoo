@@ -53,6 +53,15 @@ struct DownloadTests {
         item.location = "Library/com.apple.UserManagedAssets.x/Frieren_3.movpkg"
         #expect(item.fileURL?.path().hasPrefix(NSHomeDirectory()) == true)
         #expect(item.fileURL?.lastPathComponent == "Frieren_3.movpkg")
+
+        // SciRoo's own HLS downloads: a folder of plain files in the downloads folder
+        item.kind = .stream
+        item.location = "\(item.streamFolder)/index.m3u8"
+        #expect(item.streamFolder == "frieren-481_3_sub.hls")
+        #expect(item.fileURL == DownloadPaths.folder.appending(path: "frieren-481_3_sub.hls/index.m3u8"))
+        item.state = .paused
+        let paused = try JSONDecoder().decode(DownloadItem.self, from: JSONEncoder().encode(item))
+        #expect(item.isPending && paused.state == .paused)
     }
 
     @Test func subtitlesLoadFromADownloadedFile() async throws {

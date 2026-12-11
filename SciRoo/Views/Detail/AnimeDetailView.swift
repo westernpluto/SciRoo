@@ -443,6 +443,9 @@ struct ShowPage: View {
             case .downloading?, .queued?:
                 // no live percentage in a menu: its ticks would redraw the menu while it's open
                 Label("Downloading…", systemImage: "arrow.down.circle.dotted")
+            case .paused?:
+                // tapping carries on
+                Label("Download Paused", systemImage: "pause.circle")
             default:
                 Label("Download", systemImage: "arrow.down.circle")
             }
@@ -451,7 +454,7 @@ struct ShowPage: View {
         .font(.headline)
         .buttonStyle(.glass)
         .controlSize(.large)
-        .disabled(item != nil && item?.state != .failed)
+        .disabled(item != nil && item?.state != .failed && item?.state != .paused)
     }
 
     /// The show's TVDB art, as soon as its MAL id is known (the episode guide, often fetched

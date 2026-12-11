@@ -1,11 +1,15 @@
-import AVFoundation
 import Foundation
 import Observation
 
-/// Downloads for watching offline. HLS streams (hianime, Miruro) go through AVFoundation's HLS
-/// downloader, MP4s (AnimeHeaven, AnimeGG) through a background URLSession, so both carry on when
-/// the app is in the background. Each download also saves the subtitles and the skip times, so
-/// an episode plays fully offline. A downloaded episode always plays from the file.
+/// Downloads for watching offline, one at a time in the order you asked for them (so the
+/// first finishes first, and a server isn't asked for several episodes at once).
+///
+/// HLS streams (hianime, Miruro) go through SciRoo's own downloader (`HLSDownloader`), which
+/// paces itself to what the server allows and saves plain files; MP4s (AnimeHeaven, AnimeGG)
+/// through a background URLSession. Both carry on where they stopped after a pause, a lost
+/// connection or a relaunch, and iOS is asked to let them finish in the background
+/// (`DownloadBackground`). Each download also saves the subtitles and the skip times, so an
+/// episode plays fully offline. A downloaded episode always plays from the download.
 @Observable
 final class DownloadStore {
     static let shared = DownloadStore()
@@ -15,26 +19,57 @@ final class DownloadStore {
     /// (every second) redraw only the progress bars, not every view and open menu that reads
     /// a download's state.
     private(set) var liveProgress: [String: Double] = [:]
-    @ObservationIgnored private let engine = DownloadEngine()
+    /// How the download under way is going: its size, its speed, what it's waiting for.
+    private(set) var liveDetail: [String: LiveDetail] = [:]
+
+    nonisolated struct LiveDetail: Equatable, Sendable {
+        var bytes: Int64 = 0
+        /// What it'll likely come to.
+        var total: Int64?
+        /// Bytes a second, lately.
+        var rate: Double?
+        var status: String?
+    }
+
+    @ObservationIgnored private let files = DownloadEngine()
+    @ObservationIgnored private let streams = HLSDownloader()
+    @ObservationIgnored let background = DownloadBackground()
     @ObservationIgnored private var poller: Task<Void, Never>?
     /// A file download's other mirrors, still to try (in memory only: after a relaunch an
     /// interrupted download is started again from the top).
     @ObservationIgnored private var mirrors: [String: [(url: URL, headers: [String: String])]] = [:]
+    /// The address a file download is fetching, for a retry.
+    @ObservationIgnored private var current: [String: (url: URL, headers: [String: String])] = [:]
+    /// Tries of a file download's current address.
+    @ObservationIgnored private var tries: [String: Int] = [:]
+    /// What a paused file download had (to carry on rather than start over).
+    @ObservationIgnored private var resumeData: [String: Data] = [:]
+    @ObservationIgnored private var fileSpeed: [String: DownloadSpeed] = [:]
+    @ObservationIgnored private var lastBytes: [String: Int64] = [:]
     /// When each file download last moved: one that sits still is moved to the next mirror.
     @ObservationIgnored private var lastMoved: [String: (progress: Double, date: Date)] = [:]
+    /// iOS ended SciRoo's time in the background: the stream downloads wait for it to be open.
+    @ObservationIgnored private var heldInBackground = false
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+
     /// How long a file download may sit still before the next mirror is tried.
     static let stallLimit: TimeInterval = 30
-    @ObservationIgnored private var saveTask: Task<Void, Never>?
 
     init() {
         if let data = try? Data(contentsOf: DownloadPaths.catalog),
            let saved = try? JSONDecoder().decode([DownloadItem].self, from: data) {
             items = Dictionary(saved.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         }
-        engine.onEvent = { id, event in
+        files.onEvent = { id, event in
             Task { @MainActor in DownloadStore.shared.handle(id, event) }
         }
-        engine.restore { live in
+        streams.onOutcome = { [weak self] id, outcome in self?.handle(id, outcome) }
+        background.onExpire = { [weak self] in self?.holdInBackground() }
+        background.onForeground = { [weak self] in self?.carryOnInForeground() }
+        background.onBackground = { [weak self] in
+            if self?.items.values.contains(where: { $0.state == .downloading }) == true { self?.background.holdOn() }
+        }
+        files.restore { live in
             Task { @MainActor in DownloadStore.shared.reconcile(live) }
         }
     }
@@ -58,13 +93,23 @@ final class DownloadStore {
 
     var totalBytes: Int64 { items.values.reduce(0) { $0 + $1.bytes } }
 
-    /// The episode as a local stream, if it's downloaded (and still on disk).
     /// How far a download has got: its live progress while it's under way.
     func progress(of item: DownloadItem) -> Double {
         liveProgress[item.id] ?? item.progress
     }
 
-    func localStream(for anime: Anime, episode: Episode, mode: AudioMode) -> (info: StreamInfo, skips: [AniSkip.Interval])? {
+    /// Where it stands in the queue (1: next), while it waits.
+    func place(of item: DownloadItem) -> Int? {
+        guard item.state == .queued else { return nil }
+        return queue.firstIndex { $0.id == item.id }.map { $0 + 1 }
+    }
+
+    private var queue: [DownloadItem] {
+        items.values.filter { $0.state == .queued }.sorted { $0.added < $1.added }
+    }
+
+    /// The episode as a local stream, if it's downloaded (and still on disk).
+    func localStream(for anime: Anime, episode: Episode, mode: AudioMode) async -> (info: StreamInfo, skips: [AniSkip.Interval])? {
         guard let item = item(anime, episode, mode), item.state == .finished, let url = item.fileURL else { return nil }
         guard FileManager.default.fileExists(atPath: url.path()) else {
             items[item.id]?.state = .failed
@@ -72,73 +117,172 @@ final class DownloadStore {
             scheduleSave()
             return nil
         }
+        var master = url
+        if item.kind == .stream {
+            // AVPlayer opens HLS over HTTP only: the download's served on the phone's loopback
+            guard let location = item.location, let served = await LocalStreamServer.shared.url(for: location) else { return nil }
+            master = served
+        }
         let subtitles = item.subtitleURL.flatMap { FileManager.default.fileExists(atPath: $0.path()) ? $0 : nil }
             .map { [SubtitleTrack(label: "English", url: $0, isDefault: true)] } ?? []
-        let info = StreamInfo(master: url, variants: [], referer: "", subtitles: subtitles,
+        var info = StreamInfo(master: master, variants: [], referer: "", subtitles: subtitles,
                               malID: anime.malID, source: item.source, server: "Downloaded")
+        info.offline = true
         return (info, item.skips)
     }
 
     // MARK: Changing
 
+    /// Downloads it (after any downloads before it), or tries again one that failed, carrying
+    /// on from where it got to.
     func download(_ episode: Episode, of anime: Anime, mode: AudioMode) {
         let id = DownloadItem.id(anime, episode.number, mode)
-        if let existing = items[id], existing.state != .failed { return }
-        items[id] = DownloadItem(id: id, anime: anime, episode: episode, mode: mode, source: episode.source)
+        if let existing = items[id] {
+            switch existing.state {
+            case .failed, .paused:
+                items[id]?.state = .queued
+                items[id]?.message = nil
+            case .queued, .downloading, .finished:
+                return
+            }
+        } else {
+            items[id] = DownloadItem(id: id, anime: anime, episode: episode, mode: mode, source: episode.source)
+        }
         scheduleSave()
-        Task { await start(id: id, episode: episode, anime: anime, mode: mode) }
+        askToFinishInBackground()
+        pump()
+    }
+
+    /// Stops it, keeping what's done; `resume` carries on from there.
+    func pause(_ id: String) {
+        guard let item = items[id], item.state == .downloading || item.state == .queued else { return }
+        if item.state == .downloading {
+            streams.pause(id)
+            if item.kind == .file {
+                files.pause(id) { data in
+                    Task { @MainActor in DownloadStore.shared.resumeData[id] = data }
+                }
+            }
+        }
+        items[id]?.state = .paused
+        items[id]?.progress = progress(of: item)
+        liveDetail[id] = nil
+        scheduleSave()
+        pump()
+    }
+
+    func resume(_ id: String) {
+        guard items[id]?.state == .paused else { return }
+        items[id]?.state = .queued
+        scheduleSave()
+        askToFinishInBackground()
+        pump()
     }
 
     func remove(_ id: String) {
         guard let item = items.removeValue(forKey: id) else { return }
         liveProgress[id] = nil
-        engine.cancel(id)
-        for url in [item.fileURL, item.subtitleURL].compactMap({ $0 }) {
+        liveDetail[id] = nil
+        files.cancel(id)
+        streams.cancel(id)
+        forget(id)
+        var leftovers = [item.subtitleURL, DownloadPaths.folder.appending(path: item.streamFolder)]
+        if item.kind != .stream { leftovers.append(item.fileURL) }
+        for url in leftovers.compactMap({ $0 }) {
             try? FileManager.default.removeItem(at: url)
         }
         scheduleSave()
+        pump()
     }
 
     func removeAll() {
         for id in Array(items.keys) { remove(id) }
     }
 
-    private func start(id: String, episode: Episode, anime: Anime, mode: AudioMode) async {
+    // MARK: The queue
+
+    /// Starts the next waiting download when none is under way.
+    private func pump() {
+        defer { finishBackgroundIfIdle() }
+        guard !heldInBackground, !items.values.contains(where: { $0.state == .downloading }),
+              let next = queue.first
+        else { return }
+        items[next.id]?.state = .downloading
+        items[next.id]?.message = nil
+        liveDetail[next.id] = LiveDetail(status: "Starting…")
+        scheduleSave()
+        startPolling()
+        Task { await start(next.id) }
+    }
+
+    private func start(_ id: String) async {
+        guard let item = items[id] else { return }
+        let preferred = UserDefaults.standard.integer(forKey: Prefs.preferredQuality)
+        let (episode, anime, mode) = (item.episode, item.anime, item.mode)
+        let refresh: HLSDownloader.Refresh = { try await Catalog.stream(for: episode, of: anime, mode: mode, fresh: true) }
+
+        // a stream download started before carries on from its saved plan, without asking again
+        let saved = DownloadPaths.folder.appending(path: item.streamFolder).appending(path: "job.json")
+        if item.kind == .stream, FileManager.default.fileExists(atPath: saved.path()) {
+            streams.start(id: id, folder: item.streamFolder, info: nil, mode: mode, preferredHeight: preferred, refresh: refresh)
+            await saveExtras(id, info: nil)
+            return
+        }
+        if item.kind == .file, let data = resumeData.removeValue(forKey: id) {
+            files.resume(id: id, data: data)
+            return
+        }
         do {
             let info = try await Catalog.stream(for: episode, of: anime, mode: mode, fresh: true)
-            guard items[id] != nil else { return } // removed meanwhile
-            let hls = DownloadPlan.isHLS(info)
-            let preferred = UserDefaults.standard.integer(forKey: Prefs.preferredQuality)
-            let variant = DownloadPlan.variant(info.variants, preferred: preferred)
-            items[id]?.kind = hls ? .hls : .file
+            guard items[id]?.state == .downloading else { return } // paused or removed meanwhile
             items[id]?.source = info.source
-            items[id]?.state = .downloading
-            items[id]?.message = nil
-            if hls {
-                engine.startHLS(id: id, url: info.master, headers: info.httpHeaders,
-                                title: "\(anime.title) – Episode \(episode.number)",
-                                peakBitRate: preferred > 0 ? variant?.bandwidth : nil, mode: mode)
+            if DownloadPlan.isHLS(info) {
+                items[id]?.kind = .stream
+                streams.start(id: id, folder: item.streamFolder, info: info, mode: mode, preferredHeight: preferred, refresh: refresh)
             } else {
-                engine.startFile(id: id, url: variant?.url ?? info.master, headers: info.httpHeaders)
+                items[id]?.kind = .file
+                let variant = DownloadPlan.variant(info.variants, preferred: preferred)
+                let address = (url: variant?.url ?? info.master, headers: info.httpHeaders)
+                current[id] = address
+                tries[id] = 0
                 mirrors[id] = info.fallbacks.map { (url: $0.variants.first?.url ?? $0.master, headers: $0.httpHeaders) }
                 lastMoved[id] = (0, .now)
+                files.startFile(id: id, url: address.url, headers: address.headers)
             }
             scheduleSave()
-            startPolling()
-
-            // subtitles and skip times now, so the episode plays fully offline
-            async let subtitle = Self.saveSubtitle(info, id: id)
-            async let skips = Self.skipTimes(info: info, anime: anime, episode: episode)
-            let (subtitleFile, intervals) = await (subtitle, skips)
-            items[id]?.subtitleFile = subtitleFile
-            items[id]?.skips = intervals
-            scheduleSave()
+            await saveExtras(id, info: info)
         } catch {
-            guard items[id] != nil else { return }
-            items[id]?.state = .failed
-            items[id]?.message = ProviderError(error).localizedDescription
-            scheduleSave()
+            guard items[id]?.state == .downloading else { return }
+            finish(id, failure: ProviderError(error).localizedDescription)
         }
+    }
+
+    /// Subtitles and skip times, so the episode plays fully offline (once).
+    private func saveExtras(_ id: String, info: StreamInfo?) async {
+        guard let item = items[id], item.subtitleFile == nil || item.skips.isEmpty else { return }
+        var stream = info
+        if stream == nil { stream = try? await Catalog.stream(for: item.episode, of: item.anime, mode: item.mode) }
+        guard let stream else { return }
+        async let subtitle = Self.subtitle(item.subtitleFile, info: stream, id: id)
+        async let skips = Self.skipTimes(item.skips, info: stream, anime: item.anime, episode: item.episode)
+        let (subtitleFile, intervals) = await (subtitle, skips)
+        guard items[id] != nil else { return }
+        items[id]?.subtitleFile = subtitleFile
+        items[id]?.skips = intervals
+        scheduleSave()
+    }
+
+    /// The saved subtitles' file, saving them if they aren't yet.
+    @concurrent
+    private static func subtitle(_ saved: String?, info: StreamInfo, id: String) async -> String? {
+        if let saved { return saved }
+        return await saveSubtitle(info, id: id)
+    }
+
+    @concurrent
+    private static func skipTimes(_ saved: [AniSkip.Interval], info: StreamInfo, anime: Anime, episode: Episode) async -> [AniSkip.Interval] {
+        if !saved.isEmpty { return saved }
+        return await skipTimes(info: info, anime: anime, episode: episode)
     }
 
     /// The subtitles the player would show (see `Subtitles`), saved as they came.
@@ -167,27 +311,85 @@ final class DownloadStore {
         return await AniSkip.intervals(malID: malID, episode: number)
     }
 
-    // MARK: Engine events
+    // MARK: How they end
+
+    private func handle(_ id: String, _ outcome: HLSDownloader.Outcome) {
+        guard items[id]?.state == .downloading else { return }
+        switch outcome {
+        case .finished(let location, let bytes): finish(id, location: location, bytes: bytes)
+        case .failed(let message): finish(id, failure: message)
+        }
+    }
 
     private func handle(_ id: String, _ event: DownloadEngine.Event) {
-        guard items[id] != nil else { return }
+        guard items[id]?.state == .downloading else { return }
         switch event {
         case .finished(let location, let bytes):
-            mirrors[id] = nil
-            lastMoved[id] = nil
-            items[id]?.location = location
-            items[id]?.bytes = bytes
-            items[id]?.progress = 1
-            liveProgress[id] = nil
-            items[id]?.state = .finished
-            items[id]?.message = nil
-        case .failed(let message):
-            if tryNextMirror(id) { break }
-            liveProgress[id] = nil
-            items[id]?.state = .failed
-            items[id]?.message = message
+            finish(id, location: location, bytes: bytes)
+        case .failed(let message, let details):
+            let attempt = (tries[id] ?? 0) + 1
+            tries[id] = attempt
+            switch DownloadRetry.verdict(status: details.status, error: details.error, retryAfter: details.retryAfter,
+                                         attempt: attempt, jitter: .random(in: 0...1)) {
+            case .retry(let after, let slowDown):
+                liveDetail[id]?.status = slowDown ? "The server asked to slow down: carrying on in \(Int(after.rounded(.up))) s"
+                                                  : "Connection trouble: trying again…"
+                retryFile(id, after: after, resumeData: details.resumeData)
+            case .offline:
+                liveDetail[id]?.status = "Waiting for the network…"
+                tries[id] = attempt - 1
+                retryFile(id, after: 3, resumeData: details.resumeData)
+            case .done, .refresh, .fail:
+                if tryNextMirror(id) { return }
+                finish(id, failure: message)
+            }
         }
+    }
+
+    private func retryFile(_ id: String, after seconds: TimeInterval, resumeData: Data?) {
+        Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let item = items[id], item.state == .downloading, let address = current[id] else { return }
+            lastMoved[id] = (progress(of: item), .now)
+            if let resumeData {
+                files.resume(id: id, data: resumeData)
+            } else {
+                files.startFile(id: id, url: address.url, headers: address.headers)
+            }
+        }
+    }
+
+    private func finish(_ id: String, location: String, bytes: Int64) {
+        forget(id)
+        items[id]?.location = location
+        items[id]?.bytes = bytes
+        items[id]?.progress = 1
+        items[id]?.state = .finished
+        items[id]?.message = nil
+        liveProgress[id] = nil
+        liveDetail[id] = nil
         scheduleSave()
+        pump()
+    }
+
+    private func finish(_ id: String, failure message: String) {
+        forget(id)
+        if let item = items[id] { items[id]?.progress = progress(of: item) }
+        items[id]?.state = .failed
+        items[id]?.message = message
+        liveProgress[id] = nil
+        liveDetail[id] = nil
+        scheduleSave()
+        pump()
+    }
+
+    private func forget(_ id: String) {
+        mirrors[id] = nil
+        current[id] = nil
+        tries[id] = nil
+        lastMoved[id] = nil
+        fileSpeed[id] = nil
+        lastBytes[id] = nil
     }
 
     /// Moves a file download that failed or stalled to its next mirror. False when there's none.
@@ -195,26 +397,67 @@ final class DownloadStore {
         guard items[id]?.kind == .file, var remaining = mirrors[id], !remaining.isEmpty else { return false }
         let next = remaining.removeFirst()
         mirrors[id] = remaining
-        engine.cancel(id)
-        engine.startFile(id: id, url: next.url, headers: next.headers)
+        current[id] = next
+        tries[id] = 0
+        files.cancel(id)
+        files.startFile(id: id, url: next.url, headers: next.headers)
         items[id]?.progress = 0
         liveProgress[id] = 0
-        items[id]?.state = .downloading
+        liveDetail[id] = LiveDetail(status: "Trying another server…")
         items[id]?.message = nil
         lastMoved[id] = (0, .now)
         startPolling()
         return true
     }
 
-    /// After launch: downloads that were running but have no task any more were interrupted.
+    // MARK: Launch, background and foreground
+
+    /// After launch: downloads that were under way carry on (an MP4 still downloading in the
+    /// background keeps going; the rest start again from what they'd saved).
     private func reconcile(_ live: Set<String>) {
-        for (id, item) in items where (item.state == .downloading || item.state == .queued) && !live.contains(id) {
-            items[id]?.state = .failed
-            items[id]?.message = "Interrupted. Download it again to retry."
+        for (id, item) in items where item.state == .downloading && !(item.kind == .file && live.contains(id)) && !streams.isRunning(id) {
+            items[id]?.state = .queued
         }
         if !live.isEmpty { startPolling() }
         scheduleSave()
+        askToFinishInBackground()
+        pump()
     }
+
+    private func askToFinishInBackground() {
+        let pending = items.values.filter { $0.state == .queued || $0.state == .downloading }
+        guard !pending.isEmpty else { return }
+        background.begin(title: pending.count == 1 ? "Downloading an episode" : "Downloading \(pending.count) episodes",
+                         subtitle: pending.sorted { $0.added < $1.added }.first.map { "\($0.anime.title) · Episode \($0.episode.number)" } ?? "")
+    }
+
+    private func finishBackgroundIfIdle() {
+        if !items.values.contains(where: { $0.state == .queued || $0.state == .downloading }) { background.end() }
+    }
+
+    /// iOS ended SciRoo's time in the background: stream downloads pause until it's open again
+    /// (an MP4 keeps going in its background session).
+    private func holdInBackground() {
+        heldInBackground = true
+        streams.pauseAll()
+        for (id, item) in items where item.state == .downloading && item.kind != .file {
+            liveDetail[id]?.status = "Paused in the background: carries on when you open SciRoo"
+        }
+    }
+
+    private func carryOnInForeground() {
+        guard heldInBackground else { return }
+        heldInBackground = false
+        for (id, item) in items where item.state == .downloading && item.kind != .file && !streams.isRunning(id) {
+            liveDetail[id]?.status = "Carrying on…"
+            Task { await start(id) }
+        }
+        askToFinishInBackground()
+        startPolling()
+        pump()
+    }
+
+    // MARK: Progress
 
     private func startPolling() {
         guard poller == nil else { return }
@@ -222,19 +465,47 @@ final class DownloadStore {
             while let self, !Task.isCancelled {
                 let active = self.items.values.filter { $0.state == .downloading }
                 if active.isEmpty { break }
-                for item in active {
-                    if let fraction = self.engine.progress(item.id), fraction != self.progress(of: item) {
-                        self.liveProgress[item.id] = fraction
-                        self.lastMoved[item.id] = (fraction, .now)
-                    } else if let moved = self.lastMoved[item.id], Date.now.timeIntervalSince(moved.date) > Self.stallLimit,
-                              self.tryNextMirror(item.id) {
-                        self.scheduleSave()
-                    }
-                }
+                for item in active { self.poll(item) }
+                self.reportToBackground()
                 try? await Task.sleep(for: .seconds(1))
             }
             self?.poller = nil
         }
+    }
+
+    private func poll(_ item: DownloadItem) {
+        let id = item.id
+        if let snapshot = streams.snapshot(id) {
+            if snapshot.fraction != liveProgress[id] { liveProgress[id] = snapshot.fraction }
+            let detail = LiveDetail(bytes: snapshot.bytes, total: snapshot.estimate, rate: snapshot.rate, status: snapshot.status)
+            if detail != liveDetail[id] { liveDetail[id] = detail }
+            return
+        }
+        guard item.kind == .file, let transfer = files.progress(id) else { return }
+        var speed = fileSpeed[id] ?? DownloadSpeed()
+        let previous = lastBytes[id] ?? transfer.received
+        if transfer.received >= previous { speed.add(transfer.received - previous) }
+        fileSpeed[id] = speed
+        lastBytes[id] = transfer.received
+        let detail = LiveDetail(bytes: transfer.received, total: transfer.expected > 0 ? transfer.expected : nil,
+                                rate: speed.rate(), status: transfer.received == 0 ? liveDetail[id]?.status : nil)
+        if detail != liveDetail[id] { liveDetail[id] = detail }
+        if transfer.fraction != progress(of: item) {
+            liveProgress[id] = transfer.fraction
+            lastMoved[id] = (transfer.fraction, .now)
+        } else if let moved = lastMoved[id], Date.now.timeIntervalSince(moved.date) > Self.stallLimit, tryNextMirror(id) {
+            scheduleSave()
+        }
+    }
+
+    /// The queue's progress, for iOS's display of the background task.
+    private func reportToBackground() {
+        let pending = items.values.filter { $0.state == .queued || $0.state == .downloading }
+        guard !pending.isEmpty else { return }
+        let fraction = pending.reduce(0) { $0 + progress(of: $1) } / Double(pending.count)
+        let active = pending.first { $0.state == .downloading }
+        let subtitle = active.map { "Episode \($0.episode.number) · \(Int(progress(of: $0) * 100))%" } ?? "Waiting…"
+        background.update(fraction: fraction, subtitle: pending.count > 1 ? "\(subtitle) · \(pending.count - 1) more" : subtitle)
     }
 
     private func scheduleSave() {
@@ -262,139 +533,107 @@ final class DownloadStore {
     }
 }
 
-/// The two background sessions and their delegate. Delegate callbacks arrive on a private queue;
-/// results are handed to the store on the main actor. A finished MP4 is moved out of the
+/// MP4 downloads, in a background URLSession (they carry on while SciRoo's suspended, and
+/// iOS relaunches it to hand them over). Delegate callbacks arrive on a private queue;
+/// results are handed to the store on the main actor. A finished file is moved out of the
 /// temporary location inside the callback, as URLSession requires.
-nonisolated final class DownloadEngine: NSObject, AVAssetDownloadDelegate, URLSessionDownloadDelegate, @unchecked Sendable {
+nonisolated final class DownloadEngine: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    static let filesSessionIdentifier = (Bundle.main.bundleIdentifier ?? "dev.sciroo.SciRoo") + ".downloads.files"
+
+    /// Why a download didn't come, to decide whether to try again.
+    struct Failure: Sendable {
+        var status: Int?
+        var error: URLError.Code?
+        var retryAfter: String?
+        /// What came so far, to carry on from.
+        var resumeData: Data?
+    }
+
     enum Event: Sendable {
         case finished(location: String, bytes: Int64)
-        case failed(String)
+        case failed(String, Failure)
     }
 
     var onEvent: (@Sendable (String, Event) -> Void)?
 
     private let lock = NSLock()
-    private var tasks: [String: URLSessionTask] = [:]
-    /// Cancelled before their task started (an HLS download reads its tracks first).
-    private var cancelledBeforeStart: Set<String> = []
-    private var hlsLocations: [String: URL] = [:]
-    private var fileResults: [String: Result<String, DownloadError>] = [:]
-    private var hlsSession: AVAssetDownloadURLSession!
-    private var fileSession: URLSession!
+    private var tasks: [String: URLSessionDownloadTask] = [:]
+    private var results: [String: Result<String, FileError>] = [:]
+    private var session: URLSession!
 
-    struct DownloadError: Error { let message: String }
+    struct FileError: Error {
+        let message: String
+        var status: Int?
+        var retryAfter: String?
+    }
 
     override init() {
         super.init()
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
-        let bundle = Bundle.main.bundleIdentifier ?? "dev.sciroo.SciRoo"
-        hlsSession = AVAssetDownloadURLSession(configuration: .background(withIdentifier: "\(bundle).downloads.hls"),
-                                               assetDownloadDelegate: self, delegateQueue: queue)
-        let files = URLSessionConfiguration.background(withIdentifier: "\(bundle).downloads.files")
-        files.sessionSendsLaunchEvents = true
-        fileSession = URLSession(configuration: files, delegate: self, delegateQueue: queue)
-    }
-
-    /// An HLS download keeps one audio track: the mode's (the Japanese for Sub, the English for
-    /// Dub), not whichever the stream marks as its default (see `AudioLanguage`).
-    func startHLS(id: String, url: URL, headers: [String: String], title: String, peakBitRate: Int?, mode: AudioMode) {
-        let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers,
-                                                   AVURLAssetHTTPUserAgentKey: SafariHTTPClient.userAgent])
-        lock.withLock { _ = cancelledBeforeStart.remove(id) }
-        Task {
-            let configuration = AVAssetDownloadConfiguration(asset: asset, title: title)
-            if let peakBitRate, peakBitRate > 0 {
-                configuration.primaryContentConfiguration.variantQualifiers = [
-                    AVAssetVariantQualifier(predicate: NSPredicate(format: "peakBitRate <= %@", NSNumber(value: peakBitRate))),
-                ]
-            }
-            if let selection = await Self.audioSelection(of: asset, for: mode) {
-                configuration.primaryContentConfiguration.mediaSelections = [selection]
-            }
-            // cancelled while its tracks were being read
-            guard !lock.withLock({ cancelledBeforeStart.remove(id) != nil }) else { return }
-            register(hlsSession.makeAssetDownloadTask(downloadConfiguration: configuration), id: id)
-        }
-    }
-
-    /// The asset's media selection with the mode's audio track, when it has more than one.
-    private static func audioSelection(of asset: AVURLAsset, for mode: AudioMode) async -> AVMediaSelection? {
-        guard let group = try? await asset.loadMediaSelectionGroup(for: .audible), group.options.count > 1 else { return nil }
-        let tracks = group.options.map { option in
-            AudioLanguage.Track(language: option.extendedLanguageTag ?? option.locale?.identifier, name: option.displayName)
-        }
-        guard let index = AudioLanguage.pick(tracks, for: mode),
-              let preferred = try? await asset.load(.preferredMediaSelection),
-              let selection = preferred.mutableCopy() as? AVMutableMediaSelection
-        else { return nil }
-        selection.select(group.options[index], in: group)
-        return selection
+        let configuration = URLSessionConfiguration.background(withIdentifier: Self.filesSessionIdentifier)
+        configuration.sessionSendsLaunchEvents = true
+        session = URLSession(configuration: configuration, delegate: self, delegateQueue: queue)
     }
 
     func startFile(id: String, url: URL, headers: [String: String]) {
         var request = URLRequest(url: url)
         request.setValue(SafariHTTPClient.userAgent, forHTTPHeaderField: "User-Agent")
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
-        register(fileSession.downloadTask(with: request), id: id)
+        register(session.downloadTask(with: request), id: id)
     }
 
-    private func register(_ task: URLSessionTask, id: String) {
+    /// Carries on from what an earlier try fetched.
+    func resume(id: String, data: Data) {
+        register(session.downloadTask(withResumeData: data), id: id)
+    }
+
+    private func register(_ task: URLSessionDownloadTask, id: String) {
         task.taskDescription = id
-        lock.withLock { tasks[id] = task }
+        let previous = lock.withLock {
+            defer { tasks[id] = task }
+            return tasks[id]
+        }
+        previous?.cancel()
         task.resume()
     }
 
     func cancel(_ id: String) {
-        let task = lock.withLock {
-            let task = tasks.removeValue(forKey: id)
-            if task == nil { cancelledBeforeStart.insert(id) }
-            return task
+        lock.withLock { tasks.removeValue(forKey: id) }?.cancel()
+    }
+
+    /// Stops it, handing back what's needed to carry on.
+    func pause(_ id: String, completion: @escaping @Sendable (Data?) -> Void) {
+        guard let task = lock.withLock({ tasks.removeValue(forKey: id) }) else { return completion(nil) }
+        task.cancel(byProducingResumeData: completion)
+    }
+
+    func progress(_ id: String) -> (fraction: Double, received: Int64, expected: Int64)? {
+        lock.withLock {
+            tasks[id].map { ($0.progress.fractionCompleted, $0.countOfBytesReceived, $0.countOfBytesExpectedToReceive) }
         }
-        task?.cancel()
     }
 
-    func progress(_ id: String) -> Double? {
-        lock.withLock { tasks[id]?.progress.fractionCompleted }
-    }
-
-    /// Re-attaches to downloads still running (the sessions outlive the app), and reports their ids.
+    /// Re-attaches to downloads still running (the session outlives the app), and reports their ids.
     func restore(_ completion: @escaping @Sendable (Set<String>) -> Void) {
-        let group = DispatchGroup()
-        let found = LiveIDs()
-        let sessions: [URLSession] = [hlsSession, fileSession]
-        for session in sessions {
-            group.enter()
-            session.getAllTasks { [weak self] running in
-                for task in running where task.state == .running || task.state == .suspended {
-                    guard let id = task.taskDescription else { continue }
-                    self?.lock.withLock { self?.tasks[id] = task }
-                    found.insert(id)
-                }
-                group.leave()
+        session.getAllTasks { [weak self] running in
+            var found = Set<String>()
+            for case let task as URLSessionDownloadTask in running where task.state == .running || task.state == .suspended {
+                guard let id = task.taskDescription else { continue }
+                self?.lock.withLock { self?.tasks[id] = task }
+                found.insert(id)
             }
+            completion(found)
         }
-        group.notify(queue: .global()) { completion(found.all) }
-    }
-
-    // MARK: AVAssetDownloadDelegate
-
-    func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask, willDownloadTo location: URL) {
-        guard let id = assetDownloadTask.taskDescription else { return }
-        lock.withLock { hlsLocations[id] = location }
-    }
-
-    func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask, didFinishDownloadingTo location: URL) {
-        guard let id = assetDownloadTask.taskDescription else { return }
-        lock.withLock { hlsLocations[id] = location }
     }
 
     // MARK: URLSessionDownloadDelegate
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         guard let id = downloadTask.taskDescription else { return }
-        let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 200
-        let result: Result<String, DownloadError>
+        let response = downloadTask.response as? HTTPURLResponse
+        let status = response?.statusCode ?? 200
+        let result: Result<String, FileError>
         if (200..<300).contains(status) {
             let name = DownloadPaths.fileName(for: id, extension: "mp4")
             let destination = DownloadPaths.folder.appending(path: name)
@@ -404,46 +643,36 @@ nonisolated final class DownloadEngine: NSObject, AVAssetDownloadDelegate, URLSe
                 try FileManager.default.moveItem(at: location, to: destination)
                 result = .success(name)
             } catch {
-                result = .failure(DownloadError(message: error.localizedDescription))
+                result = .failure(FileError(message: error.localizedDescription))
             }
         } else {
-            result = .failure(DownloadError(message: "The server answered HTTP \(status)."))
+            result = .failure(FileError(message: "The server answered HTTP \(status).", status: status,
+                                        retryAfter: response?.value(forHTTPHeaderField: "Retry-After")))
         }
-        lock.withLock { fileResults[id] = result }
+        lock.withLock { results[id] = result }
     }
-
-    // MARK: Completion (both sessions)
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
         guard let id = task.taskDescription else { return }
-        if let error, (error as? URLError)?.code == .cancelled { return } // removed, or moved to another mirror
-        let (location, fileResult) = lock.withLock { () -> (URL?, Result<String, DownloadError>?) in
+        let code = (error as? URLError)?.code
+        // removed, paused or moved to another mirror
+        if code == .cancelled { return }
+        let result = lock.withLock { () -> Result<String, FileError>? in
             if tasks[id] === task { tasks[id] = nil }
-            return (hlsLocations.removeValue(forKey: id), fileResults.removeValue(forKey: id))
+            return results.removeValue(forKey: id)
         }
         if let error {
-            onEvent?(id, .failed(error.localizedDescription))
+            let resumeData = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data
+            onEvent?(id, .failed(error.localizedDescription, Failure(status: nil, error: code ?? .unknown, resumeData: resumeData)))
             return
         }
-        if task is AVAssetDownloadTask {
-            guard let location else {
-                onEvent?(id, .failed("The download didn't produce a file."))
-                return
-            }
-            let home = NSHomeDirectory()
-            let path = location.path()
-            let relative = path.hasPrefix(home) ? String(path.dropFirst(home.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                                                : location.relativePath
-            onEvent?(id, .finished(location: relative, bytes: DownloadPaths.size(of: location)))
-        } else {
-            switch fileResult {
-            case .success(let name)?:
-                onEvent?(id, .finished(location: name, bytes: DownloadPaths.size(of: DownloadPaths.folder.appending(path: name))))
-            case .failure(let failure)?:
-                onEvent?(id, .failed(failure.message))
-            case nil:
-                onEvent?(id, .failed("The download didn't produce a file."))
-            }
+        switch result {
+        case .success(let name)?:
+            onEvent?(id, .finished(location: name, bytes: DownloadPaths.size(of: DownloadPaths.folder.appending(path: name))))
+        case .failure(let failure)?:
+            onEvent?(id, .failed(failure.message, Failure(status: failure.status, retryAfter: failure.retryAfter)))
+        case nil:
+            onEvent?(id, .failed("The download didn't produce a file.", Failure(status: nil, error: .zeroByteResource)))
         }
     }
 
@@ -451,12 +680,4 @@ nonisolated final class DownloadEngine: NSObject, AVAssetDownloadDelegate, URLSe
         let identifier = session.configuration.identifier
         Task { @MainActor in AppDelegate.finishBackgroundEvents(identifier) }
     }
-}
-
-/// Ids collected from the sessions' task lists (filled on their queues).
-nonisolated private final class LiveIDs: @unchecked Sendable {
-    private let lock = NSLock()
-    private var ids = Set<String>()
-    func insert(_ id: String) { _ = lock.withLock { ids.insert(id) } }
-    var all: Set<String> { lock.withLock { ids } }
 }

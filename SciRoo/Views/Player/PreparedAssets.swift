@@ -19,7 +19,7 @@ enum PreparedAssets {
 
     /// Loads the stream's playlist now, for the player to pick up later.
     static func prepare(_ info: StreamInfo) async {
-        guard !info.master.isFileURL else { return }
+        guard !info.isOffline else { return }
         if let kept = assets[info.master], Date.now.timeIntervalSince(kept.date) < lifetime { return }
         let asset = make(info)
         assets[info.master] = (asset, .now)

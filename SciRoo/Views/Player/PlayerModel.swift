@@ -315,15 +315,15 @@ final class PlayerModel {
         }
         updateNowPlaying()
 
-        // a downloaded episode plays from the file, with its saved subtitles and skip times
-        if let local = DownloadStore.shared.localStream(for: anime, episode: episode, mode: mode) {
-            offlineSkips = local.skips
-            begin(local.info, episode: episode)
-            return
-        }
         offlineSkips = nil
-
         loadTask = Task { [weak self] in
+            // a downloaded episode plays from the download, with its saved subtitles and skip times
+            if let local = await DownloadStore.shared.localStream(for: anime, episode: episode, mode: mode) {
+                guard let self, !Task.isCancelled else { return }
+                self.offlineSkips = local.skips
+                self.begin(local.info, episode: episode)
+                return
+            }
             do {
                 let info = try await Catalog.stream(for: episode, of: anime, mode: mode, fresh: fresh)
                 guard let self, !Task.isCancelled else { return }
@@ -352,7 +352,7 @@ final class PlayerModel {
         // hianime streams reveal the show's MAL id: keep it, so a later failure can fall back to
         // the MAL-keyed player and AniSkip works from the start next time
         if anime.malID == nil, let malID = info.malID { request.anime.malID = malID }
-        if info.master.isFileURL {
+        if info.isOffline {
             flash("Playing download")
         } else if !switchingServer, info.source != episode.source {
             flash("Playing from \(info.source.name)")
@@ -447,7 +447,7 @@ final class PlayerModel {
     /// hosts sometimes fail a first request and answer the next. False when nothing's left.
     private func recover() -> Bool {
         if refetchIfStale() || switchServer() { return true }
-        guard !retriedFresh, !(stream?.master.isFileURL ?? false) else { return false }
+        guard !retriedFresh, !(stream?.isOffline ?? false) else { return false }
         retriedFresh = true
         let position = pendingSeek ?? (currentTime > 5 ? currentTime : nil)
         flash("Reconnecting…")
@@ -599,7 +599,7 @@ final class PlayerModel {
                 self.selectedSubtitle = nil // the player draws these itself
             } else if !Task.isCancelled {
                 self.selectedSubtitle = nil
-                if !tracks.isEmpty, self.mode == .sub, !info.master.isFileURL {
+                if !tracks.isEmpty, self.mode == .sub, !info.isOffline {
                     self.recoverSubtitles(problem: found.problem)
                 }
             }

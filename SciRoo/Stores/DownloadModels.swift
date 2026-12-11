@@ -2,8 +2,25 @@ import Foundation
 
 /// One downloaded (or downloading) episode.
 nonisolated struct DownloadItem: Codable, Identifiable, Hashable, Sendable {
-    nonisolated enum Kind: String, Codable, Sendable { case hls, file }
-    nonisolated enum State: String, Codable, Sendable { case queued, downloading, finished, failed }
+    nonisolated enum Kind: String, Codable, Sendable {
+        /// An HLS stream saved by AVFoundation as a .movpkg (downloads from before SciRoo's own
+        /// downloader; they still play).
+        case hls
+        /// An MP4 file.
+        case file
+        /// An HLS stream saved by SciRoo's own downloader as plain files in a folder of its own,
+        /// played offline through `LocalStreamServer`.
+        case stream
+    }
+    nonisolated enum State: String, Codable, Sendable {
+        /// Waiting for the downloads before it (one runs at a time).
+        case queued
+        case downloading
+        /// Stopped by you; it carries on from where it was.
+        case paused
+        case finished
+        case failed
+    }
 
     let id: String
     var anime: Anime
@@ -15,7 +32,8 @@ nonisolated struct DownloadItem: Codable, Identifiable, Hashable, Sendable {
     var progress: Double = 0
     var message: String?
     /// HLS: the .movpkg's path relative to the home directory (the container moves between
-    /// installs, so absolute paths go stale); files: the name in the downloads folder.
+    /// installs, so absolute paths go stale); files: the name in the downloads folder;
+    /// streams: the playlist to open, within the downloads folder ("show_3_sub.hls/index.m3u8").
     var location: String?
     var subtitleFile: String?
     var skips: [AniSkip.Interval] = []
@@ -30,11 +48,17 @@ nonisolated struct DownloadItem: Codable, Identifiable, Hashable, Sendable {
         guard let location else { return nil }
         switch kind {
         case .hls: return URL(fileURLWithPath: NSHomeDirectory()).appending(path: location)
-        case .file: return DownloadPaths.folder.appending(path: location)
+        case .file, .stream: return DownloadPaths.folder.appending(path: location)
         }
     }
 
     var subtitleURL: URL? { subtitleFile.map { DownloadPaths.folder.appending(path: $0) } }
+
+    /// Not done yet, and not given up on: waiting, under way or paused.
+    var isPending: Bool { state == .queued || state == .downloading || state == .paused }
+
+    /// A stream download's folder (its playlists and segments), in the downloads folder.
+    var streamFolder: String { DownloadPaths.fileName(for: id, extension: "hls") }
 }
 
 nonisolated struct DownloadedShow: Identifiable, Sendable {

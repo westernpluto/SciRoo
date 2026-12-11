@@ -267,6 +267,10 @@ nonisolated struct StreamInfo: Sendable {
     /// The audio tracks its playlist declares (none when the audio is inside the video): a dub's
     /// copy carries the Japanese and the English, a sub's own copy neither.
     var audioTracks: [AudioLanguage.Track] = []
+    /// A download, played from the phone (a file, or a stream served on its loopback).
+    var offline = false
+
+    var isOffline: Bool { offline || master.isFileURL }
 
     /// The track tried first (see `Subtitles.ranked`): English dialogue, the default one first.
     var subtitleURL: URL? { Subtitles.ranked(subtitles).first?.url }

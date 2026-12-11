@@ -334,6 +334,8 @@ private struct PlaybackMenu: View {
                 Label("Downloaded", systemImage: "arrow.down.circle.fill")
             case .downloading?, .queued?:
                 Label("Downloading…", systemImage: "arrow.down.circle")
+            case .paused?:
+                Button("Resume Download", systemImage: "arrow.down.circle") { model.downloadEpisode() }
             default:
                 Button("Download Episode", systemImage: "arrow.down.circle") { model.downloadEpisode() }
             }

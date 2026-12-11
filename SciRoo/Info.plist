@@ -14,10 +14,16 @@
 		<!-- Picture in Picture and audio while the screen is locked. -->
 		<string>audio</string>
 	</array>
+	<!-- Downloads finish in the background (iOS's continued-processing task, see DownloadBackground). -->
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).downloads</string>
+	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
-		<!-- Some stream mirrors serve HLS segments over plain HTTP. Limited to AVFoundation. -->
-		<key>NSAllowsArbitraryLoadsForMedia</key>
+		<!-- Some stream mirrors serve HLS segments over plain HTTP: the player (AVFoundation) and
+		     SciRoo's own downloader (URLSession) both fetch them. -->
+		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
 	<key>ITSAppUsesNonExemptEncryption</key>

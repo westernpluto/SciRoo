@@ -33,9 +33,21 @@ The source lists two apps:
   Movies) and its genres as poster grids that keep loading as you scroll, each narrowed to TV or
   movies from the toolbar.
 - **Downloads** for watching offline: long-press an episode (or ⋯ → Download Next 5, or the
-  player's ⚙ menu). HLS streams use AVFoundation's HLS downloader and MP4s a background
-  URLSession, so they carry on in the background; each download keeps its subtitles and skip
-  times. Downloaded episodes play from the file. Library → Downloads lists them by show.
+  player's ⚙ menu). They run one at a time, in the order asked for; Library → Downloads lists
+  them by show with their size, speed and time left, and pauses, resumes or retries them.
+  - HLS streams go through SciRoo's own downloader (`HLSDownloader`), not AVFoundation's,
+    which asked for as many segments at once as it liked and gave up at the first "HTTP 429:
+    too many requests". It fetches a few files at once, fewer (after a pause) when the
+    server says to slow down and more while it keeps up; tries each file again after the
+    server's `Retry-After` or a growing wait; fetches the stream again when its signed links
+    expire; waits out a lost connection; and keeps every finished file, so a pause, a
+    crash or a relaunch carries on where it stopped. It saves the chosen quality and audio
+    (Sub: Japanese, Dub: English) as plain files, played offline through a small server
+    on the phone's loopback address (`LocalStreamServer`; AVPlayer only opens HLS over HTTP).
+  - MP4s use a background URLSession, retried the same polite way, then other mirrors.
+  - iOS is asked to let downloads finish in the background (a continued-processing task,
+    whose progress iOS shows); if it ends that time, they carry on when SciRoo's
+    open again. Each download keeps its subtitles and skip times, so it plays fully offline.
 - **History**, like ani-cli's histfile, plus resume positions for each episode and "Resume Episode N".
 - **Subtitles as their files say.** ASS (Miruro's, Crunchyroll's) is drawn by SciRoo's own
   renderer, written for the app on CoreText and CoreGraphics with no third-party code: every
@@ -197,10 +209,10 @@ kept stream none), and the last two modes save real pages from each site to `.bu
   logs. The live suites only run when `SCIROO_LIVE=1` (`TEST_RUNNER_SCIROO_LIVE=1` for
   xcodebuild); snapshots need `SCIROO_SNAPSHOT_DIR`.
 
-  Two things CI can't judge: Miruro answers GitHub's data-centre addresses with Cloudflare's
-  check (on a phone it usually doesn't, and the app offers the check when it does), and the
-  Simulator can't download HLS streams, so HLS downloads are only checked as far as starting
-  (MP4 downloads are checked for real).
+  One thing CI can't judge: Miruro answers GitHub's data-centre addresses with Cloudflare's
+  check (on a phone it usually doesn't, and the app offers the check when it does). Downloads
+  are checked for real: an MP4 until it's moving, and an HLS episode's first segments
+  downloaded, served on the loopback and played offline.
 
 ### Testing builds
 

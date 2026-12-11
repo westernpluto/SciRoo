@@ -188,6 +188,16 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
                                     if let download { downloads.remove(download.id) }
                                 }
                             case .queued?, .downloading?:
+                                Button("Pause Download", systemImage: "pause.circle") {
+                                    if let download { downloads.pause(download.id) }
+                                }
+                                Button("Cancel Download", systemImage: "xmark.circle", role: .destructive) {
+                                    if let download { downloads.remove(download.id) }
+                                }
+                            case .paused?:
+                                Button("Resume Download", systemImage: "arrow.down.circle") {
+                                    if let download { downloads.resume(download.id) }
+                                }
                                 Button("Cancel Download", systemImage: "xmark.circle", role: .destructive) {
                                     if let download { downloads.remove(download.id) }
                                 }
@@ -325,10 +335,11 @@ struct EpisodeDownloadBadge: View {
                 .font(.caption2)
                 .foregroundStyle(onArt ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
                 .padding(5)
-        case .downloading?, .queued?:
+        case .downloading?, .queued?, .paused?:
             Circle()
                 .trim(from: 0, to: max(download.map { DownloadStore.shared.progress(of: $0) } ?? 0, 0.04))
-                .stroke(.tint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .stroke(download?.state == .paused ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint),
+                        style: StrokeStyle(lineWidth: 2, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .background(Circle().stroke(.quaternary, lineWidth: 2))
                 .frame(width: 10, height: 10)

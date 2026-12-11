@@ -231,21 +231,65 @@ struct LivePlaybackTests {
                 }
                 let moving = await waitUntil(timeout: .seconds(90), poll: .milliseconds(250)) {
                     guard let item = store.item(show, episode, .sub) else { return true }
-                    return item.state == .failed || item.state == .finished || item.progress >= 0.02
+                    return item.state == .failed || item.state == .finished || store.progress(of: item) >= 0.02
                 }
                 guard let item = store.item(show, episode, .sub) else { throw LiveFailure("item vanished") }
                 guard moving, item.state != .failed else {
-                    #if targetEnvironment(simulator)
-                    if item.kind == .hls {
-                        LiveReport.shared.note("HLS downloads can't be checked here: AVAssetDownloadURLSession doesn't download in the Simulator (\(item.message ?? "no message"))")
-                        return "HLS: not supported in the Simulator"
-                    }
-                    #endif
-                    throw LiveFailure("\(item.state.rawValue) at \(Int(item.progress * 100))%: \(item.message ?? "")")
+                    throw LiveFailure("\(item.state.rawValue) at \(Int(store.progress(of: item) * 100))%: \(item.message ?? "")")
                 }
-                return "\(item.kind) \(item.state.rawValue), \(Int(item.progress * 100))%"
+                let live = store.liveDetail[item.id]
+                let rate = live?.rate.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) + "/s" } ?? "–"
+                return "\(item.kind) \(item.state.rawValue), \(Int(store.progress(of: item) * 100))%, \(rate)"
             } detail: { $0 }
         }
+    }
+
+    /// SciRoo's own HLS downloader end to end: a real episode's first segments fetched (paced,
+    /// retried), served on the phone's loopback and played offline by AVPlayer.
+    @Test func streamDownloadPlaysOffline() async throws {
+        let area = "Downloads"
+        await softStep(area, "an HLS download plays offline") {
+            let results = try await Catalog.search(Live.query, in: .hianime)
+            guard let show = Live.pick(from: results) else { throw LiveFailure("no show") }
+            let episodes = try await Direct.episodes(of: show)
+            guard let episode = episodes.first else { throw LiveFailure("no episodes") }
+            HLSDownloader.segmentLimit = 4
+            defer { HLSDownloader.segmentLimit = nil }
+            let store = DownloadStore.shared
+            if let old = store.item(show, episode, .sub) { store.remove(old.id) }
+            let started = ContinuousClock.now
+            store.download(episode, of: show, mode: .sub)
+            defer {
+                if let item = store.item(show, episode, .sub) { store.remove(item.id) }
+            }
+            _ = await waitUntil(timeout: .seconds(150), poll: .milliseconds(250)) {
+                guard let item = store.item(show, episode, .sub) else { return true }
+                return item.state == .finished || item.state == .failed
+            }
+            let took = ContinuousClock.now - started
+            guard let item = store.item(show, episode, .sub) else { throw LiveFailure("item vanished") }
+            guard item.state == .finished else {
+                throw LiveFailure("\(item.state.rawValue) at \(Int(store.progress(of: item) * 100))%: \(item.message ?? store.liveDetail[item.id]?.status ?? "")")
+            }
+            guard item.kind == .stream else { throw LiveFailure("downloaded as \(item.kind), not as a stream") }
+            guard let local = await store.localStream(for: show, episode: episode, mode: .sub) else {
+                throw LiveFailure("no local stream for the finished download")
+            }
+            let player = AVPlayer(playerItem: AVPlayerItem(url: local.info.master))
+            player.isMuted = true
+            player.play()
+            let playing = await waitUntil(timeout: .seconds(30), poll: .milliseconds(200)) {
+                player.currentTime().seconds > 1 || player.currentItem?.status == .failed
+            }
+            let error = player.currentItem?.error?.localizedDescription
+            player.pause()
+            guard playing, player.currentItem?.status != .failed else {
+                throw LiveFailure("the download didn't play offline: \(error ?? "stuck at \(player.currentTime().seconds) s")")
+            }
+            let size = ByteCountFormatter.string(fromByteCount: item.bytes, countStyle: .file)
+            return "4 segments, \(size), in \(took.formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1)))); "
+                + "played to \(String(format: "%.1f", player.currentTime().seconds)) s from \(local.info.master.host() ?? "?")"
+        } detail: { $0 }
     }
 }
 

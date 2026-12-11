@@ -1,0 +1,234 @@
+import Foundation
+import Testing
+@testable import SciRoo
+
+/// SciRoo's own HLS downloader: which playlists it keeps, how it rewrites them to local files,
+/// and how politely it fetches (backing off when a server says "too many requests").
+@Suite("HLS downloads")
+struct HLSDownloadTests {
+    static let base = URL(string: "https://cdn.example/show/ep8/master.m3u8")!
+
+    static let master = """
+    #EXTM3U
+    #EXT-X-VERSION:6
+    #EXT-X-INDEPENDENT-SEGMENTS
+    #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",LANGUAGE="en",DEFAULT=YES,AUTOSELECT=YES,URI="audio/en.m3u8"
+    #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Japanese",LANGUAGE="ja",DEFAULT=NO,AUTOSELECT=YES,URI="audio/ja.m3u8"
+    #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",URI="subs/en.m3u8"
+    #EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360,CODECS="avc1.4d401e,mp4a.40.2",AUDIO="aud",SUBTITLES="subs"
+    360/index.m3u8
+    #EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS="avc1.640028,mp4a.40.2",AUDIO="aud",SUBTITLES="subs"
+    1080/index.m3u8
+    #EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS="avc1.64001f,mp4a.40.2",AUDIO="aud",SUBTITLES="subs"
+    https://other.example/720/index.m3u8
+    #EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=100000,URI="iframes.m3u8"
+    """
+
+    @Test func choosesTheQualityAndTheModesAudio() throws {
+        let best = try HLSDownloadPlan.choose(Self.master, url: Self.base, preferredHeight: 0, mode: .sub)
+        #expect(best.video.absoluteString == "https://cdn.example/show/ep8/1080/index.m3u8")
+        #expect(best.audio?.absoluteString == "https://cdn.example/show/ep8/audio/ja.m3u8") // Sub: the Japanese
+        let dub = try HLSDownloadPlan.choose(Self.master, url: Self.base, preferredHeight: 720, mode: .dub)
+        #expect(dub.video.absoluteString == "https://other.example/720/index.m3u8")
+        #expect(dub.audio?.absoluteString == "https://cdn.example/show/ep8/audio/en.m3u8")
+        let low = try HLSDownloadPlan.choose(Self.master, url: Self.base, preferredHeight: 240, mode: .sub)
+        #expect(low.video.absoluteString.hasSuffix("/360/index.m3u8")) // nothing under: the lowest
+
+        // the local master keeps just that: the one audio (local, the default), no subtitles or I-frames
+        let master = try #require(best.master)
+        #expect(master.contains("#EXT-X-VERSION:6") && master.contains("#EXT-X-INDEPENDENT-SEGMENTS"))
+        #expect(master.contains(#"NAME="Japanese",LANGUAGE="ja",DEFAULT=YES,AUTOSELECT=YES,URI="audio.m3u8""#))
+        #expect(!master.contains("English") && !master.contains("SUBTITLES") && !master.contains("I-FRAME"))
+        #expect(master.contains(#"#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS="avc1.640028,mp4a.40.2",AUDIO="aud""#))
+        #expect(master.hasSuffix("video.m3u8\n"))
+    }
+
+    @Test func audioInsideTheVideoNeedsNoRendition() throws {
+        let master = """
+        #EXTM3U
+        #EXT-X-STREAM-INF:BANDWIDTH=1400000,RESOLUTION=1280x720,CLOSED-CAPTIONS=NONE
+        720.m3u8
+        """
+        let choice = try HLSDownloadPlan.choose(master, url: Self.base, preferredHeight: 0, mode: .dub)
+        #expect(choice.audio == nil)
+        #expect(choice.master?.contains("CLOSED-CAPTIONS") == false)
+        // a media playlist is played as it is
+        let media = try HLSDownloadPlan.choose("#EXTM3U\n#EXTINF:4,\na.ts\n", url: Self.base, preferredHeight: 0, mode: .sub)
+        #expect(media == HLSDownloadPlan.Choice(video: Self.base, audio: nil, master: nil))
+        #expect(throws: HLSDownloadPlan.Problem.notAPlaylist) {
+            try HLSDownloadPlan.choose("<html>blocked</html>", url: Self.base, preferredHeight: 0, mode: .sub)
+        }
+    }
+
+    @Test func rewritesSegmentsKeysAndInitSectionsToLocalFiles() throws {
+        let playlist = """
+        #EXTM3U
+        #EXT-X-VERSION:3
+        #EXT-X-TARGETDURATION:10
+        #EXT-X-MEDIA-SEQUENCE:0
+        #EXT-X-KEY:METHOD=AES-128,URI="https://keys.example/k1",IV=0x0000000000000000000000000000000A
+        #EXTINF:9.009,
+        seg-1.jpg?token=abc
+        #EXTINF:9.009,
+        https://cdn2.example/seg-2.ts
+        #EXT-X-DISCONTINUITY
+        #EXT-X-KEY:METHOD=AES-128,URI="https://keys.example/k1"
+        #EXTINF:4.5,
+        seg-3.html
+        """
+        let url = URL(string: "https://cdn.example/show/ep8/1080/index.m3u8")!
+        let (text, parts) = try HLSDownloadPlan.media(playlist, url: url, prefix: "v")
+        #expect(parts.map(\.file) == ["v-key0.key", "v00001.ts", "v00002.ts", "v00003.ts"]) // the key once
+        #expect(parts[1].url.absoluteString == "https://cdn.example/show/ep8/1080/seg-1.jpg?token=abc")
+        #expect(parts[2].url.absoluteString == "https://cdn2.example/seg-2.ts")
+        #expect(parts.map(\.duration) == [0, 9.009, 9.009, 4.5])
+        #expect(text.contains(#"#EXT-X-KEY:METHOD=AES-128,URI="v-key0.key",IV=0x0000000000000000000000000000000A"#))
+        #expect(text.contains("#EXT-X-DISCONTINUITY\n"))
+        #expect(!text.contains("https://") && !text.contains("seg-"))
+        #expect(text.hasSuffix("#EXT-X-ENDLIST\n")) // added: the server's left it out
+    }
+
+    @Test func fragmentedMP4AndByteRanges() throws {
+        let playlist = """
+        #EXTM3U
+        #EXT-X-MAP:URI="main.mp4",BYTERANGE="720@0"
+        #EXTINF:6,
+        #EXT-X-BYTERANGE:1000@720
+        main.mp4
+        #EXTINF:6,
+        #EXT-X-BYTERANGE:1200
+        main.mp4
+        #EXT-X-ENDLIST
+        """
+        let (text, parts) = try HLSDownloadPlan.media(playlist, url: Self.base, prefix: "a")
+        #expect(parts.map(\.file) == ["a-init0.mp4", "a00001.mp4", "a00002.mp4"])
+        #expect(parts.map(\.range) == [.init(length: 720, offset: 0), .init(length: 1000, offset: 720), .init(length: 1200, offset: 1720)])
+        #expect(parts[2].range?.header == "bytes=1720-2919")
+        #expect(text.contains(#"#EXT-X-MAP:URI="a-init0.mp4""#) && !text.contains("BYTERANGE"))
+        #expect(text.components(separatedBy: "#EXT-X-ENDLIST").count == 2) // once
+
+        #expect(throws: HLSDownloadPlan.Problem.protected) {
+            try HLSDownloadPlan.media("#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://x\"\n#EXTINF:4,\na.ts\n", url: Self.base, prefix: "v")
+        }
+        #expect(throws: HLSDownloadPlan.Problem.noSegments) {
+            try HLSDownloadPlan.media("#EXTM3U\n#EXT-X-ENDLIST\n", url: Self.base, prefix: "v")
+        }
+    }
+
+    @Test func videoAndAudioComeSideBySideAndResume() throws {
+        let video = "#EXTM3U\n" + (1...4).map { "#EXTINF:6,\nv\($0).ts" }.joined(separator: "\n")
+        let audio = "#EXTM3U\n" + (1...2).map { "#EXTINF:12,\na\($0).aac" }.joined(separator: "\n")
+        let choice = try HLSDownloadPlan.choose(Self.master, url: Self.base, preferredHeight: 0, mode: .sub)
+        var plan = try HLSDownloadPlan.plan(choice: choice, video: video, audio: audio)
+        #expect(plan.entry == "index.m3u8")
+        #expect(Set(plan.playlists.keys) == ["index.m3u8", "video.m3u8", "audio.m3u8"])
+        #expect(plan.parts.map(\.file) == ["v00001.ts", "a00001.aac", "v00002.ts", "v00003.ts", "a00002.aac", "v00004.ts"])
+        #expect(plan.fraction == 0 && !plan.isComplete)
+
+        plan.parts[0].done = true
+        plan.parts[0].bytes = 1_000
+        plan.parts[1].done = true
+        #expect(abs(plan.fraction - 18.0 / 48) < 0.001)
+
+        // a fresh copy of the same stream (newly signed addresses) keeps what's done
+        var again = try HLSDownloadPlan.plan(choice: choice, video: video.replacingOccurrences(of: ".ts", with: ".ts?sig=2"), audio: audio)
+        again.resume(from: plan)
+        #expect(again.parts.filter(\.done).count == 2 && again.bytes == 1_000)
+        // another stream entirely starts over
+        var other = try HLSDownloadPlan.plan(choice: choice, video: "#EXTM3U\n#EXTINF:5,\nx.ts\n", audio: audio)
+        other.resume(from: plan)
+        #expect(other.parts.allSatisfy { !$0.done })
+
+        // a test's short copy: the first segments, with what they need, ending there
+        let short = plan.truncated(toSegments: 3)
+        #expect(short.parts.map(\.file) == ["v00001.ts", "a00001.aac", "v00002.ts"])
+        let shortVideo = try #require(short.playlists["video.m3u8"])
+        #expect(shortVideo.contains("v00002.ts") && !shortVideo.contains("v00003.ts") && shortVideo.hasSuffix("#EXT-X-ENDLIST\n"))
+    }
+
+    @Test func attributeListsRoundTrip() {
+        var attributes = HLSAttributes(#"METHOD=AES-128,URI="https://k.example/a,b",IV=0x1F"#)
+        #expect(attributes["URI"] == "https://k.example/a,b")
+        attributes["URI"] = "k.key"
+        attributes["KEYFORMAT"] = "identity"
+        #expect(attributes.text == #"METHOD=AES-128,URI="k.key",IV=0x1F,KEYFORMAT="identity""#)
+        attributes.remove("IV")
+        #expect(attributes.text == #"METHOD=AES-128,URI="k.key",KEYFORMAT="identity""#)
+    }
+
+    // MARK: Politeness
+
+    @Test func tooManyRequestsWaitsAndSlowsDown() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        // the server's own word first: seconds, or a date
+        #expect(DownloadRetry.verdict(status: 429, error: nil, retryAfter: "20", attempt: 1, now: now) == .retry(after: 20, slowDown: true))
+        let date = "Mon, 12 Jan 1970 13:47:10 GMT" // 30 s after `now`
+        #expect(DownloadRetry.verdict(status: 429, error: nil, retryAfter: date, attempt: 1, now: now) == .retry(after: 30, slowDown: true))
+        // else 1, 2, 4… seconds (spread a little), at most a minute
+        #expect(DownloadRetry.verdict(status: 503, error: nil, retryAfter: nil, attempt: 3, jitter: 0.5, now: now) == .retry(after: 4, slowDown: true))
+        #expect(DownloadRetry.backoff(20, jitter: 0.5) == 60)
+        #expect(DownloadRetry.backoff(1, jitter: 0) == 0.75 && DownloadRetry.backoff(1, jitter: 1) == 1.25)
+        // until it's tried enough
+        if case .fail(let message) = DownloadRetry.verdict(status: 429, error: nil, retryAfter: nil, attempt: DownloadRetry.attempts) {
+            #expect(message.contains("slow down"))
+        } else {
+            Issue.record("should give up in the end")
+        }
+    }
+
+    @Test func otherAnswers() {
+        #expect(DownloadRetry.verdict(status: 206, error: nil, retryAfter: nil, attempt: 1) == .done)
+        #expect(DownloadRetry.verdict(status: 403, error: nil, retryAfter: nil, attempt: 1) == .refresh) // expired link
+        #expect(DownloadRetry.verdict(status: 410, error: nil, retryAfter: nil, attempt: 1) == .refresh)
+        #expect(DownloadRetry.verdict(status: 502, error: nil, retryAfter: nil, attempt: 1, jitter: 0.5) == .retry(after: 1, slowDown: true))
+        #expect(DownloadRetry.verdict(status: 400, error: nil, retryAfter: nil, attempt: 1) == .fail("The video server answered HTTP 400."))
+        #expect(DownloadRetry.verdict(status: nil, error: .notConnectedToInternet, retryAfter: nil, attempt: 7) == .offline)
+        #expect(DownloadRetry.verdict(status: nil, error: .timedOut, retryAfter: nil, attempt: 2, jitter: 0.5) == .retry(after: 2, slowDown: false))
+    }
+
+    @Test func paceHalvesOnThrottlingAndGrowsBack() {
+        let now = Date(timeIntervalSince1970: 0)
+        var pace = DownloadPace()
+        #expect(pace.limit == DownloadPace.start && pace.wait(now: now) == 0)
+        pace.slowDown(for: 10, now: now)
+        #expect(pace.limit == 2 && pace.wait(now: now) == 10)
+        pace.slowDown(for: 3, now: now) // a shorter wait doesn't cut the longer one
+        #expect(pace.limit == 1 && pace.wait(now: now.addingTimeInterval(5)) == 5)
+        pace.slowDown(for: 1, now: now)
+        #expect(pace.limit == DownloadPace.least)
+        for _ in 0..<(DownloadPace.growAfter * 10) { pace.succeeded() }
+        #expect(pace.limit == DownloadPace.most)
+    }
+
+    @Test func speedOverTheLastSeconds() {
+        let start = Date(timeIntervalSince1970: 0)
+        var speed = DownloadSpeed()
+        #expect(speed.rate(at: start) == nil)
+        speed.add(1_000_000, at: start)
+        speed.add(1_000_000, at: start.addingTimeInterval(1))
+        speed.add(2_000_000, at: start.addingTimeInterval(2))
+        #expect(speed.rate(at: start.addingTimeInterval(2)) == 2_000_000)
+        #expect(speed.rate(at: start.addingTimeInterval(60)) == nil) // gone quiet
+    }
+
+    // MARK: The local server's HTTP
+
+    @Test func readsRequestsAndRanges() {
+        let request = LocalHTTP.request("GET /frieren_3_sub/v%2000001.ts?x=1 HTTP/1.1\r\nHost: 127.0.0.1\r\nRange: bytes=100-\r\n")
+        #expect(request == LocalHTTP.Request(method: "GET", path: "frieren_3_sub/v 00001.ts", range: "bytes=100-"))
+        #expect(LocalHTTP.request("") == nil)
+        #expect(LocalHTTP.safePath("show/../../etc/passwd") == nil)
+        #expect(LocalHTTP.safePath("show/.hidden") == nil)
+        #expect(LocalHTTP.safePath("show/index.m3u8") == "show/index.m3u8")
+
+        #expect(LocalHTTP.range(nil, size: 1000) == .whole)
+        #expect(LocalHTTP.range("bytes=0-1", size: 1000) == .part(0...1))
+        #expect(LocalHTTP.range("bytes=900-", size: 1000) == .part(900...999))
+        #expect(LocalHTTP.range("bytes=900-5000", size: 1000) == .part(900...999))
+        #expect(LocalHTTP.range("bytes=-100", size: 1000) == .part(900...999))
+        #expect(LocalHTTP.range("bytes=1000-", size: 1000) == .unsatisfiable)
+        #expect(LocalHTTP.contentType("a/index.m3u8") == "application/vnd.apple.mpegurl")
+        #expect(LocalHTTP.contentType("a/v00001.ts") == "video/mp2t")
+        #expect(LocalHTTP.head(status: 206, headers: [("Content-Length", "2")]) == "HTTP/1.1 206 Partial Content\r\nContent-Length: 2\r\n\r\n")
+    }
+}
