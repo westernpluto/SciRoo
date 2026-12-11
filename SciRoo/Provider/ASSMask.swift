@@ -31,13 +31,17 @@ nonisolated struct ASSMask: Sendable {
     }
 
     /// The same, with `margin` empty pixels around it (room for a blur to spread into).
-    func padded(by margin: Int) -> ASSMask {
-        guard margin > 0 else { return self }
-        var result = ASSMask(x: x - margin, y: y - margin, width: width + 2 * margin, height: height + 2 * margin)
+    func padded(by margin: Int) -> ASSMask { padded(x: margin, y: margin) }
+
+    /// The same, with `x` empty columns either side and `y` empty rows above and below.
+    func padded(x marginX: Int, y marginY: Int) -> ASSMask {
+        guard marginX > 0 || marginY > 0 else { return self }
+        let marginX = max(marginX, 0), marginY = max(marginY, 0)
+        var result = ASSMask(x: x - marginX, y: y - marginY, width: width + 2 * marginX, height: height + 2 * marginY)
         pixels.withUnsafeBufferPointer { source in
             result.pixels.withUnsafeMutableBufferPointer { target in
                 for row in 0..<height {
-                    let from = row * width, to = (row + margin) * result.width + margin
+                    let from = row * width, to = (row + marginY) * result.width + marginX
                     for column in 0..<width { target[to + column] = source[from + column] }
                 }
             }
@@ -80,12 +84,16 @@ nonisolated struct ASSMask: Sendable {
     }
 
     /// A Gaussian blur of standard deviation `sigma` pixels (`\blur`), as three box blurs.
-    func gaussianBlurred(sigma: Double) -> ASSMask {
-        guard sigma > 0.05 else { return self }
-        let radii = Self.boxRadii(sigma: sigma)
-        guard radii.contains(where: { $0 > 0 }) else { return self }
-        var result = padded(by: radii.reduce(0, +) + 1)
-        for radius in radii where radius > 0 { result.boxBlur(radius: radius) }
+    func gaussianBlurred(sigma: Double) -> ASSMask { gaussianBlurred(sigmaX: sigma, sigmaY: sigma) }
+
+    /// Blurred by a Gaussian `sigmaX` pixels wide across and `sigmaY` down (three box passes each way).
+    func gaussianBlurred(sigmaX: Double, sigmaY: Double) -> ASSMask {
+        let across = sigmaX > 0.05 ? Self.boxRadii(sigma: sigmaX) : [0, 0, 0]
+        let down = sigmaY > 0.05 ? Self.boxRadii(sigma: sigmaY) : [0, 0, 0]
+        guard across.contains(where: { $0 > 0 }) || down.contains(where: { $0 > 0 }) else { return self }
+        func margin(_ radii: [Int]) -> Int { radii.contains(where: { $0 > 0 }) ? radii.reduce(0, +) + 1 : 0 }
+        var result = padded(x: margin(across), y: margin(down))
+        for (radiusX, radiusY) in zip(across, down) { result.boxBlur(radiusX: radiusX, radiusY: radiusY) }
         return result
     }
 
@@ -104,16 +112,19 @@ nonisolated struct ASSMask: Sendable {
     }
 
     /// One box blur pass each way, `radius` pixels either side (the mask needs the room).
-    mutating func boxBlur(radius: Int) {
-        guard radius > 0, width > 0, height > 0 else { return }
+    mutating func boxBlur(radius: Int) { boxBlur(radiusX: radius, radiusY: radius) }
+
+    mutating func boxBlur(radiusX: Int, radiusY: Int) {
+        guard radiusX > 0 || radiusY > 0, width > 0, height > 0 else { return }
         let width = self.width, height = self.height
-        let window = UInt32(2 * radius + 1)
-        let half = window / 2
         var line = [UInt32](repeating: 0, count: max(width, height))
         pixels.withUnsafeMutableBufferPointer { pixels in
             line.withUnsafeMutableBufferPointer { line in
                 // across
-                for row in 0..<height {
+                var radius = radiusX
+                var window = UInt32(2 * radius + 1)
+                var half = window / 2
+                for row in 0..<height where radius > 0 {
                     let base = row * width
                     var sum: UInt32 = 0
                     for column in 0..<min(radius, width) { sum += UInt32(pixels[base + column]) }
@@ -126,7 +137,10 @@ nonisolated struct ASSMask: Sendable {
                     for column in 0..<width { pixels[base + column] = UInt8(min(line[column], 255)) }
                 }
                 // down
-                for column in 0..<width {
+                radius = radiusY
+                window = UInt32(2 * radius + 1)
+                half = window / 2
+                for column in 0..<width where radius > 0 {
                     var sum: UInt32 = 0
                     for row in 0..<min(radius, height) { sum += UInt32(pixels[row * width + column]) }
                     for row in 0..<height {
@@ -141,19 +155,21 @@ nonisolated struct ASSMask: Sendable {
         }
     }
 
-    /// Less `other` where they overlap (an outline with its letter's fill taken out of it).
-    mutating func subtract(_ other: ASSMask) {
-        let left = max(x, other.x), top = max(y, other.y)
-        let right = min(x + width, other.x + other.width), bottom = min(y + height, other.y + other.height)
+    /// An outline with its letter's fill taken out, as VSFilter (and libass) take it: where
+    /// the outline covers more than the fill, it keeps what's over half the fill; elsewhere
+    /// nothing (so anti-aliased edges don't leave a seam between the two).
+    mutating func hollow(by fill: ASSMask) {
+        let left = max(x, fill.x), top = max(y, fill.y)
+        let right = min(x + width, fill.x + fill.width), bottom = min(y + height, fill.y + fill.height)
         guard left < right, top < bottom else { return }
-        let width = self.width, otherWidth = other.width
+        let width = self.width, otherWidth = fill.width
         pixels.withUnsafeMutableBufferPointer { pixels in
-            other.pixels.withUnsafeBufferPointer { cut in
+            fill.pixels.withUnsafeBufferPointer { cut in
                 for row in top..<bottom {
-                    let mine = (row - y) * width - x, theirs = (row - other.y) * otherWidth - other.x
+                    let mine = (row - y) * width - x, theirs = (row - fill.y) * otherWidth - fill.x
                     for column in left..<right {
-                        let value = Int(pixels[mine + column]) - Int(cut[theirs + column])
-                        pixels[mine + column] = UInt8(max(value, 0))
+                        let outline = pixels[mine + column], glyph = cut[theirs + column]
+                        pixels[mine + column] = outline > glyph ? outline - glyph / 2 : 0
                     }
                 }
             }
@@ -376,34 +392,40 @@ nonisolated struct ASSCollisions: Sendable {
 
     init() {}
 
-    /// This frame's lines that make room for each other → how far each moves (canvas units).
+    /// This frame's lines that make room for each other → how far each moves (canvas units),
+    /// as VSFilter (and libass) settle them: lines already up keep their spots; each new line
+    /// (in the file's order) passes the others once, from the side it moves away from, and
+    /// moves past each it'd overlap.
     mutating func place(_ requests: [Request]) -> [Int: Double] {
         var shifts: [Int: Double] = [:]
-        var fixed: [(layer: Int, rect: Rect)] = []
+        var used: [Int: [Rect]] = [:]
         var next: [Int: Placed] = [:]
         var fresh: [Request] = []
-        // lines already up keep their spots (if they're the same size as when they took them)
+        // lines already up keep their spots (if they're the same size as when they took them,
+        // and nothing else up now is in the way)
         for request in requests {
             if let old = placed[request.event], old.layer == request.layer,
                abs(old.rect.y1 - old.rect.y0 - (request.rect.y1 - request.rect.y0)) < 0.5,
-               abs(old.rect.y0 - request.rect.y0) < 0.5 {
+               abs(old.rect.y0 - request.rect.y0) < 0.5,
+               !(used[request.layer] ?? []).contains(where: { $0.overlaps(request.rect.shifted(old.shift)) }) {
                 shifts[request.event] = old.shift
-                fixed.append((request.layer, request.rect.shifted(old.shift)))
+                used[request.layer, default: []].append(request.rect.shifted(old.shift))
                 next[request.event] = Placed(layer: request.layer, rect: request.rect, shift: old.shift)
             } else {
                 fresh.append(request)
             }
         }
         for request in fresh {
+            let rect = request.rect
+            let others = (used[request.layer] ?? []).sorted { $0.y0 < $1.y0 }
             var shift = 0.0
-            var moves = 0
-            while moves <= fixed.count, let blocker = fixed.first(where: { $0.layer == request.layer && $0.rect.overlaps(request.rect.shifted(shift)) }) {
-                shift = request.direction < 0 ? blocker.rect.y0 - request.rect.y1 : blocker.rect.y1 - request.rect.y0
-                moves += 1
+            for other in request.direction < 0 ? others.reversed() : others {
+                if rect.y1 + shift <= other.y0 || rect.y0 + shift >= other.y1 || rect.x1 <= other.x0 || rect.x0 >= other.x1 { continue }
+                shift = request.direction < 0 ? other.y0 - rect.y1 : other.y1 - rect.y0
             }
             shifts[request.event] = shift
-            fixed.append((request.layer, request.rect.shifted(shift)))
-            next[request.event] = Placed(layer: request.layer, rect: request.rect, shift: shift)
+            used[request.layer, default: []].append(rect.shifted(shift))
+            next[request.event] = Placed(layer: request.layer, rect: rect, shift: shift)
         }
         placed = next
         return shifts

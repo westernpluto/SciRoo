@@ -112,6 +112,8 @@ nonisolated enum ASSTypesetter {
         let face: ASSFontLibrary.Face
         let font: CTFont
         let scaleX: CGFloat, scaleY: CGFloat
+        /// A drawing's scale across: its coordinates are the canvas's, not stretched as letters are.
+        let drawingScaleX: CGFloat
         let spacing: CGFloat
         let size: CGFloat
         let underline: Bool, strikeOut: Bool
@@ -136,7 +138,9 @@ nonisolated enum ASSTypesetter {
         }
         return Metrics(face: face, font: font,
                        scaleX: CGFloat(style.scaleX) * stretch, scaleY: CGFloat(style.scaleY),
-                       spacing: CGFloat(style.spacing) * stretch, size: size, underline: style.underline, strikeOut: style.strikeOut,
+                       drawingScaleX: CGFloat(style.scaleX),
+                       // canvas units, widened with the letters (`\fscx`), as VSFilter spaces them
+                       spacing: CGFloat(style.spacing * style.scaleX), size: size, underline: style.underline, strikeOut: style.strikeOut,
                        vertical: vertical,
                        baselineOffset: CGFloat(style.baselineOffset))
     }
@@ -208,7 +212,7 @@ nonisolated enum ASSTypesetter {
         }
         for (index, drawing) in drawings {
             let metrics = metricsFor(items[index].segment)
-            advances[ranges[index].location] = drawing.bounds.width * metrics.scaleX
+            advances[ranges[index].location] = drawing.bounds.width * metrics.drawingScaleX
         }
 
         // where it may break (see ASSWrapping)
@@ -397,7 +401,7 @@ nonisolated enum ASSTypesetter {
     /// baseline (less `\pbo`), as wide as its box.
     private static func drawingPiece(_ elements: [ASSDrawing.Element], bounds: CGRect, segment: Int, metrics: Metrics,
                                      at pen: CGFloat) -> Piece {
-        let scaleX = metrics.scaleX, scaleY = metrics.scaleY
+        let scaleX = metrics.drawingScaleX, scaleY = metrics.scaleY
         let lift = (bounds.maxY - bounds.minY)
         let offset = metrics.baselineOffset
         func point(_ point: ASSDrawing.Point) -> CGPoint {

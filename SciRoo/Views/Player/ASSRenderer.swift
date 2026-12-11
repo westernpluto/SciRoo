@@ -77,6 +77,10 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
         var x: Double, y: Double
         var anchorX: Double, anchorY: Double
         var direction: Int
+        /// How far its outline reaches past its box (canvas units): above its first row, below
+        /// its last, and either side; what it takes up when lines make room for each other,
+        /// and what BorderStyle 4's box covers.
+        var reach: (top: Double, bottom: Double, side: Double)
         /// It makes room for other lines, and they for it.
         var collides: Bool
         /// A banner's or scroll's band (canvas units, across or down), fading over `ramp`.
@@ -97,7 +101,7 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
 
     /// The font for a style whose own the phone doesn't have.
     static let standInFamily = ASSFontLibrary.sansStandIn
-    /// The 3D camera's distance (canvas units), as VSFilter's.
+    /// The 3D camera's distance (the video's own pixels), as VSFilter's.
     fileprivate static let cameraDistance = 20000.0
 
     /// Reads the file (nil if it isn't ASS, or has no lines), with `fonts` (font files) as if
@@ -153,10 +157,11 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
             guard let line = place(index, at: seconds, mapping: mapping, options: options) else { continue }
             placed[index] = line
             if line.collides {
-                requests.append(ASSCollisions.Request(event: index, layer: line.event.layer,
-                                                      rect: .init(x0: line.x, y0: line.y, x1: line.x + Double(line.block.width),
-                                                                  y1: line.y + Double(line.block.height)),
-                                                      direction: line.direction))
+                // its box and its outline's reach, as VSFilter measures a line
+                let rect = ASSCollisions.Rect(x0: line.x - line.reach.side, y0: line.y - line.reach.top,
+                                              x1: line.x + Double(line.block.width) + line.reach.side,
+                                              y1: line.y + Double(line.block.height) + line.reach.bottom)
+                requests.append(ASSCollisions.Request(event: index, layer: line.event.layer, rect: rect, direction: line.direction))
             }
         }
         let shifts = collisions.place(requests)
@@ -224,7 +229,8 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
                 line.segments[i].style.shadowY *= options.textScale
             }
         }
-        let scaleX = mapping.pictureWidth / script.playResX, scaleY = mapping.pictureHeight / script.playResY
+        let scales = self.scales(mapping)
+        let scaleX = scales.x, scaleY = scales.y
         // dialogue goes on the part of the picture that's on screen; placed lines on all of it
         let canvas = CGRect(x: 0, y: 0, width: script.playResX, height: script.playResY)
         var area = canvas
@@ -240,7 +246,7 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
         // the script's own pixel aspect (LayoutResX/Y), where it gives one
         // letters keep their shape whatever the canvas's (as up, so across), unless the script
         // says it was made for a picture of another shape (LayoutResX/Y)
-        let stretch = (scaleY / scaleX) * pixelAspect(mapping)
+        let stretch = scales.stretch
         let layoutKey = LayoutKey(segments: line.segments, wrapWidth: Int((wrapWidth * 4).rounded()), wrapStyle: line.wrapStyle,
                                   stretch: stretch)
         let block: ASSTypesetter.Block
@@ -291,18 +297,51 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
                 break
             }
         }
-        // `Collisions: Reverse`: lines make room the other way
-        let direction = (row == 0 ? 1 : -1) * (script.reverseCollisions ? -1 : 1)
+        // bottom lines make room upwards, the rest downwards (`Collisions: Reverse`: the other way)
+        let direction = (row == 2 ? -1 : 1) * (script.reverseCollisions ? -1 : 1)
+        // the outline's reach, in whole pixels as VSFilter rounds it: the first row's above,
+        // the last row's below, the thickest either side
+        func thickest(_ rows: ArraySlice<ASSTypesetter.Row>, _ thickness: (ASSTags.RunStyle) -> Double) -> Double {
+            rows.flatMap(\.pieces).map { thickness(line.segments[$0.segment].style) }.max() ?? 0
+        }
+        func pixels(_ value: Double, _ scale: Double) -> Double { (min(max(value * scale, 0), 1000) + 0.5).rounded(.down) }
+        let reach = (top: pixels(thickest(block.rows.prefix(1), \.borderY), scales.borderY) / scaleY,
+                     bottom: pixels(thickest(block.rows.suffix(1), \.borderY), scales.borderY) / scaleY,
+                     side: pixels(thickest(block.rows[...], \.borderX), scales.borderX) / scaleX)
         return Placed(event: event, line: line, block: block, layoutKey: layoutKey, x: x, y: y,
                       anchorX: x + [0, width / 2, width][column], anchorY: y + [0, height / 2, height][row],
-                      direction: direction, collides: collides, band: band)
+                      direction: direction, reach: reach, collides: collides, band: band)
     }
 
-    /// How much wider than tall a pixel of the script's own picture shows: 1, unless the
-    /// script was made for a picture of another shape than this one (LayoutResX/Y).
-    private func pixelAspect(_ mapping: Mapping) -> Double {
-        guard let layoutX = script.layoutResX, let layoutY = script.layoutResY else { return 1 }
-        return (mapping.pictureWidth / mapping.pictureHeight) / (layoutX / layoutY)
+    /// How the script's numbers become the picture's pixels, as VSFilter (and libass) scale them.
+    private struct Scales {
+        /// Canvas units → pixels (PlayResX/Y onto the picture).
+        let x: Double, y: Double
+        /// How much wider than tall a pixel of the script's own picture shows: 1, unless the
+        /// script was made for a picture of another shape (LayoutResX/Y).
+        let pixelAspect: Double
+        /// Outlines and shadows → pixels: with the canvas (ScaledBorderAndShadow), or in the
+        /// video's own pixels.
+        let borderX: Double, borderY: Double
+        /// The video's own pixels (or LayoutResX/Y's) → pixels: `\blur`, and the 3D camera's distance.
+        let videoX: Double, videoY: Double
+        /// Letters keep their shape whatever the canvas's: how much they're widened (canvas units).
+        var stretch: Double { (y / x) * pixelAspect }
+    }
+
+    private func scales(_ mapping: Mapping) -> Scales {
+        let x = mapping.pictureWidth / script.playResX, y = mapping.pictureHeight / script.playResY
+        let layout: (width: Double, height: Double)
+        if let layoutX = script.layoutResX, let layoutY = script.layoutResY {
+            layout = (layoutX, layoutY)
+        } else {
+            layout = (max(mapping.storageWidth, 1), max(mapping.storageHeight, 1))
+        }
+        let pixelAspect = (mapping.pictureWidth / mapping.pictureHeight) / (layout.width / layout.height)
+        let videoX = mapping.pictureWidth / layout.width, videoY = mapping.pictureHeight / layout.height
+        let scaled = script.scaledBorderAndShadow
+        return Scales(x: x, y: y, pixelAspect: pixelAspect, borderX: scaled ? x : videoX, borderY: scaled ? y : videoY,
+                      videoX: videoX, videoY: videoY)
     }
 
     /// What a line's drawing depends on now: the same key, the same masks.
@@ -328,25 +367,25 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
     private func rasterize(_ placed: Placed, at seconds: Double, mapping: Mapping) -> [Layer] {
         let line = placed.line, block = placed.block
         let now = seconds - placed.event.start
-        let scaleX = mapping.pictureWidth / script.playResX, scaleY = mapping.pictureHeight / script.playResY
-        // outlines and shadows: with the canvas, or in the video's own pixels
-        // (as letters do: as much across as up)
-        let borderScaleY = script.scaledBorderAndShadow ? scaleY : mapping.pictureHeight / mapping.storageHeight
-        let borderScaleX = borderScaleY * pixelAspect(mapping)
+        let scales = self.scales(mapping)
+        let scaleX = scales.x, scaleY = scales.y
         let edgeScale = mapping.pictureHeight / mapping.storageHeight
         let origin = line.origin ?? (placed.anchorX, placed.anchorY)
         let frameBounds = CGRect(x: 0, y: 0, width: mapping.frameWidth, height: mapping.frameHeight)
 
         var boxes: [Layer] = [], shadows: [Layer] = [], borders: [Layer] = [], fills: [Layer] = []
-        // BorderStyle 4: one box behind the whole line, in its back colour
+        // BorderStyle 4: one box behind the whole line (its outline's reach, and the shadow's
+        // either way), in its back colour; never turned
         if let first = block.rows.lazy.flatMap(\.pieces).first, line.segments[first.segment].style.borderStyle == 4 {
             let style = line.segments[first.segment].style
-            let padX = min(style.borderX * borderScaleX, 1000) / scaleX, padY = min(style.borderY * borderScaleY, 1000) / scaleY
-            let rect = CGRect(x: placed.x - padX, y: placed.y - padY, width: Double(block.width) + 2 * padX,
-                              height: Double(block.height) + 2 * padY)
-            let whole = Placement(local: .zero, origin: CGPoint(x: origin.x, y: origin.y), style: style, scaleX: scaleX, scaleY: scaleY,
-                                  picture: CGPoint(x: mapping.pictureX, y: mapping.pictureY))
-            if let box = Self.raster(whole.map(CGPath(rect: rect, transform: nil)), limit: frameBounds), style.back.alpha < 255 {
+            let grow = (x: (max(style.shadowX * scales.borderX, 0).rounded()) / scaleX,
+                        y: (max(style.shadowY * scales.borderY, 0).rounded()) / scaleY)
+            let rect = CGRect(x: placed.x - placed.reach.side - grow.x, y: placed.y - placed.reach.top - grow.y,
+                              width: Double(block.width) + 2 * (placed.reach.side + grow.x),
+                              height: Double(block.height) + placed.reach.top + placed.reach.bottom + 2 * grow.y)
+            let pixels = CGRect(x: mapping.pictureX + rect.minX * scaleX, y: mapping.pictureY + rect.minY * scaleY,
+                                width: rect.width * scaleX, height: rect.height * scaleY)
+            if style.back.alpha < 255, let box = Self.raster(CGPath(rect: pixels, transform: nil), limit: frameBounds) {
                 boxes.append(Layer(mask: box, color: style.back))
             }
         }
@@ -365,20 +404,26 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
             for piece in row.pieces {
                 let segment = line.segments[piece.segment]
                 let style = segment.style
-                let placement = Placement(local: CGPoint(x: rowX + Double(piece.x), y: baseline), origin: CGPoint(x: origin.x, y: origin.y),
-                                      style: style, scaleX: scaleX, scaleY: scaleY,
-                                      picture: CGPoint(x: mapping.pictureX, y: mapping.pictureY))
-                let fillPath = placement.map(piece.path)
-                let borderX = min(style.borderX * borderScaleX, 1000), borderY = min(style.borderY * borderScaleY, 1000)
+                let borderX = min(style.borderX * scales.borderX, 1000), borderY = min(style.borderY * scales.borderY, 1000)
                 // within reason, whatever the file says
-                let shadowX = Int(min(max(style.shadowX * borderScaleX, -4000), 4000).rounded())
-                let shadowY = Int(min(max(style.shadowY * borderScaleY, -4000), 4000).rounded())
-                let sigma = min(style.blur * borderScaleY, 100)
+                let shadowX = Int(min(max(style.shadowX * scales.borderX, -4000), 4000).rounded())
+                let shadowY = Int(min(max(style.shadowY * scales.borderY, -4000), 4000).rounded())
+                let placement = Placement(local: CGPoint(x: rowX + Double(piece.x), y: baseline), origin: CGPoint(x: origin.x, y: origin.y),
+                                          style: style, ascent: Double(piece.ascent), scales: scales,
+                                          shadow: CGPoint(x: shadowX, y: shadowY),
+                                          picture: CGPoint(x: mapping.pictureX, y: mapping.pictureY))
+                let fillPath = placement.map(piece.path)
+                // `\blur`: a Gaussian measured in the video's own pixels (its strength the
+                // edge's, VSFilter's: σ = blur × 2/√ln 256)
+                let blurScale = 2 / log(256.0).squareRoot()
+                let sigmaX = min(style.blur * scales.videoX * blurScale, 100), sigmaY = min(style.blur * scales.videoY * blurScale, 100)
                 let passes = style.edgeBlur > 0 ? min(max(Int(min(style.edgeBlur * edgeScale, 1000).rounded()), 1), 100) : 0
-                let spread = Int((sigma * 3).rounded(.up)) + passes + 2
-                let limit = frameBounds.insetBy(dx: -CGFloat(spread + abs(shadowX)), dy: -CGFloat(spread + abs(shadowY)))
+                let spreadX = Int((sigmaX * 3).rounded(.up)) + passes + 2, spreadY = Int((sigmaY * 3).rounded(.up)) + passes + 2
+                let limit = frameBounds.insetBy(dx: -CGFloat(spreadX + abs(shadowX)), dy: -CGFloat(spreadY + abs(shadowY)))
                 let embolden = piece.embolden * CGFloat(scaleY)
-                func soften(_ mask: ASSMask) -> ASSMask { mask.edgeBlurred(times: passes).gaussianBlurred(sigma: sigma) }
+                func soften(_ mask: ASSMask) -> ASSMask {
+                    mask.edgeBlurred(times: passes).gaussianBlurred(sigmaX: sigmaX, sigmaY: sigmaY)
+                }
 
                 // karaoke: which colour fills it, or where the sweep has got to
                 var fillColor = style.primary
@@ -428,18 +473,27 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
                 var fill = Self.raster(fillPath, embolden: embolden, limit: limit)
                 guard fill != nil || boxed else { continue }
                 if boxed {
-                    // an opaque box in the outline colour behind each run, its shadow behind that
-                    let padX = borderX / scaleX, padY = borderY / scaleY
-                    let rect = CGRect(x: -padX, y: -Double(row.ascent) - padY, width: Double(piece.width) + 2 * padX,
-                                      height: Double(row.ascent + row.descent) + 2 * padY)
-                    if let box = Self.raster(placement.map(CGPath(rect: rect, transform: nil)), limit: limit).map(soften) {
-                        if style.outline.alpha < 255 { borders.append(Layer(mask: box, color: style.outline)) }
-                        if shadowX != 0 || shadowY != 0 { shadows.append(Layer(mask: box.offset(dx: shadowX, dy: shadowY), color: style.back)) }
+                    // an opaque box behind each run in the outline colour, its shadow behind that
+                    // (with no outline, only the shadow's): VSFilter's sizes, padded by the
+                    // outline (a pixel at least) and scaled by `\fscx`/`\fscy` over again
+                    let outlined = borderX > 0 || borderY > 0, shadowed = shadowX != 0 || shadowY != 0
+                    if outlined || shadowed {
+                        let padX = max(borderX * style.scaleX, 1) / scaleX, padY = max(borderY * style.scaleY, 1) / scaleY
+                        let rect = CGRect(x: -padX, y: -Double(row.ascent) - padY, width: Double(piece.width) + 2 * padX,
+                                          height: Double(row.ascent + row.descent) * style.scaleY + 2 * padY)
+                        if let box = Self.raster(placement.map(CGPath(rect: rect, transform: nil)), limit: limit).map(soften) {
+                            if outlined, style.outline.alpha < 255 { borders.append(Layer(mask: box, color: style.outline)) }
+                            if shadowed { shadows.append(Layer(mask: box.offset(dx: shadowX, dy: shadowY), color: style.back)) }
+                        }
                     }
                 } else if borderX > 0 || borderY > 0 {
-                    if let dilated = Self.raster(fillPath, embolden: embolden, border: (borderX, borderY), limit: limit).map(soften) {
+                    // turned lines are outlined before they're turned (the outline turns with them)
+                    let outlinePath = placement.turned ? placement.outline(piece.path, borderX: borderX, borderY: borderY) : nil
+                    let grown = outlinePath.flatMap { Self.raster(fillPath, embolden: embolden, also: $0, limit: limit) }
+                        ?? Self.raster(fillPath, embolden: embolden, border: (borderX, borderY), limit: limit)
+                    if let dilated = grown.map(soften) {
                         var hollow = dilated
-                        if let fill { hollow.subtract(fill) }
+                        if let fill { hollow.hollow(by: fill) }
                         if outlineShown { borders.append(Layer(mask: opaqueFill ? dilated : hollow, color: style.outline)) }
                         if casts, shadowX != 0 || shadowY != 0 {
                             shadows.append(Layer(mask: (fillInShadow ? dilated : hollow).offset(dx: shadowX, dy: shadowY), color: style.back))
@@ -453,7 +507,8 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
                     }
                 }
                 guard let fill else { continue }
-                let softFill = !(borderX > 0 || borderY > 0) && !boxed
+                // the fill's softened too where it has no outline, or sits on a box
+                let softFill = !(borderX > 0 || borderY > 0) || boxed
                 if let sweep {
                     for (path, color) in [(sweep.primary, style.primary), (sweep.secondary, style.secondary)] {
                         if var part = Self.raster(fillPath, embolden: embolden, limit: limit, clip: path) {
@@ -462,7 +517,8 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
                         }
                     }
                 } else {
-                    fills.append(Layer(mask: fill, color: fillColor))
+                    // (with no outline it's softened already)
+                    fills.append(Layer(mask: boxed ? soften(fill) : fill, color: fillColor))
                 }
             }
             rowTop += Double(row.height)
@@ -506,26 +562,40 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
     }
 
     /// Where a run's outline goes: from its own space (x from its start, y down from its
-    /// baseline, canvas units) to the frame's pixels, through the line's 3D turn and slant
-    /// about its origin when it has one.
+    /// baseline, canvas units) to the frame's pixels, slanted (`\fax`, `\fay`) and turned in
+    /// 3D about the line's origin when it asks, as VSFilter (and libass) transform it.
     private struct Placement {
         let local: CGPoint
-        let origin: CGPoint
         let scaleX: Double, scaleY: Double
         let picture: CGPoint
+        /// Slanted or turned: not a plain scale and move.
         let turned: Bool
-        let shearX: Double, shearY: Double
+        /// The slants (canvas units): across about the run's top (its ascent above the
+        /// baseline), down about its start; as the letters are widened, so the slant.
+        let shearX: Double, shearY: Double, ascent: Double
+        /// What it turns about (pixels): the origin less the shadow's offset, VSFilter's quirk.
+        let pivot: CGPoint
+        let pixelAspect: Double
+        /// The camera's distance (pixels): 20000 of the video's own.
+        let distance: Double
         let sinX: Double, cosX: Double, sinY: Double, cosY: Double, sinZ: Double, cosZ: Double
 
-        init(local: CGPoint, origin: CGPoint, style: ASSTags.RunStyle, scaleX: Double, scaleY: Double, picture: CGPoint) {
+        init(local: CGPoint, origin: CGPoint, style: ASSTags.RunStyle, ascent: Double, scales: Scales, shadow: CGPoint,
+             picture: CGPoint) {
             self.local = local
-            self.origin = origin
-            self.scaleX = scaleX
-            self.scaleY = scaleY
+            scaleX = scales.x
+            scaleY = scales.y
             self.picture = picture
             turned = style.isTransformed
-            shearX = style.shearX
-            shearY = style.shearY
+            // a slant's in the letters' own proportions (`\fscx`/`\fscy`, and the canvas's stretch)
+            let across = style.scaleX * scales.stretch, down = style.scaleY
+            shearX = down != 0 ? style.shearX * across / down : 0
+            shearY = across != 0 ? style.shearY * down / across : 0
+            self.ascent = ascent
+            pivot = CGPoint(x: Double(picture.x) + Double(origin.x) * scales.x - Double(shadow.x),
+                            y: Double(picture.y) + Double(origin.y) * scales.y - Double(shadow.y))
+            pixelAspect = scales.pixelAspect
+            distance = ASSRenderer.cameraDistance * scales.videoY
             let radians = Double.pi / 180
             sinX = -sin(style.rotateX * radians)
             cosX = cos(style.rotateX * radians)
@@ -535,29 +605,24 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
             cosZ = cos(style.rotateZ * radians)
         }
 
-        /// A point in the run's space → the canvas (VSFilter's transform: slant,
-        /// turn about z, then x, then y, then perspective).
-        func canvas(_ point: CGPoint) -> CGPoint {
-            guard turned else { return CGPoint(x: local.x + point.x, y: local.y + point.y) }
-            let shiftX = Double(local.x - origin.x), shiftY = Double(local.y - origin.y)
+        /// A point in the run's space → the frame's pixels.
+        func pixel(_ point: CGPoint) -> CGPoint {
             let px = Double(point.x), py = Double(point.y)
-            let x1 = px + shearX * py + shiftX
-            let y1 = shearY * px + py + shiftY
+            let left = Double(picture.x) + Double(local.x) * scaleX, top = Double(picture.y) + Double(local.y) * scaleY
+            guard turned else { return CGPoint(x: left + px * scaleX, y: top + py * scaleY) }
+            // slanted in its own space, then turned about the pivot (in pixels, across as the
+            // letters are drawn: before the picture's own aspect), then seen in perspective
+            let sx = px + shearX * (py + ascent), sy = py + shearY * px
+            let x1 = (left + sx * scaleX - Double(pivot.x)) / pixelAspect
+            let y1 = top + sy * scaleY - Double(pivot.y)
             let x2 = x1 * cosZ - y1 * sinZ
             let y2 = x1 * sinZ + y1 * cosZ
             let y3 = y2 * cosX
             let z3 = y2 * sinX
             let x4 = x2 * cosY - z3 * sinY
             let z4 = x2 * sinY + z3 * cosY
-            let distance = ASSRenderer.cameraDistance
-            let depth = max(z4 + distance, 1)
-            return CGPoint(x: Double(origin.x) + x4 * distance / depth, y: Double(origin.y) + y3 * distance / depth)
-        }
-
-        /// A point in the run's space → the frame's pixels.
-        func pixel(_ point: CGPoint) -> CGPoint {
-            let onCanvas = canvas(point)
-            return CGPoint(x: picture.x + onCanvas.x * scaleX, y: picture.y + onCanvas.y * scaleY)
+            let depth = max(z4 + distance, 0.1)
+            return CGPoint(x: Double(pivot.x) + x4 * distance / depth * pixelAspect, y: Double(pivot.y) + y3 * distance / depth)
         }
 
         func map(_ path: CGPath) -> CGPath {
@@ -566,10 +631,20 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
                                                   tx: picture.x + local.x * scaleX, ty: picture.y + local.y * scaleY)
                 return path.copy(using: &transform) ?? path
             }
-            return ASSRenderer.mapped(path) { point in
-                let onCanvas = canvas(point)
-                return CGPoint(x: picture.x + onCanvas.x * scaleX, y: picture.y + onCanvas.y * scaleY)
-            }
+            return ASSRenderer.mapped(path) { pixel($0) }
+        }
+
+        /// The outline `borderX` by `borderY` pixels round a run's path, drawn in the run's
+        /// own space (before it's slanted and turned), then placed: the outline turns with it.
+        func outline(_ path: CGPath, borderX: Double, borderY: Double) -> CGPath {
+            // in the run's space the outline's an ellipse this wide and tall: stroked round in a
+            // space squashed to make it a circle
+            let wide = max(borderX / scaleX, 0.0001), tall = max(borderY / scaleY, 0.0001)
+            var squash = CGAffineTransform(scaleX: 1, y: wide / tall)
+            let squashed = path.copy(using: &squash) ?? path
+            let stroke = squashed.copy(strokingWithWidth: 2 * wide, lineCap: .round, lineJoin: .round, miterLimit: 10)
+            var unsquash = CGAffineTransform(scaleX: 1, y: tall / wide)
+            return map(stroke.copy(using: &unsquash) ?? stroke)
         }
     }
 
@@ -617,11 +692,13 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
     }
 
     /// A path (frame pixels) drawn into a coverage mask: filled, made bolder by a stroke
-    /// `embolden` wide, or grown by an outline `border` thick each way; only inside `clip`,
-    /// and no further out than `limit`. Nil if nothing's covered.
-    static func raster(_ path: CGPath, embolden: CGFloat = 0, border: (x: Double, y: Double)? = nil, limit: CGRect,
-                       clip: CGPath? = nil) -> ASSMask? {
-        let bounds = path.boundingBoxOfPath
+    /// `embolden` wide, or grown by an outline `border` thick each way, or with `also` (an
+    /// outline already drawn round it) filled as well; only inside `clip`, and no further out
+    /// than `limit`. Nil if nothing's covered.
+    static func raster(_ path: CGPath, embolden: CGFloat = 0, border: (x: Double, y: Double)? = nil, also: CGPath? = nil,
+                       limit: CGRect, clip: CGPath? = nil) -> ASSMask? {
+        var bounds = path.boundingBoxOfPath
+        if let also { bounds = bounds.union(also.boundingBoxOfPath) }
         guard !bounds.isNull, !bounds.isInfinite else { return nil }
         let grow = CGFloat(max(border?.x ?? 0, border?.y ?? 0)) + embolden / 2 + 2
         var box = bounds.insetBy(dx: -grow, dy: -grow).intersection(limit)
@@ -645,7 +722,18 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
             context.addPath(clip)
             context.clip()
         }
-        if let border, border.x > 0 || border.y > 0 {
+        if let also {
+            // the path and its outline, each filled (made bolder alike)
+            for shape in [path, also] {
+                context.addPath(shape)
+                if embolden > 0 {
+                    context.setLineWidth(embolden)
+                    context.drawPath(using: .fillStroke)
+                } else {
+                    context.fillPath(using: .winding)
+                }
+            }
+        } else if let border, border.x > 0 || border.y > 0 {
             // an outline thicker one way than the other: drawn in a squashed space
             let thickX = max(border.x, 0.01), ratio = max(border.y, 0.01) / thickX
             if abs(ratio - 1) > 0.01 {

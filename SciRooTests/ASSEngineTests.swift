@@ -388,12 +388,19 @@ struct ASSEngineTests {
         let total = blurred.pixels.reduce(0) { $0 + Int($1) }
         #expect(abs(total - 100 * 255) < 100 * 255 / 20) // as much ink, spread out
         #expect(ASSMask.boxRadii(sigma: 2).allSatisfy { $0 >= 1 })
+        // wider across than down
+        let wide = mask.gaussianBlurred(sigmaX: 4, sigmaY: 0)
+        #expect(wide.height == 10 && wide.width > 20 && wide[wide.width / 2, 0] > 200)
     }
 
     @Test func subtractsClipsAndTrims() throws {
         var outline = Self.square(size: 10)
-        outline.subtract(Self.square(size: 6, at: 2, 2))
+        outline.hollow(by: Self.square(size: 6, at: 2, 2))
         #expect(outline[5, 5] == 0 && outline[0, 0] == 255)
+        // an anti-aliased edge keeps what's over half the fill (no seam), as VSFilter's does
+        var edge = ASSMask(x: 0, y: 0, width: 2, height: 1, pixels: [255, 100])
+        edge.hollow(by: ASSMask(x: 0, y: 0, width: 2, height: 1, pixels: [128, 200]))
+        #expect(edge[0, 0] == 191 && edge[1, 0] == 0)
         var clipped = Self.square(size: 10)
         clipped.clip(x0: 0, y0: 0, x1: 4.5, y1: 10, inverse: false)
         #expect(clipped[2, 2] == 255 && clipped[4, 2] == 128 && clipped[6, 2] == 0)
