@@ -60,6 +60,12 @@ final class DownloadStore {
            let saved = try? JSONDecoder().decode([DownloadItem].self, from: data) {
             items = Dictionary(saved.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         }
+        // finished downloads wrongly marked gone are finished again
+        for (id, item) in items where item.isRecoverable(fileExists: { FileManager.default.fileExists(atPath: $0.filePath) }) {
+            items[id]?.state = .finished
+            items[id]?.progress = 1
+            items[id]?.message = nil
+        }
         files.onEvent = { id, event in
             Task { @MainActor in DownloadStore.shared.handle(id, event) }
         }
@@ -111,7 +117,7 @@ final class DownloadStore {
     /// The episode as a local stream, if it's downloaded (and still on disk).
     func localStream(for anime: Anime, episode: Episode, mode: AudioMode) async -> (info: StreamInfo, skips: [AniSkip.Interval])? {
         guard let item = item(anime, episode, mode), item.state == .finished, let url = item.fileURL else { return nil }
-        guard FileManager.default.fileExists(atPath: url.path()) else {
+        guard FileManager.default.fileExists(atPath: url.filePath) else {
             items[item.id]?.state = .failed
             items[item.id]?.message = "The file is gone (removed to free space?)."
             scheduleSave()
@@ -123,7 +129,7 @@ final class DownloadStore {
             guard let location = item.location, let served = await LocalStreamServer.shared.url(for: location) else { return nil }
             master = served
         }
-        let subtitles = item.subtitleURL.flatMap { FileManager.default.fileExists(atPath: $0.path()) ? $0 : nil }
+        let subtitles = item.subtitleURL.flatMap { FileManager.default.fileExists(atPath: $0.filePath) ? $0 : nil }
             .map { [SubtitleTrack(label: "English", url: $0, isDefault: true)] } ?? []
         var info = StreamInfo(master: master, variants: [], referer: "", subtitles: subtitles,
                               malID: anime.malID, source: item.source, server: "Downloaded")
@@ -138,6 +144,14 @@ final class DownloadStore {
     func download(_ episode: Episode, of anime: Anime, mode: AudioMode) {
         let id = DownloadItem.id(anime, episode.number, mode)
         if let existing = items[id] {
+            // it's there after all: nothing to download
+            if existing.isRecoverable(fileExists: { FileManager.default.fileExists(atPath: $0.filePath) }) {
+                items[id]?.state = .finished
+                items[id]?.progress = 1
+                items[id]?.message = nil
+                scheduleSave()
+                return
+            }
             switch existing.state {
             case .failed, .paused:
                 items[id]?.state = .queued
@@ -223,7 +237,7 @@ final class DownloadStore {
 
         // a stream download started before carries on from its saved plan, without asking again
         let saved = DownloadPaths.folder.appending(path: item.streamFolder).appending(path: "job.json")
-        if item.kind == .stream, FileManager.default.fileExists(atPath: saved.path()) {
+        if item.kind == .stream, FileManager.default.fileExists(atPath: saved.filePath) {
             streams.start(id: id, folder: item.streamFolder, info: nil, mode: mode, preferredHeight: preferred, refresh: refresh)
             await saveExtras(id, info: nil)
             return

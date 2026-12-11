@@ -64,6 +64,35 @@ struct DownloadTests {
         #expect(item.isPending && paused.state == .paused)
     }
 
+    /// "The file is gone" on a finished download: `URL.path()` percent-encodes, so a folder with
+    /// a space (Application Support) was looked for as "Application%20Support".
+    @Test func findsFilesInFoldersWithSpaces() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "Application Support \(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appending(path: "show_8_sub.hls/index.m3u8")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "#EXTM3U\n".write(to: file, atomically: true, encoding: .utf8)
+        #expect(!FileManager.default.fileExists(atPath: file.path())) // the old check
+        #expect(FileManager.default.fileExists(atPath: file.filePath))
+    }
+
+    @Test func finishedDownloadsWronglyMarkedGoneRecover() {
+        let show = Anime(id: "mage-123", title: "Mage")
+        var item = DownloadItem(id: DownloadItem.id(show, "8", .sub), anime: show,
+                                episode: Episode(id: "8", number: "8"), mode: .sub, source: .hianime)
+        item.kind = .stream
+        item.state = .failed
+        item.message = "The file is gone (removed to free space?)."
+        #expect(!item.isRecoverable { _ in true }) // never finished: nothing to recover
+        item.location = "\(item.streamFolder)/index.m3u8"
+        item.bytes = 350_000_000
+        #expect(item.isRecoverable { _ in true })
+        #expect(!item.isRecoverable { _ in false }) // really gone
+        item.state = .finished
+        #expect(!item.isRecoverable { _ in true })
+    }
+
     @Test func subtitlesLoadFromADownloadedFile() async throws {
         let file = FileManager.default.temporaryDirectory.appending(path: "subs-\(UUID().uuidString).vtt")
         defer { try? FileManager.default.removeItem(at: file) }

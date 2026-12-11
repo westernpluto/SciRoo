@@ -27,13 +27,13 @@ struct PlayerScreen: View {
         .toolbarVerticalBehavior(.disabled)
         .preferredColorScheme(.dark)
         .onAppear {
-            guard model == nil else { return }
-            let newModel = PlayerModel(request: request, history: history)
-            model = newModel
-            newModel.start()
+            // the same playback if this screen's only been built again (the window rotated)
+            let session = PlayerSessions.attach(request, history: history)
+            if model !== session { model = session }
+            session.start()
         }
         .onDisappear {
-            model?.teardown()
+            PlayerSessions.detach(request)
         }
         .sheet(item: Binding(get: { model?.sourceNeedingCheck }, set: { model?.sourceNeedingCheck = $0 })) { source in
             // a source switched to in the player that Cloudflare wants checked: check, then switch
@@ -44,8 +44,74 @@ struct PlayerScreen: View {
     }
 
     private func close() {
-        model?.teardown()
+        PlayerSessions.end(request)
         dismiss()
+    }
+}
+
+/// Playback outlives the screen showing it: SwiftUI may build a player screen again (rotating
+/// the phone moves the system's bars, and can rebuild what's under them), and the new screen
+/// carries on with the same player, where it was, instead of starting the episode over. It
+/// stops when you close it, or when no screen has shown it for a moment.
+@MainActor
+enum PlayerSessions {
+    private static var sessions: [UUID: (model: PlayerModel, screens: Int)] = [:]
+
+    static func attach(_ request: PlayerRequest, history: HistoryStore) -> PlayerModel {
+        if var session = sessions[request.session] {
+            session.screens += 1
+            sessions[request.session] = session
+            return session.model
+        }
+        let model = PlayerModel(request: request, history: history)
+        sessions[request.session] = (model, 1)
+        return model
+    }
+
+    static func detach(_ request: PlayerRequest) {
+        let key = request.session
+        guard var session = sessions[key] else { return }
+        session.screens -= 1
+        sessions[key] = session
+        guard session.screens <= 0 else { return }
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            guard let current = sessions[key], current.screens <= 0 else { return }
+            sessions[key] = nil
+            current.model.teardown()
+        }
+    }
+
+    /// Closed: stops now.
+    static func end(_ request: PlayerRequest) {
+        sessions.removeValue(forKey: request.session)?.model.teardown()
+    }
+}
+
+/// Which episode to play in this window. The player's presented from the window's root (see
+/// `hostsPlayer`), above the tabs and pages, so nothing rebuilt under it takes it away.
+@Observable
+final class PlayerPresenter {
+    var request: PlayerRequest?
+}
+
+extension View {
+    /// Presents this window's player (pages ask for it through `PlayerPresenter`).
+    func hostsPlayer() -> some View {
+        modifier(PlayerHost())
+    }
+}
+
+private struct PlayerHost: ViewModifier {
+    @State private var presenter = PlayerPresenter()
+    @Environment(HistoryStore.self) private var history
+
+    func body(content: Content) -> some View {
+        content
+            .environment(presenter)
+            .fullScreenCover(item: $presenter.request) { request in
+                PlayerScreen(request: request, history: history)
+            }
     }
 }
 

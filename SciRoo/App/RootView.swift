@@ -29,6 +29,7 @@ struct RootView: View {
                 stack { SearchView() }
             }
         }
+        .hostsPlayer()
         .onAppear {
             LaunchClock.markFirstScreen()
             // UI tests start where they ask to, not on the tab the last run left open

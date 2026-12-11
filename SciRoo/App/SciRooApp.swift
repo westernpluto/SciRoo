@@ -49,6 +49,7 @@ struct SciRooApp: App {
                     .browseDestinations()
                 }
                 .measuresWideLayout()
+                .hostsPlayer()
                 .environment(history)
                 .environment(browse)
                 .environment(downloads)

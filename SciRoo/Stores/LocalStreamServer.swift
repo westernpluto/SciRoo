@@ -118,7 +118,7 @@ nonisolated final class LocalStreamServer: @unchecked Sendable {
         guard request.method == "GET" || request.method == "HEAD" else { return reply(connection, status: 405) }
         guard let path = LocalHTTP.safePath(request.path) else { return reply(connection, status: 404) }
         let file = DownloadPaths.folder.appending(path: path)
-        guard let size = (try? FileManager.default.attributesOfItem(atPath: file.path()))?[.size] as? Int64,
+        guard let size = (try? FileManager.default.attributesOfItem(atPath: file.filePath))?[.size] as? Int64,
               let handle = try? Reader(file)
         else { return reply(connection, status: 404) }
 

@@ -101,8 +101,9 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
 
     /// The font for a style whose own the phone doesn't have.
     static let standInFamily = ASSFontLibrary.sansStandIn
-    /// The 3D camera's distance (the video's own pixels), as VSFilter's.
-    fileprivate static let cameraDistance = 20000.0
+    /// The 3D camera's distance, as libass has it: 20000 in its units, 64ths of the video's
+    /// own pixels (about 312 pixels away; measured against its frames).
+    fileprivate static let cameraDistance = 20000.0 / 64
 
     /// Reads the file (nil if it isn't ASS, or has no lines), with `fonts` (font files) as if
     /// it carried them too.
@@ -576,7 +577,7 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
         /// What it turns about (pixels): the origin less the shadow's offset, VSFilter's quirk.
         let pivot: CGPoint
         let pixelAspect: Double
-        /// The camera's distance (pixels): 20000 of the video's own.
+        /// The camera's distance (pixels): see `ASSRenderer.cameraDistance`.
         let distance: Double
         let sinX: Double, cosX: Double, sinY: Double, cosY: Double, sinZ: Double, cosZ: Double
 

@@ -42,6 +42,8 @@ struct LibraryView: View {
 struct DownloadsView: View {
     @Environment(DownloadStore.self) private var downloads
     @Environment(HistoryStore.self) private var history
+    /// The window's player (see `hostsPlayer`); without one, this view presents its own.
+    @Environment(PlayerPresenter.self) private var presenter: PlayerPresenter?
     @State private var playerRequest: PlayerRequest?
 
     var body: some View {
@@ -91,7 +93,8 @@ struct DownloadsView: View {
         guard item.state == .finished else { return }
         let playable = items.filter { $0.state == .finished && $0.mode == item.mode }
         guard let index = playable.firstIndex(of: item) else { return }
-        playerRequest = PlayerRequest(anime: item.anime, episodes: playable.map(\.episode), startIndex: index, mode: item.mode)
+        let request = PlayerRequest(anime: item.anime, episodes: playable.map(\.episode), startIndex: index, mode: item.mode)
+        if let presenter { presenter.request = request } else { playerRequest = request }
     }
 }
 

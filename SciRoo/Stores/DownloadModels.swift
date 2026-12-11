@@ -59,6 +59,18 @@ nonisolated struct DownloadItem: Codable, Identifiable, Hashable, Sendable {
 
     /// A stream download's folder (its playlists and segments), in the downloads folder.
     var streamFolder: String { DownloadPaths.fileName(for: id, extension: "hls") }
+
+    /// Marked failed, but it had finished and its file's still there: it's finished. (Finished
+    /// downloads were once wrongly marked gone: their check misread "Application Support".)
+    func isRecoverable(fileExists: (URL) -> Bool) -> Bool {
+        state == .failed && location != nil && bytes > 0 && fileURL.map(fileExists) == true
+    }
+}
+
+extension URL {
+    /// The path as the file system has it, for FileManager. (`path()` percent-encodes it:
+    /// "Application Support" comes out as "Application%20Support", which isn't there.)
+    nonisolated var filePath: String { path(percentEncoded: false) }
 }
 
 nonisolated struct DownloadedShow: Identifiable, Sendable {

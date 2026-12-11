@@ -34,6 +34,8 @@ struct ShowPage: View {
     @State private var phase: LoadPhase = .idle
     @State private var newestFirst = false
     @State private var playerRequest: PlayerRequest?
+    /// The window's player (see `hostsPlayer`); without one, this page presents its own.
+    @Environment(PlayerPresenter.self) private var presenter: PlayerPresenter?
     @State private var reloadToken = 0
     /// The reload the current episodes came from: appearing again doesn't refetch them.
     @State private var loadedToken: Int?
@@ -600,6 +602,7 @@ struct ShowPage: View {
 
     private func play(_ episode: Episode) {
         guard !switching, let index = episodes.firstIndex(of: episode) else { return }
-        playerRequest = PlayerRequest(anime: show, episodes: episodes, startIndex: index, mode: mode)
+        let request = PlayerRequest(anime: show, episodes: episodes, startIndex: index, mode: mode)
+        if let presenter { presenter.request = request } else { playerRequest = request }
     }
 }

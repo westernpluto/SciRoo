@@ -313,6 +313,9 @@ nonisolated struct PlayerRequest: Identifiable, Hashable, Sendable {
     var episodes: [Episode]
     let startIndex: Int
     let mode: AudioMode
+    /// This time of asking: a player screen that SwiftUI builds again (when the window rotates
+    /// or resizes) carries on with the same playback (see `PlayerSessions`).
+    let session = UUID()
     var id: String {
         let episode = episodes.indices.contains(startIndex) ? episodes[startIndex].id : ""
         return "\(anime.id)#\(episode)#\(mode.rawValue)"

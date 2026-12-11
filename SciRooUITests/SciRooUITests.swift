@@ -83,6 +83,25 @@ final class SciRooUITests: XCTestCase {
             tour.shot("08 Player controls")
             let scrubber = tour.element("player.scrubber")
             if scrubber.exists { tour.log("Scrubber: \(scrubber.value as? String ?? "?")") }
+
+            // turning the phone carries on where it was (it once started the episode over)
+            let before = playedSeconds(scrubber)
+            XCUIDevice.shared.orientation = .landscapeLeft
+            sleep(4)
+            tour.shot("08b Player turned")
+            XCUIDevice.shared.orientation = .portrait
+            sleep(2)
+            if !video.exists {
+                tour.problem("Turning the phone closed the player")
+            } else {
+                if !scrubber.exists { video.tap(); _ = scrubber.waitForExistence(timeout: 3) }
+                let after = playedSeconds(scrubber)
+                if let before, let after, after + 3 < before {
+                    tour.problem("Turning the phone started the episode over (\(before) s → \(after) s)")
+                } else {
+                    tour.log("Turned and back: \(before.map(String.init) ?? "?") s → \(after.map(String.init) ?? "?") s")
+                }
+            }
             // the controls hide by themselves after a few seconds (and a tap toggles them), so
             // try a few times
             // (a tap as they fade does nothing, so it counts once the player has gone)
@@ -500,4 +519,12 @@ struct Tour {
         attachment.lifetime = .keepAlways
         test.add(attachment)
     }
+}
+
+/// The seconds played, from the scrubber's value ("1:05 of 24:00").
+private func playedSeconds(_ element: XCUIElement) -> Int? {
+    guard element.exists, let value = element.value as? String, let first = value.split(separator: " ").first else { return nil }
+    let parts = first.split(separator: ":").compactMap { Int($0) }
+    guard !parts.isEmpty else { return nil }
+    return parts.reduce(0) { $0 * 60 + $1 }
 }
