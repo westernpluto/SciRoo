@@ -334,8 +334,9 @@ struct ASSRendererTests {
         """
         let normal = try #require(ASSRenderer(content: Self.script(lines)))
         let reverse = try #require(ASSRenderer(content: Self.script(lines, info: "Collisions: Reverse")))
-        let up = try #require(normal.renderNow(at: 1, frame: Self.frame, storage: Self.video).frame)
-        let down = try #require(reverse.renderNow(at: 1, frame: Self.frame, storage: Self.video).frame)
+        // middle lines make room downwards (as VSFilter's and libass's do); reversed, upwards
+        let down = try #require(normal.renderNow(at: 1, frame: Self.frame, storage: Self.video).frame)
+        let up = try #require(reverse.renderNow(at: 1, frame: Self.frame, storage: Self.video).frame)
         #expect(down.rect.midY > up.rect.midY + 40)
     }
 
