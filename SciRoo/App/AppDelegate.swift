@@ -10,6 +10,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         // the downloads' background task: its handler must be registered while launching
         DownloadStore.shared.background.register()
+        // ready for downloads and streams that play through it
+        Task { _ = await LocalStreamServer.shared.start() }
         return true
     }
 

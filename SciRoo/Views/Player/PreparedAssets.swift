@@ -21,6 +21,8 @@ enum PreparedAssets {
     static func prepare(_ info: StreamInfo) async {
         guard !info.isOffline else { return }
         if let kept = assets[info.master], Date.now.timeIntervalSince(kept.date) < lifetime { return }
+        // straight from its host, or through the loopback (disguised segments): decided first
+        await StreamRoute.decide(info)
         let asset = make(info)
         assets[info.master] = (asset, .now)
         // keep a few: the show page's episode and the next one
@@ -34,7 +36,7 @@ enum PreparedAssets {
         // The stream host checks the referer, and some Miruro servers the origin too
         // (ani-cli passes them with `--referrer` / `-H`). AVPlayer sends them for every
         // playlist and segment request of the asset.
-        AVURLAsset(url: info.master, options: [
+        AVURLAsset(url: StreamRoute.address(for: info), options: [
             "AVURLAssetHTTPHeaderFieldsKey": info.httpHeaders,
             AVURLAssetHTTPUserAgentKey: SafariHTTPClient.userAgent,
         ])

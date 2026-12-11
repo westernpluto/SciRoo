@@ -4,6 +4,10 @@ import Network
 /// Plays downloaded streams: AVPlayer won't open an HLS playlist from a file, so the
 /// downloads folder is served over HTTP on the phone's own loopback address (127.0.0.1, which
 /// nothing outside the phone can reach), read-only, files only. See `LocalHTTP`.
+///
+/// It also passes on streams whose segments come disguised as pictures (`/p/…`, see
+/// `DisguisedSegments`): their playlists pointed back here, their segments handed over as
+/// just their packets, so AVPlayer's sound doesn't pop.
 nonisolated final class LocalStreamServer: @unchecked Sendable {
     static let shared = LocalStreamServer()
 
@@ -14,6 +18,41 @@ nonisolated final class LocalStreamServer: @unchecked Sendable {
     private var generation = 0
     private var port: UInt16?
     private var waiting: [CheckedContinuation<UInt16?, Never>] = []
+    /// The headers each passed-on stream's host wants, by token (one per set of headers).
+    private var tokens: [String: String] = [:]
+    private var tokenHeaders: [String: [String: String]] = [:]
+    private let fetcher: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = 30
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.urlCache = nil
+        return URLSession(configuration: configuration)
+    }()
+
+    /// The port, when it's listening.
+    var readyPort: UInt16? { lock.withLock { port } }
+
+    /// A stream played through here (its disguised segments cleaned), or nil if the server
+    /// isn't listening yet (it's started, for next time).
+    func passedOn(_ master: URL, headers: [String: String]) -> URL? {
+        guard let port = readyPort else {
+            Task { _ = await start() }
+            return nil
+        }
+        let token = lock.withLock { () -> String in
+            let key = headers.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "&")
+            if let known = tokens[key] { return known }
+            let token = "s\(tokens.count + 1)"
+            tokens[key] = token
+            tokenHeaders[token] = headers
+            return token
+        }
+        return Self.passedOnURL(master, ext: "m3u8", port: port, token: token)
+    }
+
+    private static func passedOnURL(_ url: URL, ext: String, port: UInt16, token: String) -> URL? {
+        URL(string: "http://127.0.0.1:\(port)/p/\(token)/\(DisguisedSegments.encode(url)).\(ext)")
+    }
 
     /// The address a downloaded file is served at (starting the server if it isn't running).
     func url(for path: String) async -> URL? {
@@ -117,6 +156,7 @@ nonisolated final class LocalStreamServer: @unchecked Sendable {
         guard let request = LocalHTTP.request(head) else { return reply(connection, status: 400) }
         guard request.method == "GET" || request.method == "HEAD" else { return reply(connection, status: 405) }
         guard let path = LocalHTTP.safePath(request.path) else { return reply(connection, status: 404) }
+        if path.hasPrefix("p/") { return passOn(request, path: path, on: connection) }
         let file = DownloadPaths.folder.appending(path: path)
         guard let fullSize = (try? FileManager.default.attributesOfItem(atPath: file.filePath))?[.size] as? Int64,
               let handle = try? Reader(file)
@@ -158,6 +198,54 @@ nonisolated final class LocalStreamServer: @unchecked Sendable {
             }
             self?.stream(handle, remaining: length, to: connection)
         })
+    }
+
+    /// A passed-on stream's playlist (pointed back here) or segment (just its packets).
+    private func passOn(_ request: LocalHTTP.Request, path: String, on connection: NWConnection) {
+        let pieces = path.split(separator: "/")
+        guard pieces.count == 3, let port = readyPort else { return reply(connection, status: 404) }
+        let token = String(pieces[1]), name = String(pieces[2])
+        let ext = (name as NSString).pathExtension.lowercased()
+        guard let headers = lock.withLock({ tokenHeaders[token] }),
+              let remote = DisguisedSegments.decode((name as NSString).deletingPathExtension)
+        else { return reply(connection, status: 404) }
+        var outgoing = URLRequest(url: remote)
+        outgoing.setValue(SafariHTTPClient.userAgent, forHTTPHeaderField: "User-Agent")
+        for (field, value) in headers { outgoing.setValue(value, forHTTPHeaderField: field) }
+        if let range = request.range { outgoing.setValue(range, forHTTPHeaderField: "Range") }
+        fetcher.dataTask(with: outgoing) { [weak self] data, response, _ in
+            guard let self else { return connection.cancel() }
+            guard let http = response as? HTTPURLResponse, let data else { return self.reply(connection, status: 502) }
+            guard (200..<300).contains(http.statusCode) else { return self.reply(connection, status: http.statusCode) }
+            var body = data, status = http.statusCode
+            var fields: [(String, String)]
+            if ext == "m3u8" || data.prefix(7) == Data("#EXTM3U".utf8) {
+                // its addresses made absolute; playlists and disguised segments pointed back here
+                let text = DisguisedSegments.rewrite(String(decoding: data, as: UTF8.self), url: http.url ?? remote) { url, kind in
+                    switch kind {
+                    case .playlist:
+                        return Self.passedOnURL(url, ext: "m3u8", port: port, token: token) ?? url
+                    case .segment(let fragmented) where DisguisedSegments.isDisguised(url):
+                        return Self.passedOnURL(url, ext: fragmented ? "m4s" : "ts", port: port, token: token) ?? url
+                    default:
+                        return url
+                    }
+                }
+                body = Data(text.utf8)
+                status = 200
+                fields = [("Content-Type", "application/vnd.apple.mpegurl")]
+            } else {
+                if ext == "ts", request.range == nil {
+                    body = TransportStream.cleaned(data)
+                    status = 200
+                }
+                fields = [("Content-Type", LocalHTTP.contentType("segment.\(ext)"))]
+                if status == 206, let range = http.value(forHTTPHeaderField: "Content-Range") { fields.append(("Content-Range", range)) }
+            }
+            fields += [("Content-Length", "\(body.count)"), ("Cache-Control", "no-store"), ("Connection", "close")]
+            let head = Data(LocalHTTP.head(status: status, headers: fields).utf8)
+            self.send(connection, request.method == "HEAD" ? head : head + body, final: true)
+        }.resume()
     }
 
     /// The file's bytes, half a megabyte at a time.

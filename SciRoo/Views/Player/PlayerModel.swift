@@ -326,6 +326,10 @@ final class PlayerModel {
             }
             do {
                 let info = try await Catalog.stream(for: episode, of: anime, mode: mode, fresh: fresh)
+                // whether it plays through the loopback (disguised segments), before it's opened;
+                // its other servers looked at meanwhile, for switching to them
+                await StreamRoute.decide(info)
+                Task { for fallback in info.fallbacks.prefix(3) { await StreamRoute.decide(fallback) } }
                 guard let self, !Task.isCancelled else { return }
                 self.begin(info, episode: episode)
             } catch is CancellationError {

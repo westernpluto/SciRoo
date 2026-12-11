@@ -291,6 +291,49 @@ struct LivePlaybackTests {
                 + "played to \(String(format: "%.1f", player.currentTime().seconds)) s from \(local.info.master.host() ?? "?")"
         } detail: { $0 }
     }
+
+    /// A stream whose segments come disguised as pictures (this show's, 2026-12-11: on TikTok's
+    /// CDN, a fake PNG in front of each) plays through the loopback, its segments cleaned.
+    @Test func disguisedStreamPlaysThroughTheLoopback() async throws {
+        let area = "Player"
+        await softStep(area, "a disguised stream plays cleaned") {
+            let results = try await Catalog.search("The Laid-Off Cheat-Granting Mage", in: .hianime)
+            guard let show = results.first else { throw LiveFailure("no show") }
+            let episodes = try await Direct.episodes(of: show)
+            guard let episode = episodes.first(where: { $0.number == "8" }) ?? episodes.first else { throw LiveFailure("no episodes") }
+            let info = try await Catalog.stream(for: episode, of: show, mode: .sub, fresh: true)
+            guard await StreamRoute.decide(info) else {
+                return "not disguised today (\(info.master.host() ?? "?")): plays as it is"
+            }
+            let address = StreamRoute.address(for: info)
+            guard address.host() == "127.0.0.1" else { throw LiveFailure("disguised, but not passed on: \(address)") }
+
+            // a segment as AVPlayer gets it: just packets
+            func get(_ url: URL) async throws -> Data { try await URLSession.shared.data(from: url).0 }
+            let master = String(decoding: try await get(address), as: UTF8.self)
+            guard let media = DisguisedSegments.firstMediaPlaylist(master, url: address) else { throw LiveFailure("no variant") }
+            let playlist = String(decoding: try await get(media), as: UTF8.self)
+            guard let first = playlist.split(separator: "\n").first(where: { !$0.hasPrefix("#") }).flatMap({ URL(string: String($0)) })
+            else { throw LiveFailure("no segment") }
+            let segment = try await get(first)
+            guard first.host() == "127.0.0.1", segment.first == 0x47 else {
+                throw LiveFailure("segment not cleaned: \(first.host() ?? "?") starts \(segment.prefix(4).map { String(format: "%02x", $0) }.joined())")
+            }
+
+            let player = AVPlayer(playerItem: AVPlayerItem(asset: PreparedAssets.make(info)))
+            player.isMuted = true
+            player.play()
+            let playing = await waitUntil(timeout: .seconds(40), poll: .milliseconds(200)) {
+                player.currentTime().seconds > 2 || player.currentItem?.status == .failed
+            }
+            let error = player.currentItem?.error?.localizedDescription
+            player.pause()
+            guard playing, player.currentItem?.status != .failed else {
+                throw LiveFailure("didn't play through the loopback: \(error ?? "stuck at \(player.currentTime().seconds) s")")
+            }
+            return "passed on and cleaned (\(segment.count) bytes from 0x47); played to \(String(format: "%.1f", player.currentTime().seconds)) s"
+        } detail: { $0 }
+    }
 }
 
 @MainActor

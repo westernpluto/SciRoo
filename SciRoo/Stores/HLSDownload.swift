@@ -438,6 +438,114 @@ nonisolated enum TransportStream {
     }
 }
 
+// MARK: - Streaming disguised segments
+
+/// Streams whose segments come disguised as pictures (see `TransportStream`) play through the
+/// phone's loopback server, which hands AVPlayer just their packets: their playlists are
+/// rewritten to point there. Streams named as media are left alone (they play as they are,
+/// AirPlay included).
+nonisolated enum DisguisedSegments {
+    nonisolated enum Kind: Equatable, Sendable {
+        /// A variant's or rendition's playlist.
+        case playlist
+        /// A media segment (`fragmented`: fMP4, after an `#EXT-X-MAP`).
+        case segment(fragmented: Bool)
+        /// Keys, init sections and the like: fetched as they are.
+        case other
+    }
+
+    /// Named as anything but media: ".image", ".jpg", ".png", ".html"… (no name says nothing).
+    static func isDisguised(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        return !ext.isEmpty && !mediaExtensions.contains(ext)
+    }
+
+    private static let mediaExtensions: Set<String> = ["ts", "m4s", "mp4", "m4a", "m4v", "aac", "mp3", "ac3", "ec3", "cmfv",
+                                                       "cmfa", "vtt", "webvtt", "m3u8", "key", "mpegts", "fmp4"]
+
+    /// The media playlist to look at from a master (its first variant); nil for a media playlist.
+    static func firstMediaPlaylist(_ text: String, url: URL) -> URL? {
+        var afterVariant = false
+        for line in lines(text) {
+            if line.hasPrefix("#EXT-X-STREAM-INF") {
+                afterVariant = true
+            } else if afterVariant, !line.hasPrefix("#") {
+                return URL(string: line, relativeTo: url)?.absoluteURL
+            }
+        }
+        return nil
+    }
+
+    /// Whether a media playlist's segments are disguised (its first few).
+    static func areDisguised(_ text: String, url: URL) -> Bool {
+        let segments = lines(text).filter { !$0.hasPrefix("#") }.prefix(3)
+            .compactMap { URL(string: $0, relativeTo: url)?.absoluteURL }
+        return !segments.isEmpty && segments.allSatisfy(isDisguised)
+    }
+
+    /// The playlist with every address made absolute (it's served from elsewhere) and passed
+    /// through `route`, which may point it at the loopback server.
+    static func rewrite(_ text: String, url: URL, route: (URL, Kind) -> URL) -> String {
+        var output: [String] = []
+        var nextIsPlaylist = false
+        var fragmented = false
+        func address(_ uri: String, _ kind: Kind) -> String {
+            guard let absolute = URL(string: uri, relativeTo: url)?.absoluteURL,
+                  absolute.scheme == "http" || absolute.scheme == "https"
+            else { return uri } // skd:// and the like stay as they are
+            return route(absolute, kind).absoluteString
+        }
+        func withURI(_ line: String, tag: String, _ kind: Kind) -> String {
+            var attributes = HLSAttributes(String(line.dropFirst(tag.count)))
+            guard let uri = attributes["URI"] else { return line }
+            attributes["URI"] = address(uri, kind)
+            return tag + attributes.text
+        }
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty { continue }
+            if line.hasPrefix("#EXT-X-STREAM-INF") {
+                nextIsPlaylist = true
+                output.append(line)
+            } else if line.hasPrefix("#EXT-X-MEDIA:") {
+                output.append(withURI(line, tag: "#EXT-X-MEDIA:", .playlist))
+            } else if line.hasPrefix("#EXT-X-I-FRAME-STREAM-INF:") {
+                output.append(withURI(line, tag: "#EXT-X-I-FRAME-STREAM-INF:", .playlist))
+            } else if line.hasPrefix("#EXT-X-MAP:") {
+                fragmented = true
+                output.append(withURI(line, tag: "#EXT-X-MAP:", .other))
+            } else if let tag = ["#EXT-X-KEY:", "#EXT-X-SESSION-KEY:", "#EXT-X-PRELOAD-HINT:", "#EXT-X-RENDITION-REPORT:",
+                                 "#EXT-X-PART:"].first(where: { line.hasPrefix($0) }) {
+                output.append(withURI(line, tag: tag, .other))
+            } else if line.hasPrefix("#") {
+                output.append(line)
+            } else {
+                output.append(address(line, nextIsPlaylist ? .playlist : .segment(fragmented: fragmented)))
+                nextIsPlaylist = false
+            }
+        }
+        return output.joined(separator: "\n") + "\n"
+    }
+
+    /// An address as one path piece (base64url), and back.
+    static func encode(_ url: URL) -> String {
+        Data(url.absoluteString.utf8).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    static func decode(_ piece: String) -> URL? {
+        var base64 = piece.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while base64.count % 4 != 0 { base64 += "=" }
+        guard let data = Data(base64Encoded: base64), let text = String(data: data, encoding: .utf8) else { return nil }
+        return URL(string: text)
+    }
+
+    private static func lines(_ text: String) -> [String] {
+        text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+}
+
 // MARK: - Fetching politely
 
 /// What to do about a file that didn't come: when to try again, and whether the server's
@@ -642,8 +750,10 @@ nonisolated enum LocalHTTP {
     }
 
     static func head(status: Int, headers: [(String, String)]) -> String {
-        let reason = [200: "OK", 206: "Partial Content", 400: "Bad Request", 404: "Not Found",
-                      405: "Method Not Allowed", 416: "Range Not Satisfiable"][status] ?? "OK"
+        let reason = [200: "OK", 206: "Partial Content", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden",
+                      404: "Not Found", 405: "Method Not Allowed", 410: "Gone", 416: "Range Not Satisfiable",
+                      429: "Too Many Requests", 500: "Internal Server Error", 502: "Bad Gateway",
+                      503: "Service Unavailable", 504: "Gateway Timeout"][status] ?? (status >= 400 ? "Error" : "OK")
         return (["HTTP/1.1 \(status) \(reason)"] + headers.map { "\($0.0): \($0.1)" }).joined(separator: "\r\n") + "\r\n\r\n"
     }
 }

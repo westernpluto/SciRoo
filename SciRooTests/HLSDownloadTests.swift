@@ -187,6 +187,68 @@ struct HLSDownloadTests {
         #expect(TransportStream.start(of: Data(repeating: 0x47, count: 100)) == 0) // too short to tell
     }
 
+    /// This episode's stream (2026-12-11): playlists on one host, every segment on TikTok's
+    /// CDN named as a picture.
+    static let disguisedMaster = """
+    #EXTM3U
+    #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="Japanese",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE="ja",CHANNELS="2",URI="p0.m3u8"
+    #EXT-X-STREAM-INF:BANDWIDTH=5500000,RESOLUTION=1920x1080,CODECS="avc1.4d401f,mp4a.40.2",AUDIO="aac",NAME="1080p"
+    p2.m3u8
+    """
+    static let disguisedMedia = """
+    #EXTM3U
+    #EXT-X-VERSION:3
+    #EXT-X-TARGETDURATION:4
+    #EXT-X-KEY:METHOD=NONE
+    #EXTINF:4.004000,
+    https://p19-ad-site-sign-sg.tiktokcdn.com/ad-site-i18n-sg/2026a~tplv-d5opwmad15-ttam-origin.image?x-expires=1827076109&x-signature=3uJ3
+    #EXTINF:4.004000,
+    https://p16-ad-site-sign-sg.tiktokcdn.com/ad-site-i18n-sg/2026b~tplv-d5opwmad15-ttam-origin.image?x-expires=1827076111&x-signature=UJm0
+    #EXT-X-ENDLIST
+    """
+
+    @Test func spotsDisguisedStreams() throws {
+        let master = URL(string: "https://zokoanime.video/api/stream/backup/152138/sub/master.m3u8?fb=x")!
+        let media = try #require(DisguisedSegments.firstMediaPlaylist(Self.disguisedMaster, url: master))
+        #expect(media.absoluteString == "https://zokoanime.video/api/stream/backup/152138/sub/p2.m3u8")
+        #expect(DisguisedSegments.areDisguised(Self.disguisedMedia, url: media))
+        // named as media (or not named at all): played as they are
+        #expect(!DisguisedSegments.areDisguised("#EXTM3U\n#EXTINF:4,\nseg-1.ts\n#EXTINF:4,\nseg-2.ts\n", url: media))
+        #expect(!DisguisedSegments.areDisguised("#EXTM3U\n#EXTINF:4,\nhttps://cdn.example/segment/1\n", url: media))
+        #expect(DisguisedSegments.firstMediaPlaylist(Self.disguisedMedia, url: media) == nil)
+    }
+
+    @Test func rewritesStreamsThroughTheLoopback() throws {
+        let master = URL(string: "https://zokoanime.video/api/stream/backup/152138/sub/master.m3u8")!
+        func route(_ url: URL, _ kind: DisguisedSegments.Kind) -> URL {
+            switch kind {
+            case .playlist: URL(string: "http://127.0.0.1:9/p/s1/\(DisguisedSegments.encode(url)).m3u8")!
+            case .segment where DisguisedSegments.isDisguised(url): URL(string: "http://127.0.0.1:9/p/s1/\(DisguisedSegments.encode(url)).ts")!
+            default: url
+            }
+        }
+        let rewrittenMaster = DisguisedSegments.rewrite(Self.disguisedMaster, url: master, route: route)
+        let audio = "https://zokoanime.video/api/stream/backup/152138/sub/p0.m3u8"
+        #expect(rewrittenMaster.contains("URI=\"http://127.0.0.1:9/p/s1/\(DisguisedSegments.encode(URL(string: audio)!)).m3u8\""))
+        #expect(rewrittenMaster.contains("\nhttp://127.0.0.1:9/p/s1/"))
+        #expect(!rewrittenMaster.contains("\np2.m3u8"))
+
+        let rewrittenMedia = DisguisedSegments.rewrite(Self.disguisedMedia, url: master, route: route)
+        let proxied = rewrittenMedia.split(separator: "\n").filter { $0.hasPrefix("http://127.0.0.1:9/") }
+        #expect(proxied.count == 2 && proxied.allSatisfy { $0.hasSuffix(".ts") })
+        #expect(rewrittenMedia.contains("#EXT-X-KEY:METHOD=NONE") && rewrittenMedia.contains("#EXT-X-ENDLIST"))
+        // the address comes back whole, query and all
+        let piece = String(proxied[0].split(separator: "/").last!.dropLast(3))
+        #expect(DisguisedSegments.decode(piece)?.absoluteString.hasSuffix("origin.image?x-expires=1827076109&x-signature=3uJ3") == true)
+
+        // relative addresses become absolute; keys and init sections stay with their host
+        let fmp4 = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"k.key\"\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4,\nseg1.m4s\n"
+        let plain = DisguisedSegments.rewrite(fmp4, url: master, route: route)
+        #expect(plain.contains("URI=\"https://zokoanime.video/api/stream/backup/152138/sub/k.key\""))
+        #expect(plain.contains("URI=\"https://zokoanime.video/api/stream/backup/152138/sub/init.mp4\""))
+        #expect(plain.contains("\nhttps://zokoanime.video/api/stream/backup/152138/sub/seg1.m4s\n"))
+    }
+
     // MARK: Politeness
 
     @Test func tooManyRequestsWaitsAndSlowsDown() {
