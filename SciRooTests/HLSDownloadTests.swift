@@ -156,6 +156,37 @@ struct HLSDownloadTests {
         #expect(attributes.text == #"METHOD=AES-128,URI="k.key",KEYFORMAT="identity""#)
     }
 
+    // MARK: Disguised segments
+
+    /// A segment as TikTok's CDN serves this stream's (2026-12-11): a 70-byte PNG, a cut-off
+    /// 182-byte packet, then the real packets.
+    static func disguised(packets: Int) -> Data {
+        var png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        png.append(Data(repeating: 0x11, count: 62))
+        var cutOff = Data([0x47, 0x40, 0x11, 0x11])
+        cutOff.append(Data(repeating: 0xFF, count: 178))
+        var stream = Data()
+        for index in 0..<packets {
+            var packet = Data([0x47, 0x40, 0x00, UInt8(0x10 | (index & 0x0F))])
+            packet.append(Data(repeating: UInt8(index & 0xFF), count: 184))
+            stream.append(packet)
+        }
+        return png + cutOff + stream
+    }
+
+    @Test func disguisedSegmentsKeepJustThePackets() {
+        let segment = Self.disguised(packets: 20)
+        #expect(TransportStream.start(of: segment) == 252)
+        let clean = TransportStream.cleaned(segment)
+        #expect(clean.count == 20 * 188 && clean.first == 0x47)
+        // a clean segment, and things that aren't transport streams, stay as they are
+        #expect(TransportStream.start(of: clean) == 0)
+        #expect(TransportStream.cleaned(clean) == clean)
+        let adts = Data("ID3".utf8) + Data(repeating: 0xFF, count: 4000)
+        #expect(TransportStream.start(of: adts) == 0)
+        #expect(TransportStream.start(of: Data(repeating: 0x47, count: 100)) == 0) // too short to tell
+    }
+
     // MARK: Politeness
 
     @Test func tooManyRequestsWaitsAndSlowsDown() {

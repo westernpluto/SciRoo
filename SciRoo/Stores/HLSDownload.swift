@@ -402,6 +402,42 @@ nonisolated struct HLSAttributes: Sendable, Equatable {
     static func == (lhs: HLSAttributes, rhs: HLSAttributes) -> Bool { lhs.text == rhs.text }
 }
 
+// MARK: - Cleaning segments
+
+/// MPEG transport stream segments as some hosts serve them: disguised as pictures, with a fake
+/// image (and a cut-off packet) before the stream's real packets. Players skip ahead to the
+/// packets, but AVPlayer stumbles at each segment's start (a pop in the sound every few
+/// seconds), so downloads keep just the packets.
+nonisolated enum TransportStream {
+    static let packetSize = 188
+
+    /// Where the real packets start (0 when they start the data, or it isn't a transport stream).
+    static func start(of data: Data) -> Int {
+        let limit = min(data.count, 16_384)
+        guard limit >= packetSize * 3 else { return 0 }
+        return data.withUnsafeBytes { raw -> Int in
+            let bytes = raw.bindMemory(to: UInt8.self)
+            func runs(at offset: Int) -> Bool {
+                // three packets in a row (four where there's room) start with the sync byte
+                let count = min(4, (bytes.count - offset) / packetSize)
+                guard count >= 3 else { return false }
+                return (0..<count).allSatisfy { bytes[offset + $0 * packetSize] == 0x47 }
+            }
+            if runs(at: 0) { return 0 }
+            for offset in 1..<(limit - packetSize * 2) where bytes[offset] == 0x47 && runs(at: offset) {
+                return offset
+            }
+            return 0
+        }
+    }
+
+    /// Just the packets.
+    static func cleaned(_ data: Data) -> Data {
+        let offset = start(of: data)
+        return offset > 0 ? data.subdata(in: data.startIndex + offset..<data.endIndex) : data
+    }
+}
+
 // MARK: - Fetching politely
 
 /// What to do about a file that didn't come: when to try again, and whether the server's

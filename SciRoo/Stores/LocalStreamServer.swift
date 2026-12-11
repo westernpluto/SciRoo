@@ -118,9 +118,16 @@ nonisolated final class LocalStreamServer: @unchecked Sendable {
         guard request.method == "GET" || request.method == "HEAD" else { return reply(connection, status: 405) }
         guard let path = LocalHTTP.safePath(request.path) else { return reply(connection, status: 404) }
         let file = DownloadPaths.folder.appending(path: path)
-        guard let size = (try? FileManager.default.attributesOfItem(atPath: file.filePath))?[.size] as? Int64,
+        guard let fullSize = (try? FileManager.default.attributesOfItem(atPath: file.filePath))?[.size] as? Int64,
               let handle = try? Reader(file)
         else { return reply(connection, status: 404) }
+        // segments saved before downloads were cleaned: sent from their real packets on
+        // (a disguise in front of them made AVPlayer's sound pop; see `TransportStream`)
+        var skip: Int64 = 0
+        if path.hasSuffix(".ts") {
+            skip = Int64(TransportStream.start(of: handle.read(16_384)))
+        }
+        let size = fullSize - skip
 
         let status: Int, span: ClosedRange<Int64>
         switch LocalHTTP.range(request.range, size: size) {
@@ -143,7 +150,7 @@ nonisolated final class LocalStreamServer: @unchecked Sendable {
             handle.close()
             return send(connection, head, final: true)
         }
-        handle.seek(to: span.lowerBound)
+        handle.seek(to: skip + span.lowerBound)
         connection.send(content: head, completion: .contentProcessed { [weak self] error in
             guard error == nil else {
                 handle.close()

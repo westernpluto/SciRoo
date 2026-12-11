@@ -376,9 +376,9 @@ struct SavedFeedDiskTests {
         feed.sections = [HomeFeed.Section(title: "Trending Now", items: [BrowseItem(anime: show, type: "TV", episodes: 28)], category: .trending)]
         #expect(await BrowseStore.saved(from: file) == nil)
         BrowseStore.save(feed, to: file)
-        // written in the background
+        // written in the background (at utility priority: a busy Simulator can take a while)
         var readBack: HomeFeed?
-        for _ in 0..<50 where readBack == nil {
+        for _ in 0..<300 where readBack == nil {
             try await Task.sleep(for: .milliseconds(100))
             readBack = await BrowseStore.saved(from: file)
         }

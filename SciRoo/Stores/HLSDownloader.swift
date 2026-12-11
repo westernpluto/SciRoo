@@ -440,6 +440,8 @@ final class HLSDownloader {
             transfer.status = 403
             return transfer
         }
+        // a transport stream disguised as a picture: just its packets (see `TransportStream`)
+        if part.file.hasSuffix(".ts") { data = TransportStream.cleaned(data) }
         let temporary = folder.appending(path: "\(part.file).g\(generation).part")
         do {
             try data.write(to: temporary, options: .atomic)
