@@ -254,6 +254,104 @@ struct ASSEngineTests {
         #expect(ASSWrapping.rows([(30, 10), (300, 10), (20, 0)], width: 100, style: 1) == [0..<1, 1..<2, 2..<3])
     }
 
+    // MARK: The rest of the format
+
+    @Test func readsLegacyEffects() {
+        #expect(ASSScript.effect("Banner;10;1;20") == .banner(delay: 10, leftToRight: true, fade: 20))
+        #expect(ASSScript.effect("Banner;0") == .banner(delay: 1, leftToRight: false, fade: 0))
+        #expect(ASSScript.effect("Scroll up;100;300;5;10") == .scroll(up: true, top: 100, bottom: 300, delay: 5, fade: 10))
+        #expect(ASSScript.effect("Scroll down;300;100;5") == .scroll(up: false, top: 100, bottom: 300, delay: 5, fade: 0))
+        #expect(ASSScript.effect("Karaoke") == nil)
+        #expect(ASSScript.effect("") == nil)
+        #expect(ASSScript.effect("Scroll up;1") == nil)
+    }
+
+    @Test func aBannerRunsOnOneRowUnlessPlaced() throws {
+        let script = try #require(ASSScript(Self.script))
+        var event = Self.event("one\\ntwo three")
+        event.effect = "Banner;10"
+        let banner = ASSTags.line(event, in: script, at: 1)
+        #expect(banner.effect == .banner(delay: 10, leftToRight: false, fade: 0) && banner.wrapStyle == 2)
+        #expect(banner.isAnimated)
+        event.text = #"{\pos(10,10)}placed"#
+        #expect(ASSTags.line(event, in: script, at: 1).effect == nil)
+    }
+
+    @Test func readsTheScriptsOtherHeaders() throws {
+        let text = """
+        [Script Info]
+        PlayResX: 640
+        PlayResY: 360
+        Kerning: yes
+        YCbCr Matrix: TV.601
+        Collisions: Reverse
+        Timer: 200.0000
+
+        [V4++ Styles]
+        Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginT, MarginB, Encoding
+        Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,1,2,10,10,15,40,1
+
+        [Events]
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginT, MarginB, Effect, Text
+        Dialogue: 0,0:00:02.00,0:00:04.00,Default,,0,0,0,0,,Hello
+        Dialogue: 0,0:00:02.00,0:00:04.00,Default,,0,0,0,55,,Lifted
+        """
+        let script = try #require(ASSScript(text))
+        #expect(script.kerning && script.reverseCollisions)
+        #expect(script.colorMatrix == .bt601)
+        // the timer at 200%: the script runs twice as fast
+        #expect(script.events.first?.start == 1 && script.events.first?.end == 2)
+        let plain = ASSTags.line(script.events[0], in: script, at: 1.5)
+        #expect(plain.marginTop == 15 && plain.marginBottom == 40)
+        #expect(ASSTags.line(script.events[1], in: script, at: 1.5).marginBottom == 55)
+        #expect(ASSScript.matrix("None") == nil && ASSScript.matrix("PC.709") == .bt709)
+    }
+
+    @Test func correctsColoursChosenAgainstAnotherMatrix() {
+        let gray = ASSScript.Color(red: 120, green: 120, blue: 120, alpha: 7)
+        #expect(ASSScript.corrected(gray, from: .bt601, to: .bt709) == gray)
+        #expect(ASSScript.corrected(.white, from: .bt601, to: .bt709) == .white)
+        let red = ASSScript.corrected(ASSScript.Color(red: 255, green: 0, blue: 0), from: .bt601, to: .bt709)
+        #expect(red.red == 255 && red.green > 15 && red.green < 40 && red.blue < 5)
+        let teal = ASSScript.Color(red: 40, green: 160, blue: 150)
+        #expect(ASSScript.corrected(ASSScript.corrected(teal, from: .bt601, to: .bt709), from: .bt709, to: .bt601).green >= 158)
+    }
+
+    @Test func picturesBlendInTheirOwnColours() throws {
+        // a 2×2 opaque red picture, half see-through, its bottom-right pixel clipped away
+        var layer = ASSMask.Layer(image: [UInt8](repeating: 0, count: 16).enumerated().map { $0.offset % 4 == 0 || $0.offset % 4 == 3 ? 255 : 0 },
+                                  x: 0, y: 0, width: 2, height: 2, alpha: 128)
+        layer.mask.pixels[3] = 0
+        let image = try #require(ASSMask.compose([layer]))
+        #expect(abs(Int(image.pixels[0]) - 127) <= 1 && image.pixels[1] == 0 && abs(Int(image.pixels[3]) - 127) <= 1)
+        #expect(image.pixels[12 + 3] == 0)
+    }
+
+    @Test func fadesTowardsABandsEdges() {
+        var mask = Self.square(size: 20)
+        mask.fade(across: true, from: 0, to: 20, ramp: 5)
+        #expect(mask[0, 0] < 40 && mask[10, 0] == 255 && mask[19, 0] < 40)
+        var cut = Self.square(size: 20)
+        cut.fade(across: false, from: 5, to: 15, ramp: 0)
+        #expect(cut[0, 2] == 0 && cut[0, 10] == 255 && cut[0, 17] == 0)
+    }
+
+    @Test func breaksCJKAsKinsokuAllows() {
+        func breaks(_ text: String) -> [Int] {
+            let units = Array(text.utf16)
+            return units.indices.filter { ASSWrapping.breaks(after: $0, in: units) }
+        }
+        // between ideographs, not before 。 or after 「
+        #expect(breaks("日本語") == [0, 1])
+        #expect(breaks("日本。") == [0])
+        #expect(breaks("「日本」") == [1])
+        // Latin breaks only after spaces; a zero-width space is a break too
+        #expect(breaks("one two") == [3])
+        #expect(breaks("one\u{200B}two") == [3])
+        // never inside a surrogate pair
+        #expect(breaks("𠀋𠀋").allSatisfy { $0 % 2 == 1 })
+    }
+
     // MARK: Drawings
 
     @Test func drawsShapes() throws {

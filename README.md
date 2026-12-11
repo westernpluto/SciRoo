@@ -41,9 +41,12 @@ The source lists two apps:
   renderer, written for the app on CoreText and CoreGraphics with no third-party code: every
   override tag (`\pos`, `\move`, `\t` animation, 3D turns about `\org`, slants, karaoke,
   fades, `\clip`/`\iclip`, vector drawings, blur), the four colours and their see-through-ness,
-  outlines, shadows and boxes, fonts the file embeds, VSFilter's font sizing, the script's wrap
-  styles, lines making room for each other, right-to-left text and fallback fonts,
-  frame-synced to the picture. The size setting
+  outlines, shadows and boxes (per run, or one per line with `BorderStyle: 4`), fonts the file
+  embeds, VSFilter's font sizing, the script's wrap styles (with kinsoku for CJK), lines making
+  room for each other (either way, `Collisions: Reverse`), the legacy `Banner` and `Scroll`
+  effects with their fades, vertical `@` fonts, right-to-left text (karaoke sweeping from the
+  right), colour emoji, fallback fonts, `Kerning`, `YCbCr Matrix` colour correction, SSA's
+  `[V4 Styles]`, v4++ margins and `Timer`, frame-synced to the picture. The size setting
   and the lift above on-screen controls reach dialogue only, and zoomed to fill, signs stay on
   what they translate while dialogue stays on screen. WebVTT and SRT
   keep their italics, colours and placement. A timing control (Earlier/Later) fixes a file

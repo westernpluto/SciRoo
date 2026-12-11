@@ -49,6 +49,29 @@ struct LayoutSnapshotTests {
     Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,I {\u1}underline{\u0} and {\s1}strike{\s0} this
     """#
 
+    /// The rest of the format: a banner, text scrolling up through a band (fading at its
+    /// edges), vertical text, colour emoji, and one box behind a whole line (BorderStyle 4).
+    static let moreASS = #"""
+    [Script Info]
+    PlayResX: 640
+    PlayResY: 360
+    ScaledBorderAndShadow: yes
+    YCbCr Matrix: TV.709
+
+    [V4+ Styles]
+    Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+    Style: Default,Arial,26,&H00FFFFFF,&H00B0B0B0,&H00202020,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,30,30,20,1
+    Style: Boxed,Arial,22,&H00FFFFFF,&H000000FF,&H00000000,&H60301010,0,0,0,0,100,100,0,0,4,6,0,2,30,30,20,1
+
+    [Events]
+    Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+    Dialogue: 0,0:00:00.00,0:00:30.00,Default,,0,0,0,Banner;8,A banner crosses the screen ★ and goes on
+    Dialogue: 0,0:00:00.00,0:00:30.00,Default,,0,0,0,Scroll up;60;250;12;30,Rolling up\NAnother line\NAnd a third
+    Dialogue: 0,0:00:00.00,0:00:30.00,Default,,0,0,0,,{\an5\pos(560,170)\fn@Hiragino Sans\frz270\fs30}縦書きのテキスト
+    Dialogue: 0,0:00:00.00,0:00:30.00,Default,,0,0,0,,{\an5\pos(120,170)\fs48}😀🎉
+    Dialogue: 0,0:00:00.00,0:00:30.00,Boxed,,0,0,0,,One box behind\Nthe whole line
+    """#
+
     static let styledVTT = """
     WEBVTT
 
@@ -123,7 +146,8 @@ struct LayoutSnapshotTests {
                                    size: size, name: "subtitles-styles", settle: .milliseconds(300))
             // the same ASS as SciRoo's renderer draws it, as the player shows it
             for (name, file, time) in [("ass-dialogue", SubtitlesTests.crunchyroll, 13.0), ("ass-sign", SubtitlesTests.crunchyroll, 16.0),
-                                       ("ass-styles", Self.styledASS, 5.1), ("ass-effects", Self.effectsASS, 2.5)] {
+                                       ("ass-styles", Self.styledASS, 5.1), ("ass-effects", Self.effectsASS, 2.5),
+                                       ("ass-more", Self.moreASS, 1.0)] {
                 await Snapshots.render(ASSSample(file: file, time: time), size: size, name: "subtitles-\(name)", settle: .milliseconds(300))
             }
             await Snapshots.render(screen(CategoryGridView(category: .popular)), size: size, name: "category", settle: settle)

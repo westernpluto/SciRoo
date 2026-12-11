@@ -66,11 +66,8 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
         var mapping: Mapping
     }
 
-    /// A mask in its colour, before the line's fade.
-    private struct Layer {
-        var mask: ASSMask
-        var color: ASSScript.Color
-    }
+    /// A mask in its colour (or a picture), before the line's fade.
+    private typealias Layer = ASSMask.Layer
 
     private struct Placed {
         var event: ASSScript.Event
@@ -80,6 +77,10 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
         var x: Double, y: Double
         var anchorX: Double, anchorY: Double
         var direction: Int
+        /// It makes room for other lines, and they for it.
+        var collides: Bool
+        /// A banner's or scroll's band (canvas units, across or down), fading over `ramp`.
+        var band: (across: Bool, start: Double, end: Double, ramp: Double)?
     }
 
     private let queue = DispatchQueue(label: "dev.sciroo.ass", qos: .userInteractive)
@@ -150,7 +151,7 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
         for index in active {
             guard let line = place(index, at: seconds, mapping: mapping, options: options) else { continue }
             placed[index] = line
-            if !line.line.isPositioned {
+            if line.collides {
                 requests.append(ASSCollisions.Request(event: index, layer: line.event.layer,
                                                       rect: .init(x0: line.x, y0: line.y, x1: line.x + Double(line.block.width),
                                                                   y1: line.y + Double(line.block.height)),
@@ -190,12 +191,17 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
         lastSignature = signature
         guard !same else { return Result(frame: last, changed: false) }
 
+        // colours chosen against another YUV matrix than the video's, as the typesetter saw them
+        let videoMatrix: ASSScript.Matrix = mapping.storageHeight > 576 ? .bt709 : .bt601
+        let correction = script.colorMatrix.flatMap { $0 == videoMatrix ? nil : $0 }
         var layers: [ASSMask.Layer] = []
         for entry in ordered {
-            for layer in entry.layers {
-                var color = layer.color
-                color.alpha = ASSTags.faded(color.alpha, by: entry.fade)
-                layers.append(ASSMask.Layer(mask: layer.mask, color: color))
+            for var layer in entry.layers {
+                if layer.image == nil, let correction {
+                    layer.color = ASSScript.corrected(layer.color, from: correction, to: videoMatrix)
+                }
+                layer.color.alpha = ASSTags.faded(layer.color.alpha, by: entry.fade)
+                layers.append(layer)
             }
         }
         last = Self.image(ASSMask.compose(layers))
@@ -242,7 +248,7 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
             block = cached.block
         } else {
             block = ASSTypesetter.layout(line.segments, fonts: fonts, wrapWidth: CGFloat(wrapWidth), wrapStyle: line.wrapStyle,
-                                         stretch: CGFloat(stretch))
+                                         stretch: CGFloat(stretch), kerning: script.kerning)
             layouts[index] = (layoutKey, block)
         }
         guard !block.rows.isEmpty else { return nil }
@@ -251,6 +257,8 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
         let column = (line.alignment - 1) % 3
         let row = line.alignment >= 7 ? 0 : line.alignment >= 4 ? 1 : 2 // top, middle, bottom
         var x: Double, y: Double
+        var collides = dialogue
+        var band: (across: Bool, start: Double, end: Double, ramp: Double)?
         if let position = line.position {
             x = position.x - [0, width / 2, width][column]
             y = position.y - [0, height / 2, height][row]
@@ -261,14 +269,33 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
             default: x = area.minX + line.marginL + (area.width - line.marginL - line.marginR - width) / 2
             }
             switch row {
-            case 0: y = area.minY + line.marginV
+            case 0: y = area.minY + line.marginTop
             case 1: y = area.midY - height / 2
-            default: y = area.maxY - line.marginV - height - options.lift / 100 * area.height
+            default: y = area.maxY - line.marginBottom - height - options.lift / 100 * area.height
+            }
+            // the legacy effects: a banner across the screen, or text scrolling through a band
+            let elapsed = (seconds - event.start) * 1000
+            switch line.effect {
+            case .banner(let delay, let leftToRight, let fade):
+                let shift = elapsed / delay
+                x = leftToRight ? shift - width : script.playResX - shift
+                collides = false
+                band = (true, 0, script.playResX, fade)
+            case .scroll(let up, let top, let bottom, let delay, let fade):
+                let (from, to) = bottom > top ? (top, bottom) : (0, script.playResY)
+                let shift = elapsed / delay
+                y = up ? to - shift : from + shift - height
+                collides = false
+                band = (false, from, to, fade)
+            case nil:
+                break
             }
         }
+        // `Collisions: Reverse`: lines make room the other way
+        let direction = (row == 0 ? 1 : -1) * (script.reverseCollisions ? -1 : 1)
         return Placed(event: event, line: line, block: block, layoutKey: layoutKey, x: x, y: y,
                       anchorX: x + [0, width / 2, width][column], anchorY: y + [0, height / 2, height][row],
-                      direction: row == 0 ? 1 : -1)
+                      direction: direction, collides: collides, band: band)
     }
 
     /// What a line's drawing depends on now: the same key, the same masks.
@@ -302,7 +329,19 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
         let origin = line.origin ?? (placed.anchorX, placed.anchorY)
         let frameBounds = CGRect(x: 0, y: 0, width: mapping.frameWidth, height: mapping.frameHeight)
 
-        var shadows: [Layer] = [], borders: [Layer] = [], fills: [Layer] = []
+        var boxes: [Layer] = [], shadows: [Layer] = [], borders: [Layer] = [], fills: [Layer] = []
+        // BorderStyle 4: one box behind the whole line, in its back colour
+        if let first = block.rows.lazy.flatMap(\.pieces).first, line.segments[first.segment].style.borderStyle == 4 {
+            let style = line.segments[first.segment].style
+            let padX = min(style.borderX * borderScaleX, 1000) / scaleX, padY = min(style.borderY * borderScaleY, 1000) / scaleY
+            let rect = CGRect(x: placed.x - padX, y: placed.y - padY, width: Double(block.width) + 2 * padX,
+                              height: Double(block.height) + 2 * padY)
+            let whole = Placement(local: .zero, origin: CGPoint(x: origin.x, y: origin.y), style: style, scaleX: scaleX, scaleY: scaleY,
+                                  picture: CGPoint(x: mapping.pictureX, y: mapping.pictureY))
+            if let box = Self.raster(whole.map(CGPath(rect: rect, transform: nil)), limit: frameBounds), style.back.alpha < 255 {
+                boxes.append(Layer(mask: box, color: style.back))
+            }
+        }
         var rowTop = placed.y
         for row in block.rows {
             let column = (line.alignment - 1) % 3
@@ -347,23 +386,37 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
                     case .sweep:
                         let progress = karaoke.duration > 0 ? min(max((now - karaoke.start) / karaoke.duration, 0), 1) : (started ? 1 : 0)
                         let extent = syllables[karaoke.syllable] ?? (piece.x, piece.x + piece.width)
-                        let split = extent.start + (extent.end - extent.start) * CGFloat(progress) - piece.x
-                        if split <= 0 {
+                        // left to right, or from the right in right-to-left text
+                        let sung = (extent.end - extent.start) * CGFloat(progress)
+                        let split = (piece.rightToLeft ? extent.end - sung : extent.start + sung) - piece.x
+                        let before = piece.rightToLeft ? split >= piece.width : split <= 0
+                        let after = piece.rightToLeft ? split <= 0 : split >= piece.width
+                        if before {
                             fillColor = style.secondary
-                        } else if split < piece.width {
+                        } else if !after {
                             let tall = (row.ascent + row.descent) * 3
                             let reach = piece.width + tall
-                            sweep = (placement.map(CGPath(rect: CGRect(x: -reach, y: -tall, width: split + reach, height: 2 * tall), transform: nil)),
-                                     placement.map(CGPath(rect: CGRect(x: split, y: -tall, width: reach, height: 2 * tall), transform: nil)))
+                            let left = placement.map(CGPath(rect: CGRect(x: -reach, y: -tall, width: split + reach, height: 2 * tall), transform: nil))
+                            let right = placement.map(CGPath(rect: CGRect(x: split, y: -tall, width: reach, height: 2 * tall), transform: nil))
+                            sweep = piece.rightToLeft ? (right, left) : (left, right)
                         }
                     }
                 }
 
-                let boxed = style.borderStyle == 3 || style.borderStyle == 4
+                let boxed = style.borderStyle == 3
+                // BorderStyle 4's box (above) takes the shadow's colour: the glyphs cast none
+                let casts = style.borderStyle != 4
                 // VSFilter's rules: an outline keeps what's under an opaque fill (no seam between
                 // them) unless the line's fading; a shadow takes in the fill unless it's invisible
                 let opaqueFill = style.primary.alpha == 0 && style.secondary.alpha == 0 && line.fade == 0
                 let fillInShadow = style.primary.alpha != 255 || boxed || segment.karaoke.map { $0.kind != .instant } == true
+                // glyphs with no outline (colour emoji): drawn as pictures, as see-through as the fill
+                for glyph in piece.colorGlyphs {
+                    if let picture = Self.picture(glyph, placement: placement, limit: limit) {
+                        fills.append(Layer(image: picture.pixels, x: picture.x, y: picture.y, width: picture.width,
+                                           height: picture.height, alpha: style.primary.alpha))
+                    }
+                }
                 var fill = Self.raster(fillPath, embolden: embolden, limit: limit)
                 guard fill != nil || boxed else { continue }
                 if boxed {
@@ -380,14 +433,14 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
                         var hollow = dilated
                         if let fill { hollow.subtract(fill) }
                         if outlineShown { borders.append(Layer(mask: opaqueFill ? dilated : hollow, color: style.outline)) }
-                        if shadowX != 0 || shadowY != 0 {
+                        if casts, shadowX != 0 || shadowY != 0 {
                             shadows.append(Layer(mask: (fillInShadow ? dilated : hollow).offset(dx: shadowX, dy: shadowY), color: style.back))
                         }
                     }
                 } else {
                     // no outline: the fill itself is softened, and casts the shadow
                     fill = fill.map(soften)
-                    if let fill, fillInShadow, shadowX != 0 || shadowY != 0 {
+                    if let fill, fillInShadow, casts, shadowX != 0 || shadowY != 0 {
                         shadows.append(Layer(mask: fill.offset(dx: shadowX, dy: shadowY), color: style.back))
                     }
                 }
@@ -407,7 +460,7 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
             rowTop += Double(row.height)
         }
 
-        var layers = shadows + borders + fills
+        var layers = boxes + shadows + borders + fills
         // the line's clip, over all of it
         if let clip = line.clip {
             switch clip {
@@ -431,7 +484,17 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
                 }
             }
         }
-        return layers.compactMap { layer in layer.mask.trimmed().map { Layer(mask: $0, color: layer.color) } }
+        // a banner's or scroll's band: nothing outside it, fading towards its edges
+        if let band = placed.band {
+            let (start, end, ramp) = band.across
+                ? (mapping.pictureX + band.start * scaleX, mapping.pictureX + band.end * scaleX, band.ramp * scaleX)
+                : (mapping.pictureY + band.start * scaleY, mapping.pictureY + band.end * scaleY, band.ramp * scaleY)
+            for index in layers.indices { layers[index].mask.fade(across: band.across, from: start, to: end, ramp: ramp) }
+        }
+        return layers.compactMap { layer in
+            guard layer.image == nil else { return layer.mask.isEmpty ? nil : layer }
+            return layer.mask.trimmed().map { Layer(mask: $0, color: layer.color) }
+        }
     }
 
     /// Where a run's outline goes: from its own space (x from its start, y down from its
@@ -481,6 +544,12 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
             let distance = ASSRenderer.cameraDistance
             let depth = max(z4 + distance, 1)
             return CGPoint(x: Double(origin.x) + x4 * distance / depth, y: Double(origin.y) + y3 * distance / depth)
+        }
+
+        /// A point in the run's space → the frame's pixels.
+        func pixel(_ point: CGPoint) -> CGPoint {
+            let onCanvas = canvas(point)
+            return CGPoint(x: picture.x + onCanvas.x * scaleX, y: picture.y + onCanvas.y * scaleY)
         }
 
         func map(_ path: CGPath) -> CGPath {
@@ -605,6 +674,44 @@ nonisolated final class ASSRenderer: @unchecked Sendable {
         }
         guard any else { return nil }
         return ASSMask(x: Int(box.minX), y: Int(box.minY), width: width, height: height, pixels: pixels)
+    }
+
+    /// A colour glyph (an emoji) drawn as the picture it is, where its run puts it (turns and
+    /// slants followed as far as a flat transform can), in premultiplied RGBA.
+    private static func picture(_ glyph: ASSTypesetter.ColorGlyph, placement: Placement, limit: CGRect)
+        -> (x: Int, y: Int, width: Int, height: Int, pixels: [UInt8])? {
+        let origin = placement.pixel(.zero), across = placement.pixel(CGPoint(x: 1, y: 0)), down = placement.pixel(CGPoint(x: 0, y: 1))
+        let toFrame = CGAffineTransform(a: across.x - origin.x, b: across.y - origin.y, c: down.x - origin.x, d: down.y - origin.y,
+                                        tx: origin.x, ty: origin.y)
+        let transform = CGAffineTransform(a: glyph.scaleX, b: 0, c: 0, d: -glyph.scaleY, tx: glyph.position.x, ty: glyph.position.y)
+            .concatenating(toFrame)
+        var symbol = glyph.glyph
+        let bounds = CTFontGetBoundingRectsForGlyphs(glyph.font, .default, &symbol, nil, 1)
+        var box = bounds.insetBy(dx: -1, dy: -1).applying(transform).intersection(limit)
+        guard !box.isNull, !box.isEmpty else { return nil }
+        box = box.integral
+        let width = Int(box.width), height = Int(box.height)
+        guard width > 0, height > 0, width * height < 16_000_000,
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 1, y: -1)
+        context.translateBy(x: -box.minX, y: -box.minY)
+        context.concatenate(transform)
+        var position = CGPoint.zero
+        CTFontDrawGlyphs(glyph.font, &symbol, &position, 1, context)
+        guard let data = context.data else { return nil }
+        let bytesPerRow = context.bytesPerRow, source = data.assumingMemoryBound(to: UInt8.self)
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        pixels.withUnsafeMutableBufferPointer { target in
+            for row in 0..<height {
+                let from = source + row * bytesPerRow
+                for byte in 0..<(width * 4) { target[row * width * 4 + byte] = from[byte] }
+            }
+        }
+        return (Int(box.minX), Int(box.minY), width, height, pixels)
     }
 
     /// Blended pixels → an image, with where it goes.

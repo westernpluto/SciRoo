@@ -149,6 +149,11 @@ nonisolated enum ASSTags {
         var isPositioned: Bool { position != nil }
         /// Its margins (its own, else its style's).
         var marginL: Double, marginR: Double, marginV: Double
+        /// Its distance from the top and from the bottom (SSA v4++ gives them apart; else both
+        /// are its vertical margin).
+        var marginTop: Double, marginBottom: Double
+        /// A banner or scroll (the Effect field), unless it's placed exactly.
+        var effect: ASSScript.Effect? = nil
     }
 
     // MARK: Reading
@@ -579,7 +584,10 @@ nonisolated enum ASSTags {
                 for tag in tags { if case .wrap(let value) = tag { wrap = value ?? script.wrapStyle } }
             }
         }
-        let wrapStyle = wrap ?? script.wrapStyle
+        let effect = ASSScript.effect(event.effect)
+        // a banner runs on one row
+        var wrapStyle = wrap ?? script.wrapStyle
+        if case .banner = effect { wrapStyle = 2 }
 
         func append(_ text: String) {
             if var last = segments.last, last.style == run, last.karaoke == karaoke {
@@ -606,9 +614,12 @@ nonisolated enum ASSTags {
         }
 
         return Line(segments: segments, alignment: alignment ?? style.alignment, position: position, origin: origin,
-                    fade: fade ?? 0, clip: clip, inverseClip: inverseClip, wrapStyle: wrapStyle, isAnimated: animated,
+                    fade: fade ?? 0, clip: clip, inverseClip: inverseClip, wrapStyle: wrapStyle, isAnimated: animated || effect != nil,
                     marginL: event.marginL ?? style.marginL, marginR: event.marginR ?? style.marginR,
-                    marginV: event.marginV ?? style.marginV)
+                    marginV: event.marginV ?? style.marginV,
+                    marginTop: event.marginT ?? event.marginV ?? style.marginT ?? style.marginV,
+                    marginBottom: event.marginB ?? event.marginV ?? style.marginB ?? style.marginV,
+                    effect: position == nil ? effect : nil)
     }
 
     /// `\fade(a1,a2,a3,t1,t2,t3,t4)` at `now` (milliseconds from the line's start): `a1` until

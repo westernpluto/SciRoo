@@ -232,10 +232,51 @@ nonisolated struct ASSMask: Sendable {
         return result
     }
 
-    /// One mask in its colour (alpha: how see-through, 0 opaque).
+    /// Faded out towards the ends of the stretch from `start` to `end` (frame pixels, across
+    /// or down), over `ramp` pixels at each end; nothing outside it (a banner's or a scroll's
+    /// edges).
+    mutating func fade(across: Bool, from start: Double, to end: Double, ramp: Double) {
+        guard width > 0, height > 0 else { return }
+        let count = across ? width : height, origin = across ? x : y
+        let factors = (0..<count).map { index -> Double in
+            let center = Double(origin + index) + 0.5
+            let inside = min(center - start, end - center)
+            if inside <= 0 { return 0 }
+            return ramp > 0 ? min(inside / ramp, 1) : 1
+        }
+        let width = self.width
+        pixels.withUnsafeMutableBufferPointer { pixels in
+            for row in 0..<height {
+                for column in 0..<width {
+                    let factor = factors[across ? column : row]
+                    if factor >= 1 { continue }
+                    let index = row * width + column
+                    pixels[index] = UInt8((Double(pixels[index]) * factor).rounded())
+                }
+            }
+        }
+    }
+
+    /// One mask in its colour (alpha: how see-through, 0 opaque), or a picture (a colour
+    /// emoji): premultiplied RGBA over the mask's box, the mask saying how much of it shows
+    /// (clips cut it), the colour's alpha how see-through it is.
     nonisolated struct Layer: Sendable {
         var mask: ASSMask
         var color: ASSScript.Color
+        var image: [UInt8]? = nil
+
+        init(mask: ASSMask, color: ASSScript.Color) {
+            self.mask = mask
+            self.color = color
+        }
+
+        /// A picture at `x`, `y` (frame pixels), all of it showing.
+        init(image: [UInt8], x: Int, y: Int, width: Int, height: Int, alpha: UInt8) {
+            mask = ASSMask(x: x, y: y, width: width, height: height,
+                           pixels: [UInt8](repeating: 255, count: max(width * height, 0)))
+            color = ASSScript.Color(red: 255, green: 255, blue: 255, alpha: alpha)
+            self.image = image
+        }
     }
 
     /// The layers blended in order, each over what's under it, into one image of premultiplied
@@ -250,9 +291,34 @@ nonisolated struct ASSMask: Sendable {
         pixels.withUnsafeMutableBufferPointer { target in
             for layer in visible {
                 let mask = layer.mask
-                let red = Int(layer.color.red), green = Int(layer.color.green), blue = Int(layer.color.blue)
                 let opacity = 255 - Int(layer.color.alpha)
                 let left = mask.x - minX, top = mask.y - minY
+                if let image = layer.image, image.count >= mask.width * mask.height * 4 {
+                    // a picture: its own colours, as much of it as shows, as opaque as it is
+                    image.withUnsafeBufferPointer { picture in
+                        mask.pixels.withUnsafeBufferPointer { cover in
+                            for row in 0..<mask.height {
+                                let from = row * mask.width
+                                var to = (top + row) * stride + left * 4
+                                for column in 0..<mask.width {
+                                    let scale = Int(cover[from + column]) * opacity
+                                    let at = (from + column) * 4
+                                    let alpha = Int(picture[at + 3]) * scale / 65025
+                                    if alpha != 0 {
+                                        let rest = 255 - alpha
+                                        target[to] = UInt8(min(Int(picture[at]) * scale / 65025 + Int(target[to]) * rest / 255, 255))
+                                        target[to + 1] = UInt8(min(Int(picture[at + 1]) * scale / 65025 + Int(target[to + 1]) * rest / 255, 255))
+                                        target[to + 2] = UInt8(min(Int(picture[at + 2]) * scale / 65025 + Int(target[to + 2]) * rest / 255, 255))
+                                        target[to + 3] = UInt8(min(alpha + Int(target[to + 3]) * rest / 255, 255))
+                                    }
+                                    to += 4
+                                }
+                            }
+                        }
+                    }
+                    continue
+                }
+                let red = Int(layer.color.red), green = Int(layer.color.green), blue = Int(layer.color.blue)
                 mask.pixels.withUnsafeBufferPointer { source in
                     for row in 0..<mask.height {
                         let from = row * mask.width

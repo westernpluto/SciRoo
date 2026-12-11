@@ -54,4 +54,32 @@ nonisolated enum ASSWrapping {
         rows.insert(0..<end, at: 0)
         return rows
     }
+
+    /// Whether a row may break after the UTF-16 unit at `index`: after a space or a
+    /// zero-width space, and between CJK characters, though not before closing punctuation or
+    /// small kana, nor after opening punctuation (kinsoku), nor inside a surrogate pair.
+    static func breaks(after index: Int, in units: [UInt16]) -> Bool {
+        guard index >= 0, index < units.count - 1 else { return false }
+        let here = units[index], next = units[index + 1]
+        if UTF16.isLeadSurrogate(here) { return false }
+        if here == 0x20 || here == 0x09 || here == 0x3000 || here == 0x200B { return next != 0x20 }
+        if next == 0x20 || next == 0x200B { return false }
+        guard isCJK(here) || isCJK(next) else { return false }
+        return !noStart.contains(next) && !noEnd.contains(here)
+    }
+
+    /// Characters a CJK row mustn't start with (closing punctuation, small kana, marks).
+    static let noStart: Set<UInt16> = Set("、。，．）」』】〕〉》〟’”！？ー…‥・：；々ゝゞヽヾぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ%）],.!?:;".utf16)
+    /// Characters a CJK row mustn't end with (opening punctuation).
+    static let noEnd: Set<UInt16> = Set("（「『【〔〈《〝‘“([".utf16)
+
+    static func isCJK(_ unit: UInt16) -> Bool {
+        switch unit {
+        case 0x2E80...0x2FDF, 0x3001...0x303F, 0x3040...0x30FF, 0x3100...0x312F, 0x3190...0x31FF,
+             0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0xFF00...0xFFEF, 0xAC00...0xD7AF:
+            true
+        default:
+            false
+        }
+    }
 }

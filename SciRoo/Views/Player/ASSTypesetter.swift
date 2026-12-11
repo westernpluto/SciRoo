@@ -22,6 +22,19 @@ nonisolated enum ASSTypesetter {
         let embolden: CGFloat
         /// Its stretch's height above and below the baseline.
         let ascent: CGFloat, descent: CGFloat
+        /// Glyphs with no outline (colour emoji), drawn as the pictures they are.
+        var colorGlyphs: [ColorGlyph] = []
+        /// Right-to-left text (a karaoke sweep crosses it from the right).
+        var rightToLeft = false
+    }
+
+    /// A glyph with no outline to draw (a colour emoji): where its origin is in its run's
+    /// space, and how it's stretched.
+    nonisolated struct ColorGlyph: @unchecked Sendable {
+        let font: CTFont
+        let glyph: CGGlyph
+        let position: CGPoint
+        let scaleX: CGFloat, scaleY: CGFloat
     }
 
     nonisolated struct Row: Sendable {
@@ -40,17 +53,21 @@ nonisolated enum ASSTypesetter {
     private static let segmentKey = NSAttributedString.Key("SciRooASSSegment")
     private static let fontKey = NSAttributedString.Key(kCTFontAttributeName as String)
     private static let ligatureKey = NSAttributedString.Key(kCTLigatureAttributeName as String)
+    private static let kernKey = NSAttributedString.Key(kCTKernAttributeName as String)
+    /// In an `@` font, characters from here on stand upright (turned against the line), as
+    /// VSFilter's vertical fonts set them.
+    static let verticalFrom: unichar = 0x02F1
     /// VSFilter's slant for an italic made by hand.
     static let slant: CGFloat = 0.2126
 
     /// The line's stretches set in rows no wider than `wrapWidth` (as `wrapStyle` wraps),
-    /// letters stretched across by `stretch` beyond what they ask.
+    /// letters stretched across by `stretch` beyond what they ask, kerned only if `kerning`.
     static func layout(_ segments: [ASSTags.Segment], fonts: ASSFontLibrary, wrapWidth: CGFloat, wrapStyle: Int,
-                       stretch: CGFloat = 1) -> Block {
+                       stretch: CGFloat = 1, kerning: Bool = false) -> Block {
         var rows: [Row] = []
         for paragraph in paragraphs(segments) {
             rows += setParagraph(paragraph.items, fallback: paragraph.fallback, segments: segments, fonts: fonts,
-                                 wrapWidth: wrapWidth, wrapStyle: wrapStyle, stretch: stretch)
+                                 wrapWidth: wrapWidth, wrapStyle: wrapStyle, stretch: stretch, kerning: kerning)
         }
         // trailing empty rows (a line ending in \N) still take their height, as in VSFilter
         let width = rows.map(\.width).max() ?? 0
@@ -98,6 +115,8 @@ nonisolated enum ASSTypesetter {
         let spacing: CGFloat
         let size: CGFloat
         let underline: Bool, strikeOut: Bool
+        /// An `@` font: CJK characters stand upright against the line.
+        let vertical: Bool
         /// A drawing's `\pbo`.
         let baselineOffset: CGFloat
         var ascent: CGFloat { face.ascent * size * scaleY }
@@ -107,16 +126,25 @@ nonisolated enum ASSTypesetter {
     private static func metrics(_ style: ASSTags.RunStyle, fonts: ASSFontLibrary, stretch: CGFloat) -> Metrics {
         let face = fonts.face(named: style.fontName, weight: style.weight, italic: style.italic)
         let size = CGFloat(max(style.fontSize, 0.1))
-        return Metrics(face: face, font: fonts.font(face, size: size * face.emPerSize),
+        let vertical = style.fontName.trimmingCharacters(in: .whitespaces).hasPrefix("@")
+        var font = fonts.font(face, size: size * face.emPerSize)
+        if vertical {
+            // the font's vertical alternates (its 'vert' feature), as vertical fonts are shaped
+            let feature: [String: Any] = [kCTFontOpenTypeFeatureTag as String: "vert", kCTFontOpenTypeFeatureValue as String: 1]
+            let descriptor = CTFontDescriptorCreateWithAttributes([kCTFontFeatureSettingsAttribute as String: [feature]] as CFDictionary)
+            font = CTFontCreateCopyWithAttributes(font, 0, nil, descriptor)
+        }
+        return Metrics(face: face, font: font,
                        scaleX: CGFloat(style.scaleX) * stretch, scaleY: CGFloat(style.scaleY),
                        spacing: CGFloat(style.spacing), size: size, underline: style.underline, strikeOut: style.strikeOut,
+                       vertical: vertical,
                        baselineOffset: CGFloat(style.baselineOffset))
     }
 
     // MARK: Setting a paragraph
 
     private static func setParagraph(_ items: [Item], fallback: Int, segments: [ASSTags.Segment], fonts: ASSFontLibrary,
-                                     wrapWidth: CGFloat, wrapStyle: Int, stretch: CGFloat) -> [Row] {
+                                     wrapWidth: CGFloat, wrapStyle: Int, stretch: CGFloat, kerning: Bool) -> [Row] {
         var metricsCache: [Int: Metrics] = [:]
         func metricsFor(_ segment: Int) -> Metrics {
             if let found = metricsCache[segment] { return found }
@@ -139,6 +167,8 @@ nonisolated enum ASSTypesetter {
                 let metrics = metricsFor(item.segment)
                 var attributes: [NSAttributedString.Key: Any] = [fontKey: metrics.font, segmentKey: NSNumber(value: item.segment)]
                 if metrics.spacing != 0 { attributes[ligatureKey] = NSNumber(value: 0) }
+                // VSFilter doesn't kern unless the script asks
+                if !kerning { attributes[kernKey] = NSNumber(value: 0) }
                 string.append(NSAttributedString(string: text, attributes: attributes))
             } else {
                 string.append(NSAttributedString(string: "\u{FFFC}", attributes: [segmentKey: NSNumber(value: item.segment)]))
@@ -152,6 +182,7 @@ nonisolated enum ASSTypesetter {
 
         // each character's share of the width, from the whole paragraph shaped at once
         let length = string.length
+        let characters = (string.string as NSString)
         var advances = [CGFloat](repeating: 0, count: length)
         let measured = CTLineCreateWithAttributedString(string as CFAttributedString)
         for run in (CTLineGetGlyphRuns(measured) as? [CTRun]) ?? [] {
@@ -164,8 +195,15 @@ nonisolated enum ASSTypesetter {
             var indices = [CFIndex](repeating: 0, count: count)
             CTRunGetAdvances(run, CFRange(location: 0, length: 0), &glyphAdvances)
             CTRunGetStringIndices(run, CFRange(location: 0, length: 0), &indices)
+            let runFont = attributes[fontKey.rawValue].map { $0 as! CTFont } ?? metrics.font
+            var glyphs = [CGGlyph](repeating: 0, count: count)
+            CTRunGetGlyphs(run, CFRange(location: 0, length: 0), &glyphs)
             for glyph in 0..<count where indices[glyph] < length {
-                advances[indices[glyph]] += glyphAdvances[glyph].width * metrics.scaleX + metrics.spacing
+                var width = glyphAdvances[glyph].width
+                if metrics.vertical, characters.character(at: indices[glyph]) >= verticalFrom {
+                    width = verticalAdvance(runFont, glyphs[glyph])
+                }
+                advances[indices[glyph]] += width * metrics.scaleX + metrics.spacing
             }
         }
         for (index, drawing) in drawings {
@@ -173,17 +211,10 @@ nonisolated enum ASSTypesetter {
             advances[ranges[index].location] = drawing.bounds.width * metrics.scaleX
         }
 
-        // where it may break: after a space, around CJK characters
-        let characters = (string.string as NSString)
-        func unit(_ index: Int) -> unichar { characters.character(at: index) }
-        func breaksAfter(_ index: Int) -> Bool {
-            guard index < length - 1 else { return false }
-            let here = unit(index), next = unit(index + 1)
-            if UTF16.isLeadSurrogate(here) { return false }
-            if here == 0x20 || here == 0x09 || here == 0x3000 { return next != 0x20 }
-            if next == 0x20 { return false }
-            return isCJK(here) || isCJK(next)
-        }
+        // where it may break (see ASSWrapping)
+        let units = Array(string.string.utf16)
+        func unit(_ index: Int) -> unichar { units[index] }
+        func breaksAfter(_ index: Int) -> Bool { ASSWrapping.breaks(after: index, in: units) }
         var chunks: [(start: Int, end: Int, width: CGFloat, trailing: CGFloat)] = []
         var start = 0
         for index in 0..<length where breaksAfter(index) || index == length - 1 {
@@ -214,14 +245,11 @@ nonisolated enum ASSTypesetter {
         return rows
     }
 
-    private static func isCJK(_ unit: unichar) -> Bool {
-        switch unit {
-        case 0x2E80...0x2FDF, 0x3001...0x303F, 0x3040...0x30FF, 0x3100...0x312F, 0x3190...0x31FF,
-             0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0xFF00...0xFFEF, 0xAC00...0xD7AF:
-            true
-        default:
-            false
-        }
+    /// A glyph's advance down a vertical line.
+    private static func verticalAdvance(_ font: CTFont, _ glyph: CGGlyph) -> CGFloat {
+        var glyph = glyph
+        let advance = abs(CTFontGetAdvancesForGlyphs(font, .vertical, &glyph, nil, 1))
+        return advance > 0 ? CGFloat(advance) : CTFontGetAscent(font) + CTFontGetDescent(font)
     }
 
     // MARK: Setting a row
@@ -237,7 +265,9 @@ nonisolated enum ASSTypesetter {
         func setGroup() {
             guard let range = group, range.length > 0 else { group = nil; return }
             group = nil
-            let line = CTLineCreateWithAttributedString(string.attributedSubstring(from: range) as CFAttributedString)
+            let substring = string.attributedSubstring(from: range)
+            let text = substring.string as NSString
+            let line = CTLineCreateWithAttributedString(substring as CFAttributedString)
             // runs left to right as they show (right-to-left text included)
             let runs = ((CTLineGetGlyphRuns(line) as? [CTRun]) ?? []).map { run -> (run: CTRun, left: CGFloat) in
                 let count = CTRunGetGlyphCount(run)
@@ -250,7 +280,7 @@ nonisolated enum ASSTypesetter {
                 guard let segment = (attributes[segmentKey.rawValue] as? NSNumber)?.intValue else { continue }
                 let metrics = metricsFor(segment)
                 let runFont = attributes[fontKey.rawValue].map { $0 as! CTFont } ?? metrics.font
-                guard let piece = Self.piece(run, font: runFont, segment: segment, metrics: metrics, at: pen) else { continue }
+                guard let piece = Self.piece(run, font: runFont, segment: segment, metrics: metrics, text: text, at: pen) else { continue }
                 pieces.append(piece)
                 pen += piece.width
                 ascent = max(ascent, piece.ascent)
@@ -285,29 +315,64 @@ nonisolated enum ASSTypesetter {
         return Row(pieces: pieces, width: pen, ascent: ascent, descent: descent)
     }
 
-    /// One run's glyphs as one outline (plus its underline and strikeout).
-    private static func piece(_ run: CTRun, font: CTFont, segment: Int, metrics: Metrics, at pen: CGFloat) -> Piece? {
+    /// One run's glyphs as one outline (plus its underline and strikeout): CJK characters in
+    /// an `@` font turned to stand upright against the line, glyphs with no outline (colour
+    /// emoji) kept as pictures.
+    private static func piece(_ run: CTRun, font: CTFont, segment: Int, metrics: Metrics, text: NSString, at pen: CGFloat) -> Piece? {
         let count = CTRunGetGlyphCount(run)
         guard count > 0 else { return nil }
         var glyphs = [CGGlyph](repeating: 0, count: count)
         var positions = [CGPoint](repeating: .zero, count: count)
         var advances = [CGSize](repeating: .zero, count: count)
+        var indices = [CFIndex](repeating: 0, count: count)
         CTRunGetGlyphs(run, CFRange(location: 0, length: 0), &glyphs)
         CTRunGetPositions(run, CFRange(location: 0, length: 0), &positions)
         CTRunGetAdvances(run, CFRange(location: 0, length: 0), &advances)
+        CTRunGetStringIndices(run, CFRange(location: 0, length: 0), &indices)
+        func upright(_ index: Int) -> Bool {
+            metrics.vertical && indices[index] < text.length && text.character(at: indices[index]) >= verticalFrom
+        }
         let path = CGMutablePath()
-        // glyphs by where they show (a right-to-left run keeps them in reading order)
-        let origin = positions.map(\.x).min() ?? 0
-        var rank = [Int](repeating: 0, count: count)
-        for (place, index) in (0..<count).sorted(by: { positions[$0].x < positions[$1].x }).enumerated() { rank[index] = place }
+        var colorGlyphs: [ColorGlyph] = []
+        let hasColorGlyphs = CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs)
         let shear = metrics.face.slanted ? slant * metrics.scaleX : 0
+        // where each glyph's origin goes along the run: CoreText's positions (marks, right-to-left
+        // order and all), or, in a vertical font, one after another by their advances down the line
+        var offsets = [CGPoint](repeating: .zero, count: count)
+        var width: CGFloat = 0
+        if metrics.vertical {
+            for index in 0..<count {
+                offsets[index] = CGPoint(x: width, y: -positions[index].y * metrics.scaleY)
+                let advance = upright(index) ? verticalAdvance(font, glyphs[index]) : advances[index].width
+                width += advance * metrics.scaleX + metrics.spacing
+            }
+        } else {
+            // glyphs by where they show (a right-to-left run keeps them in reading order)
+            let origin = positions.map(\.x).min() ?? 0
+            var rank = [Int](repeating: 0, count: count)
+            for (place, index) in (0..<count).sorted(by: { positions[$0].x < positions[$1].x }).enumerated() { rank[index] = place }
+            for index in 0..<count {
+                offsets[index] = CGPoint(x: (positions[index].x - origin) * metrics.scaleX + CGFloat(rank[index]) * metrics.spacing,
+                                         y: -positions[index].y * metrics.scaleY)
+            }
+            width = advances.reduce(0) { $0 + $1.width } * metrics.scaleX + CGFloat(count) * metrics.spacing
+        }
         for index in 0..<count {
             var transform = CGAffineTransform(a: metrics.scaleX, b: 0, c: shear, d: -metrics.scaleY,
-                                              tx: (positions[index].x - origin) * metrics.scaleX + CGFloat(rank[index]) * metrics.spacing,
-                                              ty: -positions[index].y * metrics.scaleY)
-            if let glyph = CTFontCreatePathForGlyph(font, glyphs[index], &transform) { path.addPath(glyph) }
+                                              tx: offsets[index].x, ty: offsets[index].y)
+            if upright(index) {
+                // turned a quarter anticlockwise and moved along by its vertical advance (as
+                // VSFilter's vertical fonts are), so a line turned \frz270 stands upright
+                let turn = CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: verticalAdvance(font, glyphs[index]), ty: 0)
+                transform = turn.concatenating(transform)
+            }
+            if let glyph = CTFontCreatePathForGlyph(font, glyphs[index], &transform) {
+                path.addPath(glyph)
+            } else if hasColorGlyphs {
+                colorGlyphs.append(ColorGlyph(font: font, glyph: glyphs[index], position: offsets[index],
+                                              scaleX: metrics.scaleX, scaleY: metrics.scaleY))
+            }
         }
-        let width = advances.reduce(0) { $0 + $1.width } * metrics.scaleX + CGFloat(count) * metrics.spacing
         let style = metrics.face
         let unit = metrics.size * metrics.scaleY
         // underline and strikeout as part of the outline (as VSFilter draws them)
@@ -316,7 +381,8 @@ nonisolated enum ASSTypesetter {
         if metrics.strikeOut { path.addRect(decorations.strike) }
         let embolden = style.emboldened ? metrics.size * style.emPerSize * metrics.scaleY / 32 : 0
         return Piece(segment: segment, x: pen, width: width, path: path, embolden: embolden,
-                     ascent: metrics.ascent, descent: metrics.descent)
+                     ascent: metrics.ascent, descent: metrics.descent, colorGlyphs: colorGlyphs,
+                     rightToLeft: CTRunGetStatus(run).contains(.rightToLeft))
     }
 
     private static func decorationRects(width: CGFloat, unit: CGFloat, face: ASSFontLibrary.Face) -> (underline: CGRect, strike: CGRect) {

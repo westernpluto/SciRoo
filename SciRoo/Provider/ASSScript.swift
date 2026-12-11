@@ -73,6 +73,34 @@ nonisolated struct ASSScript: Sendable {
         /// The numpad: 1–3 along the bottom, 4–6 the middle, 7–9 the top.
         var alignment = 2
         var marginL = 20.0, marginR = 20.0, marginV = 20.0
+        /// SSA v4++'s separate top and bottom margins, where the style gives them.
+        var marginT: Double? = nil, marginB: Double? = nil
+    }
+
+    /// A line's legacy effect (the event's Effect field): a banner scrolling across, or text
+    /// scrolling up or down within a band.
+    nonisolated enum Effect: Hashable, Sendable {
+        /// Across the screen, `delay` milliseconds a canvas pixel (right to left, or left to
+        /// right), fading out over `fade` canvas pixels at the edges.
+        case banner(delay: Double, leftToRight: Bool, fade: Double)
+        /// Up (or down) through the band from `top` to `bottom`, `delay` milliseconds a canvas
+        /// pixel, fading out over `fade` canvas pixels at its edges.
+        case scroll(up: Bool, top: Double, bottom: Double, delay: Double, fade: Double)
+    }
+
+    /// The YUV matrix a script's colours were chosen against (`YCbCr Matrix`).
+    nonisolated enum Matrix: Hashable, Sendable {
+        case bt601, bt709, fcc, smpte240m
+
+        /// The luma weights for red and blue.
+        var weights: (red: Double, blue: Double) {
+            switch self {
+            case .bt601: (0.299, 0.114)
+            case .bt709: (0.2126, 0.0722)
+            case .fcc: (0.30, 0.11)
+            case .smpte240m: (0.212, 0.087)
+            }
+        }
     }
 
     nonisolated struct Event: Sendable {
@@ -85,6 +113,8 @@ nonisolated struct ASSScript: Sendable {
         var name = ""
         /// Its own margins, where it sets them (nil: its style's).
         var marginL: Double? = nil, marginR: Double? = nil, marginV: Double? = nil
+        /// SSA v4++'s separate top and bottom margins, where the line gives them.
+        var marginT: Double? = nil, marginB: Double? = nil
         var effect = ""
         /// Its text, override tags (`{\pos(320,40)}`) and all.
         var text: String
@@ -100,6 +130,13 @@ nonisolated struct ASSScript: Sendable {
     var scaledBorderAndShadow = false
     /// Colliding lines stack downwards rather than up.
     var reverseCollisions = false
+    /// Kerning between letters (VSFilter doesn't kern, so it's off unless the script asks).
+    var kerning = false
+    /// The matrix the script's colours were chosen against: on video of another, they're
+    /// corrected to look as the typesetter saw them (nil: as written).
+    var colorMatrix: Matrix? = nil
+    /// SSA's timer speed, a percentage: the script's times run at this speed.
+    var timer = 100.0
     var styles: [Style] = []
     var events: [Event] = []
     /// Font files the script carries (`[Fonts]`).
@@ -169,6 +206,9 @@ nonisolated struct ASSScript: Sendable {
                 case "wrapstyle": wrapStyle = min(max(Int(value) ?? 0, 0), 3)
                 case "scaledborderandshadow": scaledBorderAndShadow = value.lowercased().hasPrefix("yes") || value == "1"
                 case "collisions": reverseCollisions = value.lowercased().hasPrefix("reverse")
+                case "kerning": kerning = value.lowercased().hasPrefix("yes") || value == "1"
+                case "ycbcr matrix": colorMatrix = Self.matrix(value)
+                case "timer": if let speed = Double(value), speed.isFinite, speed > 0 { timer = speed }
                 default: break
                 }
             case "[v4+ styles]", "[v4 styles]", "[v4++ styles]":
@@ -207,6 +247,13 @@ nonisolated struct ASSScript: Sendable {
         case (nil, nil): (playResX, playResY) = (384, 288)
         }
         fonts = fontFiles.compactMap { Self.uudecode($0) }
+        // SSA's timer: a script written to run at another speed
+        if timer != 100 {
+            for index in events.indices {
+                events[index].start *= 100 / timer
+                events[index].end *= 100 / timer
+            }
+        }
     }
 
     static let defaultStyleFormat = ["name", "fontname", "fontsize", "primarycolour", "secondarycolour", "outlinecolour",
@@ -264,6 +311,8 @@ nonisolated struct ASSScript: Sendable {
         if let margin = number(fields["marginl"]) { style.marginL = margin }
         if let margin = number(fields["marginr"]) { style.marginR = margin }
         if let margin = number(fields["marginv"]) { style.marginV = margin }
+        style.marginT = number(fields["margint"])
+        style.marginB = number(fields["marginb"])
         return style
     }
 
@@ -280,7 +329,53 @@ nonisolated struct ASSScript: Sendable {
                      style: fields["style"].map { $0.trimmingCharacters(in: .whitespaces) } ?? "Default",
                      name: fields["name"].map(String.init) ?? "",
                      marginL: margin("marginl"), marginR: margin("marginr"), marginV: margin("marginv"),
+                     marginT: margin("margint"), marginB: margin("marginb"),
                      effect: fields["effect"].map(String.init) ?? "", text: String(text))
+    }
+
+    /// `TV.601`, `PC.709` and the like (nil: `None`, or one it doesn't know).
+    static func matrix(_ raw: String) -> Matrix? {
+        let value = raw.uppercased()
+        if value.contains("601") { return .bt601 }
+        if value.contains("709") { return .bt709 }
+        if value.contains("FCC") { return .fcc }
+        if value.contains("240M") { return .smpte240m }
+        return nil
+    }
+
+    /// A colour chosen against one matrix, as it shows on video decoded with another: to YUV
+    /// with the first, back with the second (as VSFilter showed it, and as players correct for).
+    static func corrected(_ color: Color, from: Matrix, to: Matrix) -> Color {
+        guard from != to else { return color }
+        let (kr, kb) = from.weights, (kr2, kb2) = to.weights
+        let r = Double(color.red), g = Double(color.green), b = Double(color.blue)
+        let y = kr * r + (1 - kr - kb) * g + kb * b
+        let cb = (b - y) / (2 * (1 - kb)), cr = (r - y) / (2 * (1 - kr))
+        let r2 = y + 2 * (1 - kr2) * cr
+        let b2 = y + 2 * (1 - kb2) * cb
+        let g2 = (y - kr2 * r2 - kb2 * b2) / (1 - kr2 - kb2)
+        func byte(_ value: Double) -> UInt8 { UInt8(clamping: Int(value.rounded())) }
+        return Color(red: byte(r2), green: byte(g2), blue: byte(b2), alpha: color.alpha)
+    }
+
+    /// An event's Effect field: `Banner;delay[;lefttoright[;fadeawaywidth]]` or
+    /// `Scroll up;y1;y2;delay[;fadeawayheight]` (and `Scroll down`); nil for anything else.
+    static func effect(_ raw: String) -> Effect? {
+        let parts = raw.split(separator: ";", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let name = parts.first?.lowercased() else { return nil }
+        let numbers = parts.dropFirst().map { Double($0).flatMap { $0.isFinite ? $0 : nil } ?? 0 }
+        func at(_ index: Int) -> Double { index < numbers.count ? numbers[index] : 0 }
+        switch name {
+        case "banner":
+            guard !numbers.isEmpty else { return nil }
+            return .banner(delay: max(at(0), 1), leftToRight: at(1) != 0, fade: max(at(2), 0))
+        case "scroll up", "scroll down":
+            guard numbers.count >= 3 else { return nil }
+            let low = min(at(0), at(1)), high = max(at(0), at(1))
+            return .scroll(up: name == "scroll up", top: low, bottom: high, delay: max(at(2), 1), fade: max(at(3), 0))
+        default:
+            return nil
+        }
     }
 
     /// ASS's bold field: -1 or 1 bold, 0 regular, anything else a weight.
