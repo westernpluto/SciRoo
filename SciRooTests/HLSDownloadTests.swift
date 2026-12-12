@@ -249,6 +249,80 @@ struct HLSDownloadTests {
         #expect(plain.contains("\nhttps://zokoanime.video/api/stream/backup/152138/sub/seg1.m4s\n"))
     }
 
+    // MARK: Uneven audio timestamps
+
+    /// A transport stream with one AAC track (48 kHz, seven frames a PES), its PES headers
+    /// stamped with `stamps`.
+    static func transportStream(stamps: [Int64]) -> Data {
+        func packet(_ pid: Int, _ counter: Int, _ payload: [UInt8]) -> Data {
+            var bytes: [UInt8] = [0x47, UInt8(0x40 | ((pid >> 8) & 0x1F)), UInt8(pid & 0xFF), UInt8(0x10 | (counter & 0x0F))]
+            bytes += payload
+            bytes += [UInt8](repeating: 0xFF, count: 188 - bytes.count)
+            return Data(bytes)
+        }
+        func stamp(_ value: Int64) -> [UInt8] {
+            [UInt8(0x20 | ((value >> 29) & 0x0E) | 1), UInt8((value >> 22) & 0xFF), UInt8(((value >> 14) & 0xFE) | 1),
+             UInt8((value >> 7) & 0xFF), UInt8(((value << 1) & 0xFE) | 1)]
+        }
+        let pat: [UInt8] = [0x00, 0x00, 0xB0, 0x0D, 0x00, 0x01, 0xC1, 0x00, 0x00, 0x00, 0x01, 0xF0, 0x00, 0, 0, 0, 0]
+        let pmt: [UInt8] = [0x00, 0x02, 0xB0, 0x12, 0x00, 0x01, 0xC1, 0x00, 0x00, 0xE1, 0x00, 0xF0, 0x00,
+                            0x0F, 0xE1, 0x00, 0xF0, 0x00, 0, 0, 0, 0]
+        var data = packet(0, 0, pat) + packet(0x1000, 0, pmt)
+        for (index, value) in stamps.enumerated() {
+            data += packet(0x100, index, [0, 0, 1, 0xC0, 0, 0, 0x80, 0x80, 5] + stamp(value) + [0xFF, 0xF1, 0x4C, 0x80, 0x00, 0x1F, 0xFC])
+        }
+        return data
+    }
+
+    static func stamps(in data: Data) -> [Int64] {
+        let bytes = [UInt8](data)
+        return stride(from: 0, to: bytes.count, by: 188).filter { bytes[$0 + 2] == 0x00 && bytes[$0 + 1] & 0x1F == 0x01 }.map { base in
+            let at = base + 4 + 9
+            return (Int64(bytes[at] >> 1) & 0x07) << 30 | Int64(bytes[at + 1]) << 22 | (Int64(bytes[at + 2] >> 1) & 0x7F) << 15
+                | Int64(bytes[at + 3]) << 7 | Int64(bytes[at + 4] >> 1)
+        }
+    }
+
+    /// Miruro's "hop" streams (2026-12-12): made from files that kept whole milliseconds, an AAC
+    /// frame's 21⅓ ms stamped 21 or 22, so the timestamps wander by 30 ticks either way and
+    /// segments join a few samples apart. AVPlayer follows them, and the sound pops.
+    @Test func unevenAudioTimestampsAreEvenedOut() {
+        let base: Int64 = 4_177_155, step: Int64 = 7 * 1920
+        let wander: [Int64] = [0, 30, -30, 0, -30, 30, 0, 30, 0, -30, 30, -30]
+        let uneven = Self.transportStream(stamps: wander.indices.map { base + Int64($0) * step + wander[$0] })
+        #expect(TransportStream.hasUnevenAudio(uneven))
+        let evened = TransportStream.prepared(uneven)
+        #expect(Self.stamps(in: evened) == wander.indices.map { base + Int64($0) * step })
+        #expect(!TransportStream.hasUnevenAudio(evened))
+        #expect(evened.count == uneven.count)
+
+        // the next segment finds the same grid: they join exactly
+        let next = Self.transportStream(stamps: wander.indices.map { base + Int64($0 + 12) * step + wander[(wander.count - 1 - $0)] })
+        #expect(Self.stamps(in: TransportStream.prepared(next)).first == base + 12 * step)
+
+        // even already, or not a transport stream: left as it is
+        let even = Self.transportStream(stamps: (0..<12).map { base + Int64($0) * step })
+        #expect(!TransportStream.hasUnevenAudio(even))
+        #expect(TransportStream.prepared(even) == even)
+        let notStream = Data("ID3".utf8) + Data(repeating: 0xFF, count: 5000)
+        #expect(TransportStream.prepared(notStream) == notStream)
+    }
+
+    @Test func findsTheAudioToSample() {
+        let master = URL(string: "https://bl.example/playlist/abc/master.m3u8")!
+        let text = """
+        #EXTM3U
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="stereo",NAME="Japanese",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE="jpn",URI="a1/playlist.m3u8"
+        #EXT-X-STREAM-INF:BANDWIDTH=2098611,RESOLUTION=1920x1080,AUDIO="stereo"
+        v1/playlist.m3u8
+        """
+        #expect(DisguisedSegments.audioPlaylist(text, url: master)?.absoluteString == "https://bl.example/playlist/abc/a1/playlist.m3u8")
+        #expect(DisguisedSegments.audioPlaylist("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n", url: master) == nil)
+        let media = "#EXTM3U\n#EXTINF:5,\n//bl1.example/a/000.jpg\n#EXTINF:5,\n//bl1.example/a/001.jpg\n#EXTINF:5,\n//bl1.example/a/002.jpg\n"
+        #expect(DisguisedSegments.sampleSegment(media, url: master)?.absoluteString == "https://bl1.example/a/001.jpg")
+        #expect(DisguisedSegments.sampleSegment("#EXTM3U\n#EXTINF:5,\nonly.ts\n", url: master)?.lastPathComponent == "only.ts")
+    }
+
     // MARK: Politeness
 
     @Test func tooManyRequestsWaitsAndSlowsDown() {

@@ -436,6 +436,160 @@ nonisolated enum TransportStream {
         let offset = start(of: data)
         return offset > 0 ? data.subdata(in: data.startIndex + offset..<data.endIndex) : data
     }
+
+    /// Just the packets, their audio's timestamps evened out (see `evenedAudio`): what
+    /// AVPlayer's given of a transport stream segment, downloaded or passed on.
+    static func prepared(_ data: Data) -> Data {
+        evenedAudio(cleaned(data))
+    }
+
+    // MARK: Audio timestamps
+
+    /// One audio timestamp in the data: where its five bytes are, and its value (90 kHz).
+    private struct Stamp {
+        var pts: Int64, ptsAt: Int
+        var dts: Int64?, dtsAt: Int?
+    }
+
+    /// The AAC audio's timestamps (PES headers) and its frames' length in 90 kHz ticks.
+    private static func audioStamps(_ bytes: [UInt8]) -> (stamps: [Stamp], frame: Double)? {
+        let packets = bytes.count / packetSize
+        guard packets > 2, bytes[0] == 0x47 else { return nil }
+        func payload(_ index: Int) -> (start: Int, end: Int, pid: Int, unitStart: Bool)? {
+            let base = index * packetSize
+            guard bytes[base] == 0x47 else { return nil }
+            let pid = (Int(bytes[base + 1] & 0x1F) << 8) | Int(bytes[base + 2])
+            let control = (bytes[base + 3] >> 4) & 0x3
+            var start = base + 4
+            if control == 2 || control == 0 { return nil }
+            if control == 3 { start += 1 + Int(bytes[base + 4]) }
+            guard start < base + packetSize else { return nil }
+            return (start, base + packetSize, pid, bytes[base + 1] & 0x40 != 0)
+        }
+        // the program map's address (PAT), then its AAC streams (PMT stream type 0x0F)
+        var programMaps = Set<Int>(), audio = Set<Int>()
+        for index in 0..<packets {
+            guard let part = payload(index), part.unitStart else { continue }
+            let table = part.start + 1 + Int(bytes[part.start])
+            guard table + 8 < part.end else { continue }
+            let length = (Int(bytes[table + 1] & 0x0F) << 8) | Int(bytes[table + 2])
+            let end = min(table + 3 + length - 4, part.end)
+            if part.pid == 0, bytes[table] == 0x00 {
+                var entry = table + 8
+                while entry + 4 <= end {
+                    let program = (Int(bytes[entry]) << 8) | Int(bytes[entry + 1])
+                    if program != 0 { programMaps.insert((Int(bytes[entry + 2] & 0x1F) << 8) | Int(bytes[entry + 3])) }
+                    entry += 4
+                }
+            } else if programMaps.contains(part.pid), bytes[table] == 0x02, table + 12 <= end {
+                let infoLength = (Int(bytes[table + 10] & 0x0F) << 8) | Int(bytes[table + 11])
+                var entry = table + 12 + infoLength
+                while entry + 5 <= end {
+                    let type = bytes[entry], pid = (Int(bytes[entry + 1] & 0x1F) << 8) | Int(bytes[entry + 2])
+                    if type == 0x0F { audio.insert(pid) }
+                    entry += 5 + ((Int(bytes[entry + 3] & 0x0F) << 8) | Int(bytes[entry + 4]))
+                }
+            }
+        }
+        guard !audio.isEmpty else { return nil }
+        func stamp(at offset: Int) -> Int64 {
+            (Int64(bytes[offset] >> 1) & 0x07) << 30 | Int64(bytes[offset + 1]) << 22
+                | (Int64(bytes[offset + 2] >> 1) & 0x7F) << 15 | Int64(bytes[offset + 3]) << 7 | Int64(bytes[offset + 4] >> 1)
+        }
+        var stamps: [Stamp] = []
+        var frame: Double?
+        let rates = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350]
+        for index in 0..<packets {
+            guard let part = payload(index), part.unitStart, audio.contains(part.pid) else { continue }
+            let pes = part.start
+            guard pes + 14 <= part.end, bytes[pes] == 0, bytes[pes + 1] == 0, bytes[pes + 2] == 1 else { continue }
+            let flags = bytes[pes + 7] >> 6
+            guard flags >= 2 else { continue }
+            var entry = Stamp(pts: stamp(at: pes + 9), ptsAt: pes + 9)
+            if flags == 3, pes + 19 <= part.end {
+                entry.dts = stamp(at: pes + 14)
+                entry.dtsAt = pes + 14
+            }
+            stamps.append(entry)
+            // the frames' length, from the first ADTS header's sample rate (1024 samples a frame)
+            let es = pes + 9 + Int(bytes[pes + 8])
+            if frame == nil, es + 3 < part.end, bytes[es] == 0xFF, bytes[es + 1] & 0xF0 == 0xF0 {
+                let rate = Int((bytes[es + 2] >> 2) & 0x0F)
+                if rate < rates.count { frame = 1024 * 90_000 / Double(rates[rate]) }
+            }
+        }
+        guard let frame, stamps.count >= 4 else { return nil }
+        return (stamps, frame)
+    }
+
+    /// Where each stamp belongs: the nearest point of the grid the frames lie on (its phase
+    /// found from all of them, so every segment of a stream finds the same one).
+    private static func evened(_ stamps: [Stamp], frame: Double) -> [Int64]? {
+        var x = 0.0, y = 0.0
+        for entry in stamps {
+            let angle = (Double(entry.pts).truncatingRemainder(dividingBy: frame) / frame) * 2 * .pi
+            x += cos(angle)
+            y += sin(angle)
+        }
+        guard x != 0 || y != 0 else { return nil }
+        var phase = atan2(y, x) / (2 * .pi) * frame
+        if phase < 0 { phase += frame }
+        // the timestamps were rounded to a coarser clock (their differences' common divisor):
+        // the phase is a point of that clock, the same one for every segment of the stream
+        // (the average alone wanders by a few ticks from segment to segment)
+        var step: Int64 = 0
+        for entry in stamps.dropFirst() { step = gcd(step, abs(entry.pts - stamps[0].pts)) }
+        if step > 1, Double(step) < frame / 4, frame.truncatingRemainder(dividingBy: Double(step)) == 0 {
+            let lattice = Double(stamps[0].pts % step)
+            phase = (lattice + ((phase - lattice) / Double(step)).rounded() * Double(step)).truncatingRemainder(dividingBy: frame)
+            if phase < 0 { phase += frame }
+        }
+        let evened = stamps.map { entry -> Int64 in
+            let steps = ((Double(entry.pts) - phase) / frame).rounded()
+            return Int64((phase + steps * frame).rounded())
+        }
+        // only timestamps a little off their frames: anything else isn't this, and is left alone
+        let wild = zip(stamps, evened).filter { abs($0.0.pts - $0.1) > Int64(frame / 4) }.count
+        return wild * 10 > stamps.count ? nil : evened
+    }
+
+    private static func gcd(_ a: Int64, _ b: Int64) -> Int64 {
+        var (a, b) = (a, b)
+        while b != 0 { (a, b) = (b, a % b) }
+        return a
+    }
+
+    /// Audio frames whose timestamps wander off their frames: from files that kept time in
+    /// whole milliseconds (an AAC frame's 21⅓ ms stamped as 21 or 22), so segments join a few
+    /// samples apart or overlapping. AVPlayer follows the timestamps, cutting or padding those
+    /// samples: the sound pops.
+    static func hasUnevenAudio(_ data: Data) -> Bool {
+        let bytes = [UInt8](cleaned(data))
+        guard let found = audioStamps(bytes), let evened = evened(found.stamps, frame: found.frame) else { return false }
+        return zip(found.stamps, evened).contains { abs($0.0.pts - $0.1) > 1 }
+    }
+
+    /// The audio's timestamps put back on their frames' regular grid (see `hasUnevenAudio`),
+    /// so it plays through without a seam. Anything else is left as it was.
+    static func evenedAudio(_ data: Data) -> Data {
+        var bytes = [UInt8](data)
+        guard let found = audioStamps(bytes), let evened = evened(found.stamps, frame: found.frame),
+              zip(found.stamps, evened).contains(where: { $0.0.pts != $0.1 })
+        else { return data }
+        func write(_ value: Int64, at offset: Int) {
+            let value = value & 0x1_FFFF_FFFF
+            bytes[offset] = (bytes[offset] & 0xF0) | UInt8((value >> 29) & 0x0E) | 0x01
+            bytes[offset + 1] = UInt8((value >> 22) & 0xFF)
+            bytes[offset + 2] = UInt8((value >> 14) & 0xFE) | 0x01
+            bytes[offset + 3] = UInt8((value >> 7) & 0xFF)
+            bytes[offset + 4] = UInt8((value << 1) & 0xFE) | 0x01
+        }
+        for (entry, pts) in zip(found.stamps, evened) {
+            write(pts, at: entry.ptsAt)
+            if let dts = entry.dts, let at = entry.dtsAt { write(pts - (entry.pts - dts), at: at) }
+        }
+        return Data(bytes)
+    }
 }
 
 // MARK: - Streaming disguised segments
@@ -474,6 +628,30 @@ nonisolated enum DisguisedSegments {
             }
         }
         return nil
+    }
+
+    /// The audio rendition's playlist the master's first variant plays with (its default one,
+    /// else its first), when the audio is a playlist of its own.
+    static func audioPlaylist(_ text: String, url: URL) -> URL? {
+        var renditions: [HLSAttributes] = []
+        var group: String?
+        for line in lines(text) {
+            if line.hasPrefix("#EXT-X-MEDIA:") {
+                let attributes = HLSAttributes(String(line.dropFirst("#EXT-X-MEDIA:".count)))
+                if attributes["TYPE"]?.uppercased() == "AUDIO", attributes["URI"] != nil { renditions.append(attributes) }
+            } else if line.hasPrefix("#EXT-X-STREAM-INF:"), group == nil {
+                group = HLSAttributes(String(line.dropFirst("#EXT-X-STREAM-INF:".count)))["AUDIO"]
+            }
+        }
+        let options = renditions.filter { $0["GROUP-ID"] == group }
+        let chosen = options.first { $0["DEFAULT"]?.uppercased() == "YES" } ?? options.first
+        return chosen?["URI"].flatMap { URL(string: $0, relativeTo: url)?.absoluteURL }
+    }
+
+    /// A segment to look inside: the second (the first can be a short lead-in), else the first.
+    static func sampleSegment(_ text: String, url: URL) -> URL? {
+        let segments = lines(text).filter { !$0.hasPrefix("#") }.prefix(2)
+        return segments.last.flatMap { URL(string: $0, relativeTo: url)?.absoluteURL }
     }
 
     /// Whether a media playlist's segments are disguised (its first few).

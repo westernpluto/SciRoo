@@ -441,7 +441,8 @@ final class HLSDownloader {
             return transfer
         }
         // a transport stream disguised as a picture: just its packets (see `TransportStream`)
-        if part.file.hasSuffix(".ts") { data = TransportStream.cleaned(data) }
+        // and its audio's timestamps evened out (see `TransportStream.prepared`)
+        if part.file.hasSuffix(".ts") { data = TransportStream.prepared(data) }
         let temporary = folder.appending(path: "\(part.file).g\(generation).part")
         do {
             try data.write(to: temporary, options: .atomic)

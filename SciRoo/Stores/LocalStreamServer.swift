@@ -158,16 +158,15 @@ nonisolated final class LocalStreamServer: @unchecked Sendable {
         guard let path = LocalHTTP.safePath(request.path) else { return reply(connection, status: 404) }
         if path.hasPrefix("p/") { return passOn(request, path: path, on: connection) }
         let file = DownloadPaths.folder.appending(path: path)
-        guard let fullSize = (try? FileManager.default.attributesOfItem(atPath: file.filePath))?[.size] as? Int64,
+        // transport stream segments: as AVPlayer should have them, whenever they were saved
+        // (just their packets, their audio's timestamps even: see `TransportStream.prepared`)
+        if path.hasSuffix(".ts") {
+            guard let data = try? Data(contentsOf: file) else { return reply(connection, status: 404) }
+            return send(TransportStream.prepared(data), type: LocalHTTP.contentType(path), for: request, on: connection)
+        }
+        guard let size = (try? FileManager.default.attributesOfItem(atPath: file.filePath))?[.size] as? Int64,
               let handle = try? Reader(file)
         else { return reply(connection, status: 404) }
-        // segments saved before downloads were cleaned: sent from their real packets on
-        // (a disguise in front of them made AVPlayer's sound pop; see `TransportStream`)
-        var skip: Int64 = 0
-        if path.hasSuffix(".ts") {
-            skip = Int64(TransportStream.start(of: handle.read(16_384)))
-        }
-        let size = fullSize - skip
 
         let status: Int, span: ClosedRange<Int64>
         switch LocalHTTP.range(request.range, size: size) {
@@ -190,7 +189,7 @@ nonisolated final class LocalStreamServer: @unchecked Sendable {
             handle.close()
             return send(connection, head, final: true)
         }
-        handle.seek(to: skip + span.lowerBound)
+        handle.seek(to: span.lowerBound)
         connection.send(content: head, completion: .contentProcessed { [weak self] error in
             guard error == nil else {
                 handle.close()
@@ -225,8 +224,12 @@ nonisolated final class LocalStreamServer: @unchecked Sendable {
                     switch kind {
                     case .playlist:
                         return Self.passedOnURL(url, ext: "m3u8", port: port, token: token) ?? url
-                    case .segment(let fragmented) where DisguisedSegments.isDisguised(url):
-                        return Self.passedOnURL(url, ext: fragmented ? "m4s" : "ts", port: port, token: token) ?? url
+                    case .segment(fragmented: false):
+                        // transport stream segments come this way to be prepared (named as such
+                        // when their names are a disguise); packed audio keeps its own name
+                        let ext = url.pathExtension.lowercased()
+                        let name = DisguisedSegments.isDisguised(url) || ext.isEmpty ? "ts" : ext
+                        return Self.passedOnURL(url, ext: name, port: port, token: token) ?? url
                     default:
                         return url
                     }
@@ -236,7 +239,7 @@ nonisolated final class LocalStreamServer: @unchecked Sendable {
                 fields = [("Content-Type", "application/vnd.apple.mpegurl")]
             } else {
                 if ext == "ts", request.range == nil {
-                    body = TransportStream.cleaned(data)
+                    body = TransportStream.prepared(data)
                     status = 200
                 }
                 fields = [("Content-Type", LocalHTTP.contentType("segment.\(ext)"))]
@@ -246,6 +249,28 @@ nonisolated final class LocalStreamServer: @unchecked Sendable {
             let head = Data(LocalHTTP.head(status: status, headers: fields).utf8)
             self.send(connection, request.method == "HEAD" ? head : head + body, final: true)
         }.resume()
+    }
+
+    /// Bytes from memory, whole or the range asked for.
+    private func send(_ body: Data, type: String, for request: LocalHTTP.Request, on connection: NWConnection) {
+        let size = Int64(body.count)
+        let status: Int, span: ClosedRange<Int64>
+        switch LocalHTTP.range(request.range, size: size) {
+        case .whole:
+            status = 200
+            span = 0...max(size - 1, 0)
+        case .part(let range):
+            status = 206
+            span = range
+        case .unsatisfiable:
+            return reply(connection, status: 416, extra: [("Content-Range", "bytes */\(size)")])
+        }
+        let part = size == 0 ? Data() : body.subdata(in: Int(span.lowerBound)..<Int(span.upperBound) + 1)
+        var fields = [("Content-Type", type), ("Content-Length", "\(part.count)"), ("Accept-Ranges", "bytes"),
+                      ("Cache-Control", "no-store"), ("Connection", "close")]
+        if status == 206 { fields.append(("Content-Range", "bytes \(span.lowerBound)-\(span.upperBound)/\(size)")) }
+        let head = Data(LocalHTTP.head(status: status, headers: fields).utf8)
+        send(connection, request.method == "HEAD" ? head : head + part, final: true)
     }
 
     /// The file's bytes, half a megabyte at a time.

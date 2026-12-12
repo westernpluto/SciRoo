@@ -44,6 +44,12 @@ The source lists two apps:
     crash or a relaunch carries on where it stopped. It saves the chosen quality and audio
     (Sub: Japanese, Dub: English) as plain files, played offline through a small server
     on the phone's loopback address (`LocalStreamServer`; AVPlayer only opens HLS over HTTP).
+  - Segments are saved as AVPlayer should have them (`TransportStream.prepared`): some hosts
+    disguise them as pictures (a fake image in front), and some streams' audio timestamps
+    wander off their frames (made from files that kept whole milliseconds, so segments join
+    a few samples apart); AVPlayer follows the timestamps and the sound pops. Streams like
+    that play through the same server, prepared the same way (`StreamRoute` looks at each
+    stream once); the rest play straight from their host.
   - MP4s use a background URLSession, retried the same polite way, then other mirrors.
   - iOS is asked to let downloads finish in the background (a continued-processing task,
     whose progress iOS shows); if it ends that time, they carry on when SciRoo's

@@ -1,17 +1,19 @@
 import AVFoundation
 
-/// Whether a stream plays straight from its host or through the phone's loopback server:
-/// some hosts serve segments disguised as pictures (a fake image in front of each), which
-/// AVPlayer stumbles over at every segment, popping the sound. Those go through
-/// `LocalStreamServer`, which hands AVPlayer just their packets; the rest play as they are
-/// (AirPlay included, which the loopback can't reach). Each stream's playlists are looked at
-/// once, in a few seconds at most.
+/// Whether a stream plays straight from its host or through the phone's loopback server.
+/// Some streams pop as AVPlayer plays them: their audio's timestamps wander off its frames
+/// (made from files that kept whole milliseconds), or their segments come disguised as
+/// pictures. Those go through `LocalStreamServer`, which hands AVPlayer each segment prepared
+/// (`TransportStream.prepared`); the rest play as they are (AirPlay included, which the
+/// loopback can't reach). Each stream is looked at once, in a few seconds at most: its
+/// playlists, and the start of one audio segment.
 @MainActor
 enum StreamRoute {
+    /// Streams looked at: whether they need preparing.
     private static var disguised: [URL: Bool] = [:]
     private static var looking: [URL: Task<Bool, Never>] = [:]
 
-    /// Looks (once per stream) at whether its segments come disguised.
+    /// Looks (once per stream) at whether it needs preparing.
     @discardableResult
     static func decide(_ info: StreamInfo) async -> Bool {
         guard !info.isOffline, DownloadPlan.isHLS(info) else { return false }
@@ -51,15 +53,41 @@ enum StreamRoute {
         }
     }
 
-    /// The master's first variant's segments (or a media playlist's own).
+    /// The master's first variant (or a media playlist itself): its segments' names, then the
+    /// start of a segment with its audio (the audio rendition's, when the audio has its own).
     @concurrent
     private static func look(_ info: StreamInfo) async -> Bool {
-        guard let master = await text(info.master, headers: info.httpHeaders) else { return false }
-        guard let media = DisguisedSegments.firstMediaPlaylist(master.text, url: master.url) else {
-            return DisguisedSegments.areDisguised(master.text, url: master.url)
+        let headers = info.httpHeaders
+        guard let master = await text(info.master, headers: headers) else { return false }
+        var playlist = master
+        if let media = DisguisedSegments.firstMediaPlaylist(master.text, url: master.url) {
+            guard let found = await text(media, headers: headers) else { return false }
+            playlist = found
         }
-        guard let playlist = await text(media, headers: info.httpHeaders) else { return false }
-        return DisguisedSegments.areDisguised(playlist.text, url: playlist.url)
+        if DisguisedSegments.areDisguised(playlist.text, url: playlist.url) { return true }
+        if let audio = DisguisedSegments.audioPlaylist(master.text, url: master.url),
+           let found = await text(audio, headers: headers) {
+            if DisguisedSegments.areDisguised(found.text, url: found.url) { return true }
+            playlist = found
+        }
+        guard let segment = DisguisedSegments.sampleSegment(playlist.text, url: playlist.url),
+              segment.pathExtension.lowercased() != "m4s", segment.pathExtension.lowercased() != "mp4",
+              let start = await data(segment, headers: headers, range: "bytes=0-399999")
+        else { return false }
+        return TransportStream.hasUnevenAudio(start)
+    }
+
+    @concurrent
+    private static func data(_ url: URL, headers: [String: String], range: String) async -> Data? {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 3
+        request.setValue(SafariHTTPClient.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(range, forHTTPHeaderField: "Range")
+        for (field, value) in headers { request.setValue(value, forHTTPHeaderField: field) }
+        guard let fetched = try? await URLSession.shared.data(for: request),
+              let http = fetched.1 as? HTTPURLResponse, (200..<300).contains(http.statusCode)
+        else { return nil }
+        return fetched.0
     }
 
     @concurrent
