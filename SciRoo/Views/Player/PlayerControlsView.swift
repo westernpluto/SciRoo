@@ -328,6 +328,13 @@ private struct PlaybackMenu: View {
                     model.switchServer()
                 }
             }
+            if model.stream?.isOffline == false {
+                // for reporting a problem with a stream: where it comes from, and what its host wants
+                Button("Copy Stream Link", systemImage: "link") {
+                    UIPasteboard.general.string = model.streamReport
+                    model.flash("Stream link copied")
+                }
+            }
             // the download's state, never its live percentage (its ticks would redraw the menu)
             switch model.download?.state {
             case .finished?:

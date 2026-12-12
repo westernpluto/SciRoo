@@ -853,6 +853,17 @@ final class PlayerModel {
         }
     }
 
+    /// The stream as text to paste into a report: the episode, its source and server, its
+    /// address and the headers its host wants (links are signed: they work for a few hours).
+    var streamReport: String {
+        guard let stream else { return "" }
+        var lines = ["SciRoo stream: \(anime.title), episode \(episode.number) (\(mode.label)), "
+                     + "\(stream.source.name)\(stream.server.map { " · \($0)" } ?? "")",
+                     stream.master.absoluteString]
+        lines += stream.httpHeaders.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }
+        return lines.joined(separator: "\n")
+    }
+
     func flash(_ message: String) {
         toast = message
         toastTask?.cancel()
