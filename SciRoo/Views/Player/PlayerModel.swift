@@ -85,6 +85,14 @@ final class PlayerModel {
     @ObservationIgnored private var playerObservers: Set<AnyCancellable> = []
     @ObservationIgnored private var pendingSeek: Double?
     @ObservationIgnored private var lastSavedTime: Double = 0
+    /// The saved place this episode resumed at. Nothing earlier is saved over it unless you went
+    /// back yourself: a stream that starts over by itself (a server that failed, a seek that
+    /// didn't land) mustn't lose your place.
+    @ObservationIgnored private var resumedFrom: Double?
+
+    /// Where you are in the episode: where it's about to resume (a seek still waiting for the
+    /// stream to start), else where it's playing. What switching server, source or audio keeps.
+    private var whereYouAre: Double { pendingSeek ?? currentTime }
     @ObservationIgnored private var started = false
     /// The next episode's stream was asked for ahead of time (near the end of this one).
     @ObservationIgnored private var prefetchedNext = false
@@ -206,7 +214,7 @@ final class PlayerModel {
     /// and keeps playing what was playing.
     func switchSource(to target: Source) {
         guard target != currentSource else { return }
-        let position = currentTime, episode = self.episode, mode = self.mode, show = anime
+        let position = whereYouAre, episode = self.episode, mode = self.mode, show = anime
         sourceTask?.cancel()
         flash("Loading from \(target.name)…")
         sourceTask = Task { [weak self] in
@@ -257,7 +265,8 @@ final class PlayerModel {
     func switchServer() -> Bool {
         guard let current = stream, var next = current.fallbacks.first else { return false }
         next.fallbacks = Array(current.fallbacks.dropFirst())
-        let position = currentTime
+        // a server that never started had nothing played: the place it was to resume at stays
+        let position = whereYouAre
         itemObservers.removeAll()
         player.replaceCurrentItem(with: nil)
         pendingSeek = position > 5 ? position : nil
@@ -270,7 +279,7 @@ final class PlayerModel {
     /// Sub ↔ dub keeps the current position: it's the same episode.
     func switchMode(to newMode: AudioMode) {
         guard newMode != mode else { return }
-        let position = currentTime
+        let position = whereYouAre
         mode = newMode
         load(resume: false, startAt: position > 5 ? position : nil)
     }
@@ -306,10 +315,13 @@ final class PlayerModel {
         let episode = self.episode
         let mode = self.mode
         let anime = self.anime
+        // the place it resumes from holds across a recovery, or a switch of server or audio
+        if startAt == nil { resumedFrom = nil }
         if let startAt {
             pendingSeek = startAt
         } else if resume, let saved = history.progress(for: anime, episode: episode), saved.isResumable {
             pendingSeek = saved.position
+            resumedFrom = saved.position
         } else {
             pendingSeek = nil
         }
@@ -422,8 +434,19 @@ final class PlayerModel {
                 // land on a keyframe up to 3 s early instead of decoding forward to the exact
                 // frame: playback starts much sooner and you see a little of what you'd seen
                 player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
-                            toleranceBefore: CMTime(seconds: 3, preferredTimescale: 600), toleranceAfter: .zero) { [weak self] _ in
-                    Task { @MainActor in self?.player.play() }
+                            toleranceBefore: CMTime(seconds: 3, preferredTimescale: 600), toleranceAfter: .zero) { [weak self] finished in
+                    Task { @MainActor in
+                        guard let self else { return }
+                        // interrupted short of it: once more, so it doesn't start from the top
+                        if !finished, self.player.currentTime().seconds < target - 5 {
+                            self.player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
+                                             toleranceBefore: CMTime(seconds: 3, preferredTimescale: 600), toleranceAfter: .zero) { [weak self] _ in
+                                Task { @MainActor in self?.player.play() }
+                            }
+                        } else {
+                            self.player.play()
+                        }
+                    }
                 }
                 flash("Resumed at \(TimeFormat.string(target))")
             }
@@ -494,7 +517,10 @@ final class PlayerModel {
         showControls()
     }
 
-    func seek(to seconds: Double) {
+    /// `byYou`: you moved it (a skip button, the scrubber, the lock screen), so wherever it is
+    /// now is your place; the automatic intro skip isn't you.
+    func seek(to seconds: Double, byYou: Bool = true) {
+        if byYou { resumedFrom = nil }
         var target = max(seconds, 0)
         if duration > 0 { target = min(target, duration - 0.5) }
         currentTime = target
@@ -635,7 +661,7 @@ final class PlayerModel {
                     shows = found.track != nil
                 }
                 guard shows, let self, !Task.isCancelled, self.episode.number == episode.number else { continue }
-                if self.adopt(result, from: target, at: self.currentTime) {
+                if self.adopt(result, from: target, at: self.whereYouAre) {
                     self.flash("Playing from \(target.name): \(from.name)'s subtitles didn't load")
                     return
                 }
@@ -766,7 +792,7 @@ final class PlayerModel {
         if let interval, autoSkip {
             skippedIntervals.insert(interval)
             flash(interval.kind == .ending || interval.kind == .mixedEnding ? "Skipped ending" : "Skipped \(interval.kind == .recap ? "recap" : "opening")")
-            seek(to: interval.end)
+            seek(to: interval.end, byYou: false)
             return
         }
         let visible = showSkipButtons ? interval : nil
@@ -818,6 +844,11 @@ final class PlayerModel {
         let position = player.currentTime().seconds
         let total = duration > 0 ? duration : item.duration.seconds
         guard position.isFinite, total.isFinite, total > 0, position > 1 else { return }
+        if let place = resumedFrom {
+            // not back at the place it resumed at (and you didn't go back): keep that place
+            guard position >= place - 15 else { return }
+            resumedFrom = nil
+        }
         lastSavedTime = position
         history.updateProgress(for: anime, episode: episode, position: position, duration: total)
     }
