@@ -66,6 +66,16 @@ final class DownloadStore {
             items[id]?.progress = 1
             items[id]?.message = nil
         }
+        // a placeholder clip saved as the episode goes, ready to be downloaded again
+        for (id, item) in items where item.isPlaceholder {
+            if let url = item.fileURL { try? FileManager.default.removeItem(at: url) }
+            items[id]?.state = .failed
+            items[id]?.progress = 0
+            items[id]?.bytes = 0
+            items[id]?.location = nil
+            items[id]?.message = "AnimeHeaven sent a short placeholder, not the episode. Download it again."
+            scheduleSave()
+        }
         files.onEvent = { id, event in
             Task { @MainActor in DownloadStore.shared.handle(id, event) }
         }

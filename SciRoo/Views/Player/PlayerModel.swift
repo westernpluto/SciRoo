@@ -883,6 +883,8 @@ final class PlayerModel {
         let position = player.currentTime().seconds
         let total = duration > 0 ? duration : item.duration.seconds
         guard position.isFinite, total.isFinite, total > 0, position > 1 else { return }
+        // a clip of a few seconds isn't the episode (a site's placeholder): it isn't watched
+        guard total >= 30 else { return }
         if let place = resumedFrom {
             // not back at the place it resumed at (and you didn't go back): keep that place
             guard position >= place - 15 else { return }

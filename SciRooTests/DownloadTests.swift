@@ -93,6 +93,21 @@ struct DownloadTests {
         #expect(!item.isRecoverable { _ in true })
     }
 
+    @Test func aPlaceholderSavedAsTheEpisodeIsSpotted() {
+        let show = Anime(id: "animeheaven:ak2gr", title: "Frieren", source: .animeheaven)
+        var item = DownloadItem(id: DownloadItem.id(show, "1", .sub), anime: show,
+                                episode: Episode(id: "cd9a", number: "1", source: .animeheaven), mode: .sub, source: .animeheaven)
+        item.state = .finished
+        item.location = "frieren_1_sub.mp4"
+        item.bytes = 2_391_446 // the clip AnimeHeaven sent instead
+        #expect(item.isPlaceholder)
+        item.bytes = 202_051_404 // the episode
+        #expect(!item.isPlaceholder)
+        item.bytes = 2_391_446
+        item.source = .animegg
+        #expect(!item.isPlaceholder) // only AnimeHeaven's
+    }
+
     @Test func subtitlesLoadFromADownloadedFile() async throws {
         let file = FileManager.default.temporaryDirectory.appending(path: "subs-\(UUID().uuidString).vtt")
         defer { try? FileManager.default.removeItem(at: file) }

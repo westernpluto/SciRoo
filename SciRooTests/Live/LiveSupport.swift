@@ -165,9 +165,9 @@ nonisolated enum Playability {
     static func verify(_ info: StreamInfo) async throws -> String {
         let headers = info.httpHeaders
         if !info.master.absoluteString.lowercased().contains(".m3u8") {
-            let bytes: Int, status: Int, type: String
+            let bytes: Int, status: Int, type: String, total: Int64?
             do {
-                (bytes, status, type) = try await firstBytes(of: info.master, headers: headers)
+                (bytes, status, type, total) = try await firstBytes(of: info.master, headers: headers)
             } catch where Live.behindRestrictedProxy && info.source == .animegg {
                 // AnimeGG's /play redirects to a video host on port 8161, which a proxy that
                 // only passes HTTPS on 443 (like the one these tests run behind locally) refuses
@@ -176,7 +176,12 @@ nonisolated enum Playability {
             guard (200..<300).contains(status), bytes >= 1024 else {
                 throw LiveFailure("file: HTTP \(status), \(bytes) bytes")
             }
-            return "file (\(type)), HTTP \(status), \(bytes) bytes from \(info.master.host() ?? "?")"
+            // a few megabytes is a site's placeholder clip, not an episode (AnimeHeaven's, 2026-12-13)
+            let size = total.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
+            if let total, total < 4_000_000 {
+                throw LiveFailure("file of \(size ?? "?"): a placeholder, not the episode (\(info.master.absoluteString))")
+            }
+            return "file (\(type)), HTTP \(status), \(size.map { "\($0) in all" } ?? "\(bytes) bytes") from \(info.master.host() ?? "?")"
         }
 
         let (master, masterStatus, masterURL) = try await SafariHTTPClient.shared.fetch(info.master, headers: headers)
@@ -197,7 +202,7 @@ nonisolated enum Playability {
         guard let segmentLine = media.split(whereSeparator: \.isNewline).first(where: { !$0.hasPrefix("#") && !$0.trimmingCharacters(in: .whitespaces).isEmpty }),
               let segment = URL(string: String(segmentLine).trimmingCharacters(in: .whitespaces), relativeTo: mediaURL)?.absoluteURL
         else { throw LiveFailure("no segments in the media playlist") }
-        let (bytes, status, _) = try await firstBytes(of: segment, headers: headers)
+        let (bytes, status, _, _) = try await firstBytes(of: segment, headers: headers)
         guard (200..<300).contains(status), bytes >= 512 else {
             throw LiveFailure("segment: HTTP \(status), \(bytes) bytes")
         }
@@ -207,13 +212,15 @@ nonisolated enum Playability {
 
     /// The first 64 KB of `url` (a Range request, as AVPlayer makes).
     @concurrent
-    static func firstBytes(of url: URL, headers: [String: String]) async throws -> (bytes: Int, status: Int, type: String) {
+    static func firstBytes(of url: URL, headers: [String: String]) async throws -> (bytes: Int, status: Int, type: String, total: Int64?) {
         var request = URLRequest(url: url)
         request.setValue("bytes=0-65535", forHTTPHeaderField: "Range")
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         let (data, response) = try await SafariHTTPClient.shared.session.data(for: request)
         let http = response as? HTTPURLResponse
-        return (data.count, http?.statusCode ?? 0, http?.value(forHTTPHeaderField: "Content-Type") ?? "?")
+        // the whole file's size, from "bytes 0-65535/202051404"
+        let total = http?.value(forHTTPHeaderField: "Content-Range")?.split(separator: "/").last.flatMap { Int64($0) }
+        return (data.count, http?.statusCode ?? 0, http?.value(forHTTPHeaderField: "Content-Type") ?? "?", total)
     }
 }
 

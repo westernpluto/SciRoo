@@ -78,14 +78,35 @@ nonisolated struct AnimeHeaven: Sendable {
     }
 
     /// Mirrors of this episode's MP4 (the page also embeds a preview of another one), plain
-    /// mirrors before the `&error` fallbacks.
+    /// mirrors before the `&error` fallbacks. What the page hides in comments isn't on it: since
+    /// 2026-12-13 a commented-out `video.mp4?<key>&bot` comes first, a 15-second "Watch
+    /// episode on AnimeHeaven.Me" clip for whatever reads the page without a browser.
     static func parseVideoSources(_ html: String, key: String) -> [URL] {
         var urls: [URL] = []
-        for match in html.allCaptures(#"<source src='([^']+)'"#) {
+        for match in withoutComments(html).allCaptures(#"<source src='([^']+)'"#) {
             let src = match[0].htmlDecoded
-            guard src.contains(key), let url = URL(string: src), !urls.contains(url) else { continue }
+            guard src.contains(key), let url = URL(string: src), !isDecoy(url), !urls.contains(url) else { continue }
             urls.append(url)
         }
         return urls.filter { !$0.absoluteString.contains("&error") } + urls.filter { $0.absoluteString.contains("&error") }
+    }
+
+    /// The clip for scrapers, wherever the page puts it.
+    static func isDecoy(_ url: URL) -> Bool {
+        (url.query() ?? "").split(separator: "&").contains { $0 == "bot" }
+    }
+
+    /// The page with its `<!-- … -->` comments taken out.
+    static func withoutComments(_ html: String) -> String {
+        var out = ""
+        out.reserveCapacity(html.utf8.count)
+        var rest = html[...]
+        while let open = rest.range(of: "<!--") {
+            out += rest[..<open.lowerBound]
+            guard let close = rest[open.upperBound...].range(of: "-->") else { return out }
+            rest = rest[close.upperBound...]
+        }
+        out += rest
+        return out
     }
 }

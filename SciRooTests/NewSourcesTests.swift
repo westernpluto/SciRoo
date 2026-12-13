@@ -32,6 +32,18 @@ struct AnimeHeavenTests {
 Your browser does not support HTML video.</video></body></html>
 """#
 
+    /// The page as it came on 2026-12-13 (trimmed): a commented-out `&bot` source for this
+    /// episode, a 15-second clip, ahead of the real mirrors.
+    static let gateWithDecoy = #"""
+<!-- <video><source src='https://ct.animeheaven.me/video.mp4?2c523c8cd9cc129bd13fc7407fa81220&eed805517af9a226eed805517af9a226' type='video/mp4' onerror="xhr()"></video>  --><!-- <video><source src='https://ct.animeheaven.me/video.mp4?cd9a4996ea3e27887d22a26e6ce3113f&bot' type='video/mp4' onerror="xhr()"></video>  --><h1 style='margin: 0;font-weight: normal;'><div class='linetitle3 c'><a href='anime.php?ak2gr' class='c2 ac2'>Frieren: Beyond Journey&#039;s End</a> Episode 1</div></h1>
+<video id='vid' class='videodiv' controls autoplay playsinline crossOrigin='anonymous' onerror="xhr4()">
+<source src='https://co.animeheaven.me/video.mp4?cd9a4996ea3e27887d22a26e6ce3113f&dd86360a3e4d6badf4f19ca4f5038cfe' type='video/mp4' onerror="xhr()" onstalled="xhr3()">
+<source src='https://ct.animeheaven.me/video.mp4?cd9a4996ea3e27887d22a26e6ce3113f&dd86360a3e4d6badf4f19ca4f5038cfe&error' type='video/mp4' onerror="xhr()">
+<source src='https://ck.animeheaven.me/video.mp4?cd9a4996ea3e27887d22a26e6ce3113f&dd86360a3e4d6badf4f19ca4f5038cfe&error2' type='video/mp4' onerror="xhr2()">
+<source src='https://co.animeheaven.me/video.mp4?cd9a4996ea3e27887d22a26e6ce3113f&dd86360a3e4d6badf4f19ca4f5038cfe' type='video/mp4'>
+Your browser does not support HTML video.</video>
+"""#
+
     @Test func searchResults() {
         let results = AnimeHeaven.parseSearchResults(Self.search)
         #expect(results.map(\.id) == ["animeheaven:ak2gr", "animeheaven:hgj3i"])
@@ -58,6 +70,17 @@ Your browser does not support HTML video.</video></body></html>
         // plain mirrors before the &error fallbacks
         #expect(mirrors.first?.absoluteString.contains("&error") == false)
         #expect(mirrors.first?.host() == "cu.animeheaven.me")
+    }
+
+    @Test func theClipForScrapersIsPassedOver() {
+        let key = "cd9a4996ea3e27887d22a26e6ce3113f"
+        let mirrors = AnimeHeaven.parseVideoSources(Self.gateWithDecoy, key: key)
+        #expect(mirrors.map { $0.host() ?? "" } == ["co.animeheaven.me", "ct.animeheaven.me", "ck.animeheaven.me"])
+        #expect(!mirrors.contains { $0.absoluteString.contains("&bot") })
+        // even where it isn't in a comment
+        let bare = Self.gateWithDecoy.replacingOccurrences(of: "<!--", with: "").replacingOccurrences(of: "-->", with: "")
+        #expect(AnimeHeaven.parseVideoSources(bare, key: key) == mirrors)
+        #expect(AnimeHeaven.withoutComments("a<!-- b -->c<!--d") == "ac")
     }
 }
 

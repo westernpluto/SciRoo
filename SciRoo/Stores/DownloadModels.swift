@@ -65,6 +65,13 @@ nonisolated struct DownloadItem: Codable, Identifiable, Hashable, Sendable {
     func isRecoverable(fileExists: (URL) -> Bool) -> Bool {
         state == .failed && location != nil && bytes > 0 && fileURL.map(fileExists) == true
     }
+
+    /// AnimeHeaven's clip for scrapers saved where the episode should be (2.4 MB, 15 seconds:
+    /// what it sent from 2026-12-13 until the app stopped picking it up). An episode is
+    /// tens of megabytes at the least.
+    var isPlaceholder: Bool {
+        source == .animeheaven && kind == .file && state == .finished && bytes > 0 && bytes < 4_000_000
+    }
 }
 
 extension URL {
