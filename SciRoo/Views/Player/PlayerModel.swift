@@ -89,6 +89,10 @@ final class PlayerModel {
     /// back yourself: a stream that starts over by itself (a server that failed, a seek that
     /// didn't land) mustn't lose your place.
     @ObservationIgnored private var resumedFrom: Double?
+    /// Seeks you've made (a resume's retry doesn't override one), and whether you've paused.
+    @ObservationIgnored private var seeksByYou = 0
+    @ObservationIgnored private var pausedByYou = false
+    @ObservationIgnored private var resumeCheck: Task<Void, Never>?
 
     /// Where you are in the episode: where it's about to resume (a seek still waiting for the
     /// stream to start), else where it's playing. What switching server, source or audio keeps.
@@ -153,6 +157,20 @@ final class PlayerModel {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] status in self?.timeControlStatusChanged(status) }
             .store(in: &playerObservers)
+        // headphones taken out, or a call: iOS paused it, and it stays paused as if you had
+        NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
+            .compactMap { note in
+                (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap { AVAudioSession.RouteChangeReason(rawValue: $0) }
+            }
+            .filter { $0 == .oldDeviceUnavailable }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.pausedByYou = true }
+            .store(in: &playerObservers)
+        NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
+            .map { _ in true }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.pausedByYou = true }
+            .store(in: &playerObservers)
 
         configureRemoteCommands()
         load(resume: true)
@@ -160,7 +178,7 @@ final class PlayerModel {
 
     func teardown() {
         saveProgress()
-        for task in [loadTask, subtitleTask, skipTask, hideTask, toastTask, sourceTask, startWatchdog] { task?.cancel() }
+        for task in [loadTask, subtitleTask, skipTask, hideTask, toastTask, sourceTask, startWatchdog, resumeCheck] { task?.cancel() }
         if let timeObserver {
             player.removeTimeObserver(timeObserver)
             self.timeObserver = nil
@@ -431,23 +449,7 @@ final class PlayerModel {
             if let target = pendingSeek {
                 pendingSeek = nil
                 currentTime = target
-                // land on a keyframe up to 3 s early instead of decoding forward to the exact
-                // frame: playback starts much sooner and you see a little of what you'd seen
-                player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
-                            toleranceBefore: CMTime(seconds: 3, preferredTimescale: 600), toleranceAfter: .zero) { [weak self] finished in
-                    Task { @MainActor in
-                        guard let self else { return }
-                        // interrupted short of it: once more, so it doesn't start from the top
-                        if !finished, self.player.currentTime().seconds < target - 5 {
-                            self.player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
-                                             toleranceBefore: CMTime(seconds: 3, preferredTimescale: 600), toleranceAfter: .zero) { [weak self] _ in
-                                Task { @MainActor in self?.player.play() }
-                            }
-                        } else {
-                            self.player.play()
-                        }
-                    }
-                }
+                resume(at: target)
                 flash("Resumed at \(TimeFormat.string(target))")
             }
             updateNowPlaying()
@@ -456,6 +458,39 @@ final class PlayerModel {
             phase = .failed(.network(item.error?.localizedDescription ?? "Playback failed"))
         default:
             break
+        }
+    }
+
+    /// Jumps to `target` and plays from there. It plays at once (it carries on from the target
+    /// as soon as the jump lands) rather than waiting for the jump to say it's done: a jump
+    /// that never said so left the episode paused. A jump interrupted short of its target
+    /// (unless by you) jumps again; and an episode found paused a few seconds on, though you
+    /// didn't pause it, plays.
+    private func resume(at target: Double, tries: Int = 2) {
+        guard let current = player.currentItem else { return }
+        let item = ObjectIdentifier(current), seeks = seeksByYou
+        // land on a keyframe up to 3 s early instead of decoding forward to the exact frame:
+        // playback starts much sooner and you see a little of what you'd seen
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
+                    toleranceBefore: CMTime(seconds: 3, preferredTimescale: 600), toleranceAfter: .zero) { [weak self] finished in
+            Task { @MainActor in
+                guard let self, !finished, tries > 1, self.seeksByYou == seeks,
+                      self.player.currentItem.map { ObjectIdentifier($0) } == item,
+                      self.player.currentTime().seconds < target - 5
+                else { return }
+                self.resume(at: target, tries: tries - 1)
+            }
+        }
+        guard tries == 2 else { return }
+        pausedByYou = false
+        player.play()
+        resumeCheck?.cancel()
+        resumeCheck = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard let self, !Task.isCancelled, self.player.currentItem.map { ObjectIdentifier($0) } == item, !self.pausedByYou,
+                  self.player.timeControlStatus == .paused, self.phase == .playing
+            else { return }
+            self.player.play()
         }
     }
 
@@ -509,6 +544,7 @@ final class PlayerModel {
 
     func togglePlay() {
         if isPlaying {
+            pausedByYou = true
             player.pause()
         } else {
             if duration > 0, currentTime >= duration - 1 { seek(to: 0) }
@@ -520,7 +556,10 @@ final class PlayerModel {
     /// `byYou`: you moved it (a skip button, the scrubber, the lock screen), so wherever it is
     /// now is your place; the automatic intro skip isn't you.
     func seek(to seconds: Double, byYou: Bool = true) {
-        if byYou { resumedFrom = nil }
+        if byYou {
+            resumedFrom = nil
+            seeksByYou += 1
+        }
         var target = max(seconds, 0)
         if duration > 0 { target = min(target, duration - 0.5) }
         currentTime = target
@@ -940,7 +979,10 @@ final class PlayerModel {
             return .success
         }
         center.pauseCommand.addTarget { [weak self] _ in
-            MainActor.assumeIsolated { self?.player.pause() }
+            MainActor.assumeIsolated {
+                self?.pausedByYou = true
+                self?.player.pause()
+            }
             return .success
         }
         center.togglePlayPauseCommand.addTarget { [weak self] _ in

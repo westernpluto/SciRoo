@@ -215,6 +215,32 @@ struct LivePlaybackTests {
         }
     }
 
+    /// Opening an episode you'd watched part of: it resumes there, and keeps playing (it once
+    /// stayed paused at the place; another time it started over when a server failed).
+    @Test func resumesWhereYouLeftOff() async throws {
+        let area = "Player"
+        await softStep(area, "resume at 10:00 → playing") {
+            let results = try await Catalog.search(Live.query, in: .hianime)
+            guard let show = Live.pick(from: results) else { throw LiveFailure("no show") }
+            let listing = try await Catalog.episodes(for: show, preferring: .hianime)
+            guard let episode = listing.episodes.first else { throw LiveFailure("no episodes") }
+            let history = HistoryStore(fileURL: URL.temporaryDirectory.appending(path: "live-resume-\(UUID().uuidString).json"))
+            history.updateProgress(for: listing.anime, episode: episode, position: 600, duration: 1440)
+            let model = PlayerModel(request: PlayerRequest(anime: listing.anime, episodes: listing.episodes, startIndex: 0, mode: .sub),
+                                    history: history)
+            model.start()
+            defer { model.teardown() }
+            guard await waitUntil(timeout: .seconds(60), { model.isPlaying && model.currentTime > 598 && model.currentTime < 700 }) else {
+                throw LiveFailure("phase \(model.phase), \(model.isPlaying ? "playing" : "paused") at \(TimeFormat.string(model.currentTime))")
+            }
+            try? await Task.sleep(for: .seconds(5))
+            guard model.isPlaying, model.currentTime > 600 else {
+                throw LiveFailure("\(model.isPlaying ? "playing" : "paused") at \(TimeFormat.string(model.currentTime)) five seconds on")
+            }
+            return "resumed, playing at \(TimeFormat.string(model.currentTime))"
+        } detail: { $0 }
+    }
+
     /// A real download of each kind, until it's clearly moving (then removed).
     @Test func downloads() async throws {
         let area = "Downloads"
