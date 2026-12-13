@@ -174,6 +174,44 @@ struct WebVTTTests {
         #expect(WebVTT.text(at: 66, in: cues) == "Line one\nLine two")
     }
 
+    /// Subtitles converted from ASS with its tags left in (a SAKAMOTO DAYS episode, 2026-12-13,
+    /// showed "{\an8}By the way, what was that…" along the bottom): applied, never shown.
+    @Test func assTagsLeftInByAConversionAreAppliedNotShown() throws {
+        let srt = """
+        1
+        00:05:01,000 --> 00:05:04,000
+        {\\an8}By the way, what was that "family rule"
+        Ms. Aoi was talking about?
+
+        2
+        00:05:05,000 --> 00:05:07,000
+        {\\i1}Not now.{\\i0} Later{\\b1}!{\\b0}
+
+        3
+        00:05:08,000 --> 00:05:09,000
+        {\\c&H00FFFF&\\fs20\\pos(192,40)}A sign{\\c}\\Nnext line {but this stays}
+
+        4
+        00:05:10,000 --> 00:05:11,000 line:0
+        {\\an2}Back to the bottom
+        """
+        let cues = WebVTT.parse(srt)
+        #expect(cues.count == 4)
+        #expect(cues[0].text == "By the way, what was that \"family rule\"\nMs. Aoi was talking about?")
+        #expect(cues[0].look.alignment == 8) // along the top
+        #expect(cues[1].text == "Not now. Later!")
+        let spans = try #require(cues[1].look.spans)
+        #expect(spans.map(\.text) == ["Not now.", " Later", "!"])
+        #expect(spans.map(\.italic) == [true, false, false])
+        #expect(spans.map(\.bold) == [false, false, true])
+        #expect(cues[2].text == "A sign\nnext line {but this stays}")
+        #expect(cues[2].look.spans?.first?.color == SubtitleLook.Color(red: 1, green: 1, blue: 0)) // &H00FFFF& is yellow
+        #expect(cues[2].look.position == nil) // \pos needs the original canvas
+        #expect(cues[3].look.alignment == 2)
+        #expect(cues[3].look.margin == nil) // the WebVTT line:0 (the top) gives way to \an2
+        #expect(cues.allSatisfy { !$0.text.contains("{\\") })
+    }
+
     @Test func timestamps() {
         #expect(WebVTT.timestamp("01:02:03.500") == 3723.5)
         #expect(WebVTT.timestamp("02:03,250") == 123.25)

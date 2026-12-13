@@ -54,30 +54,87 @@ nonisolated enum WebVTT {
 
     /// A cue's lines, their markup kept: italics, bold and underline (`<i>`, `<b>`, `<u>`) and
     /// WebVTT's colours (`<c.yellow>`); voices, classes and timestamps dropped; entities decoded.
+    /// ASS override tags left in by a conversion (`{\an8}`, `{\i1}…{\i0}`, `{\c&H00FFFF&}`)
+    /// are applied the way a player of SRT applies them, never shown: the line's place, its
+    /// italics, bold, underline, strikeout and colour; the rest (`\pos`, `\fs`…, which need the
+    /// original script's canvas) are dropped.
     static func cue(_ lines: [String], start: Double, end: Double, look base: SubtitleLook) -> Cue? {
         var spans: [SubtitleLook.Span] = []
         var italic = 0, bold = 0, underline = 0
         var colors: [SubtitleLook.Color?] = []
+        // set by override tags: on or off whatever the markup says, until reset
+        var tagItalic: Bool?, tagBold: Bool?, tagUnderline: Bool?, tagStrikeout = false
+        var tagColor: SubtitleLook.Color?
+        var alignment: Int?
         var buffer = ""
 
         func flush() {
             guard !buffer.isEmpty else { return }
-            spans.append(SubtitleLook.Span(text: buffer.htmlDecoded, italic: italic > 0, bold: bold > 0,
-                                           underline: underline > 0, color: colors.last ?? nil))
+            spans.append(SubtitleLook.Span(text: buffer.htmlDecoded, italic: tagItalic ?? (italic > 0), bold: tagBold ?? (bold > 0),
+                                           underline: tagUnderline ?? (underline > 0), strikeout: tagStrikeout,
+                                           color: tagColor ?? colors.last ?? nil))
             buffer = ""
+        }
+
+        /// One override tag, without its backslash.
+        func override(_ tag: String) {
+            func flag(_ name: String) -> Bool? {
+                guard tag.hasPrefix(name) else { return nil }
+                let value = tag.dropFirst(name.count)
+                guard value.allSatisfy(\.isNumber) else { return nil }
+                return (Int(value) ?? 0) != 0
+            }
+            if tag.hasPrefix("an"), let value = Int(tag.dropFirst(2)), (1...9).contains(value) {
+                if alignment == nil { alignment = value } // the first one counts, as in ASS
+            } else if tag.hasPrefix("a"), !tag.hasPrefix("alpha"), let value = Int(tag.dropFirst(1)) {
+                if alignment == nil { alignment = ASS.numpad(fromLegacy: value) }
+            } else if let on = flag("i") {
+                tagItalic = on
+            } else if tag.hasPrefix("b"), let value = Int(tag.dropFirst(1)) {
+                tagBold = value == 1 || value >= 600
+            } else if let on = flag("u") {
+                tagUnderline = on
+            } else if let on = flag("s") {
+                tagStrikeout = on
+            } else if tag == "c" || tag == "1c" {
+                tagColor = nil
+            } else if tag.hasPrefix("1c") || (tag.hasPrefix("c") && !tag.hasPrefix("clip")),
+                      var color = ASS.color(String(tag.drop(while: { $0 != "&" && $0 != "H" }))) {
+                color.alpha = 1
+                tagColor = color
+            } else if tag == "r" {
+                (tagItalic, tagBold, tagUnderline, tagStrikeout, tagColor) = (nil, nil, nil, false, nil)
+            }
         }
 
         for (index, line) in lines.enumerated() {
             if index > 0 { buffer += "\n" }
             var rest = Substring(line)
-            while let open = rest.firstIndex(of: "<") {
+            while let open = rest.firstIndex(where: { $0 == "<" || $0 == "{" }) {
                 buffer += rest[..<open]
-                guard let close = rest[open...].firstIndex(of: ">") else {
+                let isBlock = rest[open] == "{"
+                guard let close = rest[open...].firstIndex(of: isBlock ? "}" : ">") else {
                     buffer += rest[open...]
                     rest = ""
                     break
                 }
-                let tag = rest[rest.index(after: open)..<close].trimmingCharacters(in: .whitespaces)
+                let inside = rest[rest.index(after: open)..<close]
+                if isBlock {
+                    let block = inside.trimmingCharacters(in: .whitespaces)
+                    guard block.isEmpty || block.hasPrefix("\\") else {
+                        // braces around words are the words' own
+                        buffer += rest[open...close]
+                        rest = rest[rest.index(after: close)...]
+                        continue
+                    }
+                    flush()
+                    for tag in block.split(separator: "\\") {
+                        override(tag.trimmingCharacters(in: .whitespaces))
+                    }
+                    rest = rest[rest.index(after: close)...]
+                    continue
+                }
+                let tag = inside.trimmingCharacters(in: .whitespaces)
                 rest = rest[rest.index(after: close)...]
                 let closing = tag.hasPrefix("/")
                 let name = (closing ? tag.dropFirst() : Substring(tag)).prefix { $0.isLetter }.lowercased()
@@ -100,15 +157,28 @@ nonisolated enum WebVTT {
         }
         flush()
 
+        // ASS's line breaks, where a conversion left them
+        spans = spans.map { span in
+            var span = span
+            span.text = span.text.replacingOccurrences(of: "\\N", with: "\n").replacingOccurrences(of: "\\h", with: "\u{00A0}")
+            return span
+        }
         let text = spans.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
         var look = base
+        if let alignment, alignment != look.alignment {
+            // its own place: a WebVTT position for another corner doesn't apply
+            look.alignment = alignment
+            look.position = nil
+            look.margin = nil
+        }
         let first = spans[0]
         if spans.allSatisfy({ $0.italic == first.italic && $0.bold == first.bold && $0.underline == first.underline
-                && $0.color == first.color }) {
+                && $0.strikeout == first.strikeout && $0.color == first.color }) {
             look.italic = first.italic
             look.bold = first.bold
             look.underline = first.underline
+            look.strikeout = first.strikeout
             if let color = first.color { look.color = color }
         } else {
             look.spans = ASS.trimmed(spans)
