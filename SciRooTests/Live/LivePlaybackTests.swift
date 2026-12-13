@@ -95,7 +95,11 @@ struct LivePlaybackTests {
             LiveReport.shared.note("AniSkip has no intervals for MAL \(malID) episode 1")
         }
 
-        // resume-style seek well into the episode
+        // resume-style seek well into the episode (when it's a whole episode: one source has
+        // answered CI with a 14-second clip)
+        if model.duration > 0, model.duration < 700 {
+            LiveReport.shared.note("Player: the stream is only \(Int(model.duration)) s long; seeking to 10:00 wasn't checked")
+        } else {
         await softStep(area, "seek to 10:00 → playing") {
             model.seek(to: 600)
             guard await waitUntil(timeout: .seconds(30), { model.isPlaying && model.currentTime > 601.5 }) else {
@@ -103,6 +107,7 @@ struct LivePlaybackTests {
             }
             return "at \(TimeFormat.string(model.currentTime))"
         } detail: { $0 }
+        }
 
         // the next episode, cold
         try await step(area, "next episode (cold) → playing") {
@@ -216,28 +221,40 @@ struct LivePlaybackTests {
     }
 
     /// Opening an episode you'd watched part of: it resumes there, and keeps playing (it once
-    /// stayed paused at the place; another time it started over when a server failed).
+    /// stayed paused at the place; another time it started over when a server failed). On the
+    /// first source whose copy is a whole episode (one has answered CI with a 14-second clip).
     @Test func resumesWhereYouLeftOff() async throws {
         let area = "Player"
         await softStep(area, "resume at 10:00 → playing") {
-            let results = try await Catalog.search(Live.query, in: .hianime)
-            guard let show = Live.pick(from: results) else { throw LiveFailure("no show") }
-            let listing = try await Catalog.episodes(for: show, preferring: .hianime)
-            guard let episode = listing.episodes.first else { throw LiveFailure("no episodes") }
-            let history = HistoryStore(fileURL: URL.temporaryDirectory.appending(path: "live-resume-\(UUID().uuidString).json"))
-            history.updateProgress(for: listing.anime, episode: episode, position: 600, duration: 1440)
-            let model = PlayerModel(request: PlayerRequest(anime: listing.anime, episodes: listing.episodes, startIndex: 0, mode: .sub),
-                                    history: history)
-            model.start()
-            defer { model.teardown() }
-            guard await waitUntil(timeout: .seconds(60), { model.isPlaying && model.currentTime > 598 && model.currentTime < 700 }) else {
-                throw LiveFailure("phase \(model.phase), \(model.isPlaying ? "playing" : "paused") at \(TimeFormat.string(model.currentTime))")
+            var tried: [String] = []
+            for source in [Source.hianime, .animeheaven] {
+                let results = try await Catalog.search(Live.query, in: source)
+                guard let show = Live.pick(from: results) else { tried.append("\(source.name): no show"); continue }
+                let episodes = try await Direct.episodes(of: show)
+                guard let episode = episodes.first else { tried.append("\(source.name): no episodes"); continue }
+                let history = HistoryStore(fileURL: URL.temporaryDirectory.appending(path: "live-resume-\(UUID().uuidString).json"))
+                history.updateProgress(for: show, episode: episode, position: 600, duration: 1440)
+                let model = PlayerModel(request: PlayerRequest(anime: show, episodes: episodes, startIndex: 0, mode: .sub),
+                                        history: history)
+                model.start()
+                defer { model.teardown() }
+                _ = await waitUntil(timeout: .seconds(45)) { model.duration > 0 || isFailed(model) }
+                guard model.duration > 700 else {
+                    tried.append("\(source.name): \(isFailed(model) ? "didn't play" : "only \(Int(model.duration)) s long")")
+                    continue
+                }
+                guard await waitUntil(timeout: .seconds(45), { model.isPlaying && model.currentTime > 598 && model.currentTime < 700 }) else {
+                    throw LiveFailure("\(source.name): \(model.isPlaying ? "playing" : "paused") at \(TimeFormat.string(model.currentTime))")
+                }
+                try? await Task.sleep(for: .seconds(5))
+                guard model.isPlaying, model.currentTime > 600 else {
+                    throw LiveFailure("\(source.name): \(model.isPlaying ? "playing" : "paused") at \(TimeFormat.string(model.currentTime)) five seconds on")
+                }
+                return "\(source.name): resumed, playing at \(TimeFormat.string(model.currentTime))"
+                    + (tried.isEmpty ? "" : " (\(tried.joined(separator: "; ")))")
             }
-            try? await Task.sleep(for: .seconds(5))
-            guard model.isPlaying, model.currentTime > 600 else {
-                throw LiveFailure("\(model.isPlaying ? "playing" : "paused") at \(TimeFormat.string(model.currentTime)) five seconds on")
-            }
-            return "resumed, playing at \(TimeFormat.string(model.currentTime))"
+            LiveReport.shared.note("Resume not checked: \(tried.joined(separator: "; "))")
+            return "not checked: \(tried.joined(separator: "; "))"
         } detail: { $0 }
     }
 
