@@ -373,11 +373,14 @@ final class PlayerModel {
 
     private func begin(_ info: StreamInfo, episode: Episode, switchingServer: Bool = false) {
         stream = info
+        // a new item has its own tracks: the stream's own subtitles are chosen for it afresh
+        inStreamSubtitles = nil
         // loaded ahead by the show page (or near the end of the last episode), when it was
         let asset = PreparedAssets.asset(for: info)
         let item = AVPlayerItem(asset: asset)
         applyQuality(to: item)
         chooseAudio(in: item, of: asset)
+        keepItsOwnSubtitlesOff(in: item, of: asset)
         observe(item)
         player.replaceCurrentItem(with: item)
         if pendingSeek == nil { player.play() }
@@ -628,6 +631,9 @@ final class PlayerModel {
     func selectSubtitle(_ track: SubtitleTrack) {
         guard let info = stream else { return }
         selectedSubtitle = track
+        // the app draws this one: the stream's own, if they were showing, go
+        if let shown = inStreamSubtitles, let item = player.currentItem { item.select(nil, in: shown.group) }
+        inStreamSubtitles = nil
         setSubtitlesEnabled(true)
         subtitleTask?.cancel()
         assTask?.cancel()
@@ -732,6 +738,34 @@ final class PlayerModel {
     func subtitleTime() -> Double {
         let now = player.currentTime().seconds
         return (isScrubbing ? scrubTime : (now.isFinite ? now : currentTime)) - subtitleDelay
+    }
+
+    /// The stream's own subtitles and captions stay off unless the app chooses them (when it
+    /// has none of its own to draw, see `showInStreamSubtitles`). Left to itself, iOS turns them
+    /// on by its own subtitle settings (Automatic shows them when the audio isn't in your
+    /// language, or the sound is off; "Closed Captions + SDH" always): drawn over the app's
+    /// subtitles, a second set of lines on screen.
+    /// (iOS can choose again later, when the audio track changes: each change is looked at.)
+    private func keepItsOwnSubtitlesOff(in item: AVPlayerItem, of asset: AVURLAsset) {
+        Task { [weak self] in
+            guard let group = try? await asset.loadMediaSelectionGroup(for: .legible), group.allowsEmptySelection,
+                  let self, self.player.currentItem === item
+            else { return }
+            self.holdSubtitleChoice(in: item, group: group)
+            NotificationCenter.default.publisher(for: AVPlayerItem.mediaSelectionDidChangeNotification, object: item)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in self?.holdSubtitleChoice(in: item, group: group) }
+                .store(in: &self.itemObservers)
+        }
+    }
+
+    /// Nothing of the stream's own on screen unless the app chose it.
+    private func holdSubtitleChoice(in item: AVPlayerItem, group: AVMediaSelectionGroup) {
+        guard player.currentItem === item,
+              !(subtitlesEnabled && inStreamSubtitles != nil),
+              item.currentMediaSelection.selectedMediaOption(in: group) != nil
+        else { return }
+        item.select(nil, in: group)
     }
 
     /// The stream's own English subtitles (not forced ones), shown by the player itself.
