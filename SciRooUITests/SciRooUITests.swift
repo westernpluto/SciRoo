@@ -614,6 +614,7 @@ final class SciRooUITests: XCTestCase {
             device.orientation = .portrait
             Thread.sleep(forTimeInterval: 1)
             tour.waitForValue(of: video, toStartWith: "Playing", timeout: 10, step: "Turned there and back with the controls up")
+            _ = close.waitForNonExistence(timeout: 8) // (from hidden: they hid just as it was reached for)
             guard up(close) else { return tour.problem("Turned there and back: no controls") }
             close.tap()
         }
