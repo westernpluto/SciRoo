@@ -125,6 +125,8 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
 
     /// How far art at the top of the page reaches up under the navigation bar.
     private let rise: CGFloat = 120
+    /// More of it above that, for a taller bar (unfolded): never a blank strip over the art.
+    private let spare: CGFloat = 60
     /// How far the header rises into the hero's lower edge.
     private let overlap: CGFloat = 96
 
@@ -224,19 +226,19 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
             .animation(.smooth(duration: 0.45), value: hero)
             .background(alignment: .top) {
                 if let hero {
-                    HeroBackdrop(url: hero, height: heroHeight)
-                        .padding(.top, -rise) // up under the navigation bar
+                    HeroBackdrop(url: hero, height: heroHeight + spare)
+                        .padding(.top, -rise - spare) // up under the navigation bar, however tall
                         .ignoresSafeArea(.container, edges: .horizontal) // and under a bar at the side
                 } else if let backdrop {
                     // blurred heavily, so a small decode is plenty
                     RemoteImage(url: backdrop) { Color.clear } failure: { Color.clear }
-                    .frame(height: 420)
+                    .frame(height: 420 + spare)
                     .frame(maxWidth: .infinity)
                     .clipped()
                     .blur(radius: 40)
                     .opacity(0.45)
                     .mask(LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom))
-                    .padding(.top, -120) // up under the navigation bar
+                    .padding(.top, -rise - spare) // up under the navigation bar
                     .ignoresSafeArea(.container, edges: .horizontal)
                     .accessibilityHidden(true)
                 }

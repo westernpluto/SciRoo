@@ -39,11 +39,33 @@ struct DiscoverTests {
         #expect(first.aired == "Fall 1999")
         #expect(feed.spotlight.last?.synopsis == nil) // an empty one is none
         // the rows, in order (an empty list isn't one); only the Top 10 is ranked
-        #expect(feed.sections.map(\.title) == ["Trending Now", "Popular This Season", "Top 10 Airing"])
+        #expect(feed.sections.map(\.title) == ["Trending Now", "Popular This Season", "Top Right Now"])
         #expect(feed.sections.map(\.category) == [.trending, .thisSeason, nil])
         #expect(feed.sections.map(\.isRanked) == [false, false, true])
         #expect(feed.sections[2].items.map(\.rank) == [1, 2])
         #expect(feed.sections[0].items.allSatisfy { $0.rank == nil })
+    }
+
+    /// As a season turns few shows are airing: the best of the last months fill the Top 10, by
+    /// score; with ten airing, it's those alone.
+    @Test func theTopTenIsAlwaysTen() throws {
+        func show(_ id: Int, _ score: Int) -> String {
+            #"{"id":\#(id),"idMal":\#(id),"format":"TV","episodes":12,"title":{"english":"Show \#(id)"},"synonyms":[],"averageScore":\#(score)}"#
+        }
+        func feed(airing: Int) throws -> HomeFeed {
+            let top = (0..<airing).map { show($0 + 1, 90 - $0 * 2) }.joined(separator: ",")
+            let lately = (0..<12).map { show($0 + 101, 89 - $0 * 2) }.joined(separator: ",")
+            let answer = #"{"data":{"top":{"media":[\#(top)]},"lately":{"media":[\#(lately)]}}}"#
+            return try #require(Discover.parseHome(Data(answer.utf8), now: Self.december))
+        }
+        let short = try #require(try feed(airing: 3).sections.first)
+        #expect(short.title == "Top 10 Right Now")
+        #expect(short.items.map(\.rank) == Array(1...10))
+        #expect(short.items.prefix(4).map(\.anime.title) == ["Show 1", "Show 101", "Show 2", "Show 102"])
+        let full = try #require(try feed(airing: 12).sections.first)
+        #expect(full.title == "Top 10 Airing")
+        #expect(full.items.count == 10 && full.items.allSatisfy { !$0.anime.title.hasPrefix("Show 10") || $0.anime.title == "Show 10" })
+        #expect(Discover.lately(before: Self.december) == 20_250_609)
     }
 
     /// A listed show is AniList's: its MAL id (its series poster, no lookup) and its own id, by
@@ -68,7 +90,7 @@ struct DiscoverTests {
         #expect(query.contains("season: FALL, seasonYear: 2025"))
         #expect(query.contains("season: WINTER, seasonYear: 2026"))
         #expect(!query.contains("Hentai"))
-        #expect(query.components(separatedBy: "isAdult: false").count == 5) // every list
+        #expect(query.components(separatedBy: "isAdult: false").count == 6) // all five lists // every list
     }
 
     @Test func listQueries() {

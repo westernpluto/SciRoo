@@ -44,10 +44,17 @@ nonisolated enum Discover {
         query {
           trending: Page(perPage: 20) { media(\(base), sort: TRENDING_DESC) { \(AnimeSchedule.fields) bannerImage description(asHtml: false) } }
           season: Page(perPage: 20) { media(\(base), season: \(season.rawValue), seasonYear: \(year), sort: POPULARITY_DESC) { \(AnimeSchedule.fields) } }
-          top: Page(perPage: 12) { media(\(base), status: RELEASING, sort: SCORE_DESC, popularity_greater: 20000) { \(AnimeSchedule.fields) } }
+          top: Page(perPage: 12) { media(\(base), status: RELEASING, sort: SCORE_DESC, popularity_greater: 20000) { \(AnimeSchedule.fields) averageScore } }
+          lately: Page(perPage: 12) { media(\(base), status: FINISHED, format_in: [TV, ONA], startDate_greater: \(lately(before: now)), sort: SCORE_DESC, popularity_greater: 20000) { \(AnimeSchedule.fields) averageScore } }
           next: Page(perPage: 20) { media(\(base), season: \(next.season.rawValue), seasonYear: \(next.year), sort: POPULARITY_DESC) { \(AnimeSchedule.fields) } }
         }
         """
+    }
+
+    /// Six months back, as AniList writes a date (20260630).
+    static func lately(before now: Date) -> Int {
+        let day = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: now.addingTimeInterval(-183 * 86_400))
+        return (day.year ?? 0) * 10_000 + (day.month ?? 1) * 100 + (day.day ?? 1)
     }
 
     /// The answer to `homeQuery` → the home page's lists.
@@ -74,7 +81,12 @@ nonisolated enum Discover {
         }.prefix(spotlightCount).map { $0 }
 
         let next = AnimeSchedule.Season.of(now).season.moved(by: 1, year: AnimeSchedule.Season.of(now).year)
-        let top = items("top").prefix(10).enumerated().map { index, item in
+        // as a season turns, most of its shows have ended and few are airing: the best of the
+        // last months make up the ten
+        let airing = media("top")
+        let isShort = airing.count < 10
+        let best = isShort ? (airing + media("lately")).sorted { ($0["averageScore"] as? Int ?? 0) > ($1["averageScore"] as? Int ?? 0) } : airing
+        let top = best.compactMap(AnimeSchedule.listing).map(\.item).prefix(10).enumerated().map { index, item in
             var item = item
             item.rank = index + 1
             return item
@@ -82,7 +94,7 @@ nonisolated enum Discover {
         feed.sections = [
             .init(title: "Trending Now", items: items("trending"), category: .trending),
             .init(title: "Popular This Season", items: items("season"), category: .thisSeason),
-            .init(title: "Top 10 Airing", items: top, category: nil, isRanked: true),
+            .init(title: !isShort ? "Top 10 Airing" : top.count == 10 ? "Top 10 Right Now" : "Top Right Now", items: top, category: nil, isRanked: true),
             .init(title: "Coming \(next.season.label) \(next.year)", items: items("next"), category: .nextSeason),
         ].filter { !$0.items.isEmpty }
         return feed
