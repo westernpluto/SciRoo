@@ -408,6 +408,30 @@ nonisolated enum ASS {
         return 1 - Double(value) / 255
     }
 
+    /// The file with every line `seconds` later (or sooner).
+    static func shifted(_ body: String, by seconds: Double) -> String {
+        var startField = 1, endField = 2, inEvents = false
+        func written(_ time: Double) -> String {
+            let hundredths = Int((max(time, 0) * 100).rounded())
+            return String(format: "%d:%02d:%02d.%02d", hundredths / 360_000, hundredths / 6000 % 60, hundredths / 100 % 60, hundredths % 100)
+        }
+        return body.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map { line -> String in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("[") { inEvents = trimmed.lowercased() == "[events]" }
+            if inEvents, trimmed.lowercased().hasPrefix("format:") {
+                let names = trimmed.dropFirst(7).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+                startField = names.firstIndex(of: "start") ?? 1
+                endField = names.firstIndex(of: "end") ?? 2
+            }
+            guard trimmed.hasPrefix("Dialogue:") else { return String(line) }
+            var fields = trimmed.dropFirst(9).split(separator: ",", maxSplits: max(startField, endField) + 1, omittingEmptySubsequences: false).map(String.init)
+            for field in [startField, endField] where fields.indices.contains(field) {
+                if let time = time(fields[field]) { fields[field] = written(time + seconds) }
+            }
+            return "Dialogue:" + fields.joined(separator: ",")
+        }.joined(separator: "\n")
+    }
+
     /// `0:01:02.34` (hours, minutes, seconds and hundredths).
     static func time(_ raw: String?) -> Double? {
         guard let parts = raw?.trimmingCharacters(in: .whitespaces).split(separator: ":"), parts.count == 3,

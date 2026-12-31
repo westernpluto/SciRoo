@@ -287,7 +287,7 @@ final class DownloadStore {
         var stream = info
         if stream == nil { stream = try? await Catalog.stream(for: item.episode, of: item.anime, mode: item.mode) }
         guard let stream else { return }
-        async let subtitle = Self.subtitle(item.subtitleFile, info: stream, id: id)
+        async let subtitle = Self.subtitle(item, info: stream)
         async let skips = Self.skipTimes(item.skips, info: stream, anime: item.anime, episode: item.episode)
         let (subtitleFile, intervals) = await (subtitle, skips)
         guard items[id] != nil else { return }
@@ -298,9 +298,9 @@ final class DownloadStore {
 
     /// The saved subtitles' file, saving them if they aren't yet.
     @concurrent
-    private static func subtitle(_ saved: String?, info: StreamInfo, id: String) async -> String? {
-        if let saved { return saved }
-        return await saveSubtitle(info, id: id)
+    private static func subtitle(_ item: DownloadItem, info: StreamInfo) async -> String? {
+        if let saved = item.subtitleFile { return saved }
+        return await saveSubtitle(info, for: item)
     }
 
     @concurrent
@@ -309,13 +309,30 @@ final class DownloadStore {
         return await skipTimes(info: info, anime: anime, episode: episode)
     }
 
-    /// The subtitles the player would show (see `Subtitles`), saved as they came.
+    /// The subtitles the player would show (see `Subtitles`): their styled file when there is
+    /// one, else as they came.
     @concurrent
-    private static func saveSubtitle(_ info: StreamInfo, id: String) async -> String? {
-        let found = await Subtitles.choose(info.subtitles) { track in await Subtitles.load(track.url, for: info) }
-        guard found.track != nil else { return nil }
-        // the file as it came (an ASS file keeps its styling and placement offline)
-        let body = found.body.isEmpty ? Subtitles.webVTT(found.cues) : found.body
+    private static func saveSubtitle(_ info: StreamInfo, for item: DownloadItem) async -> String? {
+        let found = await Subtitles.find(for: info)
+        guard let track = found.track else { return nil }
+        var body = found.body.isEmpty ? Subtitles.webVTT(found.cues) : found.body
+        if !Subtitles.isASS(body), let styled = await Catalog.styledSubtitles(like: found.cues, as: track, for: info, episode: item.episode,
+                                                                              of: item.anime, mode: item.mode) {
+            body = styled.body
+        }
+        return write(subtitles: body, id: item.id)
+    }
+
+    /// The styled file found while a download played (one saved before the app looked for it):
+    /// its subtitles from now on, offline too.
+    func keepSubtitles(_ body: String, for anime: Anime, episode: Episode, mode: AudioMode) {
+        guard let item = item(anime, episode, mode), item.state == .finished, let name = Self.write(subtitles: body, id: item.id) else { return }
+        if let old = item.subtitleURL, item.subtitleFile != name { try? FileManager.default.removeItem(at: old) }
+        items[item.id]?.subtitleFile = name
+        scheduleSave()
+    }
+
+    private nonisolated static func write(subtitles body: String, id: String) -> String? {
         let name = DownloadPaths.fileName(for: id, extension: Subtitles.isASS(body) ? "ass" : "vtt")
         do {
             try FileManager.default.createDirectory(at: DownloadPaths.folder, withIntermediateDirectories: true)

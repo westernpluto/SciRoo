@@ -23,10 +23,17 @@ nonisolated enum Subtitles {
         return ["sign", "song", "forced", "s&s", "karaoke"].contains { label.contains($0) }
     }
 
+    static func isForHardOfHearing(_ track: SubtitleTrack) -> Bool {
+        !Set(track.label.uppercased().split(whereSeparator: { !$0.isLetter })).isDisjoint(with: ["SDH", "CC"])
+    }
+
     /// The tracks to try, in order: English ones that aren't signs only (the stream's default
     /// first), then English signs, then (with no English at all) the default and the rest.
     static func ranked(_ tracks: [SubtitleTrack]) -> [SubtitleTrack] {
-        func order(_ a: SubtitleTrack, _ b: SubtitleTrack) -> Bool { a.isDefault && !b.isDefault }
+        // the default first; one for the hard of hearing (with its [door closes]) after a plain one
+        func order(_ a: SubtitleTrack, _ b: SubtitleTrack) -> Bool {
+            a.isDefault != b.isDefault ? a.isDefault : !isForHardOfHearing(a) && isForHardOfHearing(b)
+        }
         let english = tracks.filter(isEnglish)
         if english.isEmpty { return tracks.sorted(by: order) }
         let full = english.filter { !isSignsOnly($0) }.sorted(by: order)
@@ -80,6 +87,94 @@ nonisolated enum Subtitles {
         }
         if best.track == nil { best.problem = problem ?? (tracks.isEmpty ? "none listed" : nil) }
         return best
+    }
+
+    /// A stream's subtitles: its own tracks (see `choose`), and when none of those load, the
+    /// same episode's as the source's other servers list them.
+    static func find(for info: StreamInfo) async -> Choice {
+        let own = await choose(info.subtitles) { await load($0.url, for: info) }
+        guard own.track == nil else { return own }
+        let known = Set(info.subtitles.map(\.url))
+        for offer in info.otherSubtitles where known.isDisjoint(with: offer.tracks.map(\.url)) {
+            // English, as the stream's own would be
+            let tracks = offer.tracks.contains(where: isEnglish) ? offer.tracks.filter(isEnglish) : []
+            let found = await choose(tracks, tries: 2) { await load($0.url, asking: [offer.headers, [:]]) }
+            if found.track != nil { return found }
+        }
+        return own
+    }
+
+    // MARK: The styled file
+
+    /// A track's lines as their styled file has them: ASS, with every sign's place, size and
+    /// colours, where `cues` are what's left of it after a conversion to WebVTT. Another server
+    /// often lists the original; it's told by its lines (the same words, all the same time
+    /// apart), and moved by that time when that server's video starts sooner or later. Nil when
+    /// none of them has it: a different translation, or timing that doesn't hold, isn't it.
+    @concurrent
+    static func styled(like cues: [WebVTT.Cue], as track: SubtitleTrack, among offers: [SubtitleOffer]) async -> Fetched? {
+        var asked = Set<URL>()
+        var candidates: [(url: URL, headers: [String: String])] = []
+        for offer in offers {
+            let same = offer.tracks.filter { language($0) == language(track) && !isSignsOnly($0) }
+                .enumerated().sorted { a, b in
+                    let (sa, sb) = (isForHardOfHearing(a.element), isForHardOfHearing(b.element))
+                    return sa != sb ? !sa : a.offset < b.offset
+                }
+            // (its name says nothing: one is served as ".jpeg")
+            for candidate in same.prefix(3).map(\.element) where candidate.url != track.url && asked.insert(candidate.url).inserted {
+                candidates.append((candidate.url, offer.headers))
+            }
+        }
+        return await withTaskGroup(of: (fetched: Fetched, matched: Int)?.self) { group in
+            for candidate in candidates.prefix(8) {
+                group.addTask {
+                    let fetched = await load(candidate.url, asking: [candidate.headers, [:]])
+                    guard isASS(fetched.body), let fit = fit(of: fetched.cues, to: cues) else { return nil }
+                    guard abs(fit.offset) >= 0.02 else { return (fetched, fit.matched) }
+                    let body = ASS.shifted(fetched.body, by: fit.offset)
+                    return (Fetched(cues: parse(body), body: body), fit.matched)
+                }
+            }
+            var best: (fetched: Fetched, matched: Int)?
+            while let answer = await group.next() {
+                guard let answer else { continue }
+                if answer.matched > best?.matched ?? 0 { best = answer }
+                // nearly every line is there: no need to hear from the rest
+                if answer.matched * 10 >= distinctLines(cues).count * 8 { break }
+            }
+            group.cancelAll()
+            return best?.fetched
+        }
+    }
+
+    /// Whether `styled` has the lines of `plain`, and how much later they are there: lines that
+    /// come once in each, nearly all of them the same time apart, and enough of them.
+    static func fit(of styled: [WebVTT.Cue], to plain: [WebVTT.Cue]) -> (offset: Double, matched: Int)? {
+        let ours = distinctLines(plain), theirs = distinctLines(styled)
+        let apart = ours.compactMap { line, start in theirs[line].map { start - $0 } }.sorted()
+        guard apart.count >= 6, apart.count * 10 >= ours.count * 4 else { return nil }
+        let middle = apart[apart.count / 2]
+        let close = apart.filter { abs($0 - middle) < 0.3 }.count
+        guard close * 10 >= apart.count * 8 else { return nil }
+        return (middle, close)
+    }
+
+    /// The lines that come only once, by their letters alone, and when.
+    private static func distinctLines(_ cues: [WebVTT.Cue]) -> [String: Double] {
+        var starts: [String: Double] = [:], repeated = Set<String>()
+        for cue in cues {
+            let letters = String(cue.text.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })
+            guard letters.count >= 6 else { continue }
+            if starts.updateValue(cue.start, forKey: letters) != nil { repeated.insert(letters) }
+        }
+        return starts.filter { !repeated.contains($0.key) }
+    }
+
+    /// "Portuguese (CR Portuguese(Brazil))" and "Portuguese (Brazil)" are both Portuguese.
+    private static func language(_ track: SubtitleTrack) -> String {
+        if isEnglish(track) { return "english" }
+        return track.label.lowercased().split(whereSeparator: { !$0.isLetter }).first.map(String.init) ?? ""
     }
 
     /// Cues written back as WebVTT (a download's subtitles, whatever the format they came in).
@@ -140,7 +235,7 @@ nonisolated enum Subtitles {
         var problem: String?
         var tried = Set<[String: String]>()
         for headers in headerSets where tried.insert(headers).inserted {
-            var request = URLRequest(url: url, timeoutInterval: 15)
+            var request = URLRequest(url: url, timeoutInterval: 10)
             request.setValue("text/vtt,text/x-ssa,*/*;q=0.8", forHTTPHeaderField: "Accept")
             request.setValue(SafariHTTPClient.userAgent, forHTTPHeaderField: "User-Agent")
             for (name, value) in headers where !value.isEmpty { request.setValue(value, forHTTPHeaderField: name) }
@@ -151,6 +246,10 @@ nonisolated enum Subtitles {
             } catch where ProviderError.isCertificateProblem(error) {
                 // whoever asks, the same page is in the way
                 problem = "\(host) looks blocked on this network"
+                break
+            } catch let error as URLError where [.timedOut, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(error.code) {
+                // it isn't there, whoever asks: on to another track or server, not 15 seconds more
+                problem = "\(host) didn't answer"
                 break
             } catch {
                 problem = "\(host) didn't answer"

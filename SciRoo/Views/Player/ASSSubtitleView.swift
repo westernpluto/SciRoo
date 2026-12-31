@@ -44,6 +44,8 @@ final class ASSSubtitleUIView: UIView {
     private var drawing = false
     /// What the last frame was drawn for: a new size or renderer draws afresh.
     private var drawnFor: (picture: CGRect, renderer: ObjectIdentifier)?
+    /// The moment on the subtitles' clock that what's on screen is of.
+    private var drawnAt = 0.0
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -96,7 +98,14 @@ final class ASSSubtitleUIView: UIView {
     }
 
     @objc private func step() {
-        guard visible, !drawing, let renderer, let time, bounds.width > 0, bounds.height > 0 else { return }
+        guard visible, let renderer, let time, bounds.width > 0, bounds.height > 0 else { return }
+        let now = time()
+        guard !drawing else {
+            // you jumped elsewhere while a heavy frame is being drawn: the last place's lines
+            // don't wait there for it
+            if abs(now - drawnAt) > 1, subtitles.contents != nil { clear() }
+            return
+        }
         let bounds = self.bounds
         let scale = window?.screen.scale ?? traitCollection.displayScale
         let pixels = CGSize(width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
@@ -111,9 +120,13 @@ final class ASSSubtitleUIView: UIView {
         let key = (picture: picture, renderer: ObjectIdentifier(renderer))
         let fresh = drawnFor.map { $0.picture != key.picture || $0.renderer != key.renderer } ?? true
         drawing = true
-        renderer.render(at: time(), frame: pixels, picture: picture, storage: storage, options: options) { [weak self] result in
+        renderer.render(at: now, frame: pixels, picture: picture, storage: storage, options: options) { [weak self] result in
             guard let self else { return }
             self.drawing = false
+            self.drawnAt = now
+            // (drawn for a place you've since left: the next frame is for where you are)
+            guard let time = self.time, abs(time() - now) <= 1 else { return self.clear() }
+            let fresh = fresh || self.drawnFor == nil
             guard result.changed || fresh, self.renderer === renderer, self.visible else { return }
             self.drawnFor = key
             CATransaction.begin()

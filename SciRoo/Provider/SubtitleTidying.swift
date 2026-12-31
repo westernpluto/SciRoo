@@ -109,6 +109,15 @@ nonisolated enum SubtitleTidying {
             let scraps = up.filter { isScrap(cues[$0].text) }
             if scraps.count >= 4 { for other in scraps { isInScraps[other] = true } }
         }
+        // labels that come and go together ("Currency", "Gold", "Silver"): one window's signs,
+        // though there are only two or three of them
+        nonisolated struct Window: Hashable { let place: Place, start: Double, end: Double }
+        var windows: [Window: [Int]] = [:]
+        for (index, cue) in cues.enumerated() where cue.look.position == nil && isLabel(cue) {
+            let place = Place(alignment: cue.look.alignment, across: cue.look.across, margin: cue.look.margin)
+            windows[Window(place: place, start: cue.start, end: cue.end), default: []].append(index)
+        }
+        for labels in windows.values where labels.count >= 2 { for index in labels { isInCrowd[index] = true } }
         guard isInCrowd.contains(true) || isPanelSign.contains(true) else { return cues }
 
         // who shares whose times: a window's signs come and go together, speech keeps its own
@@ -152,6 +161,11 @@ nonisolated enum SubtitleTidying {
 
     /// More rows than anyone's line has: speech is one or two, three at a stretch.
     private static func isPanel(_ text: String) -> Bool { text.split(separator: "\n").count >= 5 }
+
+    /// A word or a few that no one's saying.
+    private static func isLabel(_ cue: WebVTT.Cue) -> Bool {
+        cue.text.count <= 32 && cue.text.split(whereSeparator: \.isWhitespace).count <= 4 && speechScore(cue) <= 1 && !cue.text.contains("♪")
+    }
 
     private static func isScrap(_ text: String) -> Bool {
         text.count <= 3 && !text.contains(where: \.isWhitespace)

@@ -15,7 +15,7 @@ struct LiveSubtitleScreenTests {
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
         let history = HistoryStore(fileURL: URL.temporaryDirectory.appending(path: "shots-\(UUID().uuidString).json"))
         var shot = 0
-        for (query, number) in LiveSubtitleTests.asked {
+        for (query, number, moment) in LiveSubtitleTests.asked {
             await softStep("On screen", "\(query), episode \(number)") {
                 guard let found = try await Catalog.search(query, in: LiveSubtitleTests.source).first else { throw LiveFailure("not found") }
                 let list = try await Catalog.episodes(for: found, preferring: LiveSubtitleTests.source)
@@ -35,10 +35,12 @@ struct LiveSubtitleScreenTests {
                       let info = model.stream
                 else { throw LiveFailure("didn't play: \(model.phase)") }
                 guard !info.source.burnsInSubtitles else { throw LiveKnownLimit(description: "from \(info.source.name): its subtitles are in the picture") }
-                let cues = await Subtitles.choose(info.subtitles) { await Subtitles.load($0.url, for: info) }.cues
+                let cues = await Subtitles.find(for: info).cues
+                // the styled file, when there is one, in place of a converted one
+                await waitUntil(timeout: .seconds(8)) { model.assRenderer != nil }
                 var taken = 0
                 // none listed: they may be part of the picture, which is for whoever's looking to say
-                for moment in cues.isEmpty ? [300, 620] : Self.moments(in: cues) {
+                for moment in moment.map({ [$0] }) ?? (cues.isEmpty ? [300, 620] : Self.moments(in: cues)) {
                     model.seek(to: moment)
                     guard await waitUntil(timeout: .seconds(25), { model.isPlaying && !model.isBuffering && model.currentTime > moment + 0.3 && (model.caption != nil || cues.isEmpty) })
                     else { continue }
@@ -55,7 +57,7 @@ struct LiveSubtitleScreenTests {
                     if await waitUntil(timeout: .seconds(15), { FileManager.default.fileExists(atPath: done) }) { taken += 1 }
                     model.player.play()
                 }
-                return "\(info.source.name), \(cues.count) lines, \(taken) pictures"
+                return "\(info.source.name), \(cues.count) lines, \(model.assRenderer != nil ? "styled" : "plain"), \(taken) pictures"
             } detail: { $0 }
         }
         try? "".write(to: folder.appending(path: "end"), atomically: true, encoding: .utf8)

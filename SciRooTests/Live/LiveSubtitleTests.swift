@@ -9,12 +9,13 @@ import Testing
 struct LiveSubtitleTests {
     static let shows = ["Frieren", "Solo Leveling", "Shangri-La Frontier", "BOFURI", "Log Horizon"]
 
-    /// `SCIROO_SUBTITLE_SHOWS="One Piece@3,Bocchi the Rock"` looks at others (an episode after "@").
-    static var asked: [(query: String, episode: Int)] {
+    /// `SCIROO_SUBTITLE_SHOWS="One Piece@3,Bocchi the Rock,Frieren@2@754"` looks at others (an
+    /// episode after "@", and a moment of it, in seconds, for `LiveSubtitleScreenTests`).
+    static var asked: [(query: String, episode: Int, moment: Double?)] {
         let list = Live.environment["SCIROO_SUBTITLE_SHOWS"]?.split(separator: ",").map(String.init) ?? shows
         return list.map { entry in
             let parts = entry.split(separator: "@")
-            return (parts[0].trimmingCharacters(in: .whitespaces), parts.count > 1 ? Int(parts[1]) ?? 1 : 1)
+            return (parts[0].trimmingCharacters(in: .whitespaces), parts.count > 1 ? Int(parts[1]) ?? 1 : 1, parts.count > 2 ? Double(parts[2]) : nil)
         }
     }
 
@@ -41,14 +42,19 @@ struct LiveSubtitleTests {
             }
             let info = try await Catalog.stream(for: episode, of: list.anime, mode: .sub)
             guard !info.source.burnsInSubtitles else { throw LiveKnownLimit(description: "played from \(info.source.name), whose subtitles are in the picture") }
-            let found = await Subtitles.choose(info.subtitles) { await Subtitles.load($0.url, for: info) }
+            let found = await Subtitles.find(for: info)
             guard let track = found.track else { throw LiveFailure("none loaded: \(found.problem ?? "?")") }
             if let folder = Live.environment["SCIROO_SUBTITLE_DIR"] {
                 let name = Anime.matchKey(query).replacingOccurrences(of: " ", with: "-") + "-\(episode.number).txt"
                 try? found.body.write(to: URL(filePath: folder).appending(path: name), atomically: true, encoding: .utf8)
             }
-            let survey = SubtitleSurvey(found.cues, isASS: Subtitles.isASS(found.body))
-            let detail = "\(info.source.name) · \(track.label) · \(Subtitles.isASS(found.body) ? "ASS" : "WebVTT") · \(survey.summary)"
+            // as the player does: the styled file in place of a converted one
+            var (cues, kind) = (found.cues, Subtitles.isASS(found.body) ? "styled" : "plain")
+            if kind == "plain", let styled = await Catalog.styledSubtitles(like: found.cues, as: track, for: info, episode: episode, of: list.anime, mode: .sub) {
+                (cues, kind) = (styled.cues, "styled, from another server")
+            }
+            let survey = SubtitleSurvey(cues, isASS: kind != "plain")
+            let detail = "\(info.source.name) · \(track.label) · \(kind) · \(survey.summary)"
             guard survey.problems.isEmpty else { throw LiveFailure(detail + " · " + survey.problems.joined(separator: "; ")) }
             return detail
         } detail: { $0 }

@@ -93,6 +93,17 @@ struct SubtitleTidyingTests {
         #expect(shown.filter { !$0.look.isCrowded }.count == 2)
     }
 
+    /// A small window's labels, in the order they're written, not stacked upwards over the picture.
+    @Test func aFewLabelsTogetherAreOneWindow() {
+        let cues = WebVTT.parse(Self.file([(10, 12, "<b>Currency</b>"), (10, 12, "<b>Gold</b>"), (10, 12, "<b>Silver</b>"), (10.5, 12, "That's all I have?")]))
+        let shown = WebVTT.active(at: 11, in: cues)
+        #expect(shown.map(\.text) == ["Currency · Gold · Silver", "That's all I have?"])
+        #expect(shown.last?.look.isCrowded == false)
+        // two people answering at once aren't
+        let both = WebVTT.parse(Self.file([(10, 12, "Yes!"), (10, 12, "Of course!")]))
+        #expect(both.allSatisfy { !$0.look.isCrowded })
+    }
+
     /// A notice that says "you" is still a notice: it doesn't take the voice's place.
     @Test func aLongNoticeGivesWayToTheVoice() {
         let cues = WebVTT.parse(Self.file([

@@ -246,6 +246,22 @@ nonisolated enum Catalog {
         return guide.upcoming(after: EpisodeGuide.today)
     }
 
+    // MARK: Styled subtitles
+
+    /// The styled file of an episode's subtitles, whatever source it plays from (see
+    /// `Subtitles.styled`): as the source's other servers list it, else as Miruro does, which has
+    /// the original of most shows. Nil when there's none that fits.
+    @concurrent
+    static func styledSubtitles(like cues: [WebVTT.Cue], as track: SubtitleTrack, for info: StreamInfo,
+                                episode: Episode, of anime: Anime, mode: AudioMode) async -> Subtitles.Fetched? {
+        if let found = await Subtitles.styled(like: cues, as: track, among: info.otherSubtitles) { return found }
+        guard info.otherSubtitles.isEmpty, let linked = try? await link(anime, to: .miruro),
+              let listing = linked.listing(on: .miruro),
+              let offers = try? await Miruro.shared.subtitleOffers(for: episode, of: listing, mode: mode)
+        else { return nil }
+        return await Subtitles.styled(like: cues, as: track, among: offers)
+    }
+
     /// `body`'s answer, or nil if it takes longer than `limit` (it's cancelled then).
     @concurrent
     static func within<T: Sendable>(_ limit: Duration, _ body: @escaping @Sendable () async -> T?) async -> T? {

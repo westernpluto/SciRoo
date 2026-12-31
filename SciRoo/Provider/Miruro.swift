@@ -82,8 +82,30 @@ nonisolated struct Miruro: Sendable {
             if errors.contains(where: { ($0 as? ProviderError) == .cloudflare }) { throw ProviderError.cloudflare }
             throw errors.first ?? ProviderError.noSources(mode)
         }
-        best.fallbacks = Array(ranked.dropFirst())
+        // every server's subtitles, those that were too slow to be checked included
+        let offers = Self.subtitleOffers(candidates)
+        best.otherSubtitles = offers
+        best.fallbacks = ranked.dropFirst().map { server in
+            var server = server
+            server.otherSubtitles = offers
+            return server
+        }
         return best
+    }
+
+    /// The episode's subtitles as each server lists them, from its page alone (no server asked):
+    /// for an episode playing from another source.
+    @concurrent
+    func subtitleOffers(for episode: Episode, of anime: Anime, mode: AudioMode) async throws -> [SubtitleOffer] {
+        let page = try await watchPage(for: anime, episode: episode.number, requireEpisodes: false)
+        return Self.subtitleOffers(Self.parseSources(page.body, mode: mode, pageURL: page.url, malID: anime.malID))
+    }
+
+    /// Each different list of tracks once (a provider's servers share theirs).
+    static func subtitleOffers(_ servers: [StreamInfo]) -> [SubtitleOffer] {
+        var seen = Set<[URL]>()
+        return servers.filter { !$0.subtitles.isEmpty && seen.insert($0.subtitles.map(\.url)).inserted }
+            .map { SubtitleOffer(tracks: $0.subtitles, headers: $0.httpHeaders) }
     }
 
     /// The servers that answered, best first: for Sub, a copy made for it (its audio inside the

@@ -676,13 +676,56 @@ final class PlayerModel {
         subtitleTask = Task { [weak self] in
             let loaded = await Subtitles.load(track.url, for: info)
             guard let self, !Task.isCancelled else { return }
-            if loaded.cues.isEmpty {
+            guard !loaded.cues.isEmpty else {
                 self.flash("\(track.label) subtitles didn't load" + (loaded.problem.map { ": \($0)" } ?? ""))
+                return
             }
-            self.cues = loaded.cues
-            self.useASSRenderer(for: loaded.body)
-            self.updateCaption()
+            await self.present(loaded, as: track, for: info)
         }
+    }
+
+    /// Loaded subtitles on screen, as their makers styled them. WebVTT is nearly always a
+    /// conversion that lost every sign's place, size and colours: its styled original is looked
+    /// for (see `Catalog.styledSubtitles`), and the plain lines show only if that takes more than
+    /// a moment, until it's in.
+    private func present(_ loaded: Subtitles.Fetched, as track: SubtitleTrack, for info: StreamInfo) async {
+        guard !Subtitles.isASS(loaded.body) else { return show(loaded) }
+        let meanwhile = Task { [weak self] in
+            guard (try? await Task.sleep(for: .seconds(1.5))) != nil else { return }
+            self?.show(loaded)
+        }
+        let (episode, anime, mode) = (self.episode, self.anime, self.mode)
+        let ready = await withTaskCancellationHandler { () -> (file: Subtitles.Fetched, renderer: ASSRenderer)? in
+            guard let styled = await Catalog.styledSubtitles(like: loaded.cues, as: track, for: info, episode: episode, of: anime, mode: mode),
+                  let renderer = await Self.renderer(for: styled.body)
+            else { return nil }
+            return (styled, renderer)
+        } onCancel: {
+            meanwhile.cancel()
+        }
+        meanwhile.cancel()
+        guard !Task.isCancelled else { return }
+        guard let ready else {
+            if cues.isEmpty { show(loaded) }
+            return
+        }
+        // in one step: the plain lines go as the styled ones come
+        dropASSRenderer()
+        cues = ready.file.cues
+        assRenderer = ready.renderer
+        updateCaption()
+        if info.isOffline { DownloadStore.shared.keepSubtitles(ready.file.body, for: anime, episode: episode, mode: mode) }
+    }
+
+    private func show(_ loaded: Subtitles.Fetched) {
+        cues = loaded.cues
+        useASSRenderer(for: loaded.body)
+        updateCaption()
+    }
+
+    /// Reads an ASS file for drawing, off the main thread.
+    private static func renderer(for body: String) async -> ASSRenderer? {
+        await Task.detached(priority: .userInitiated) { ASSRenderer(content: body) }.value
     }
 
     /// The stream's subtitles as they'll show: the English tracks tried in turn (a full one
@@ -698,13 +741,12 @@ final class PlayerModel {
         selectedSubtitle = Subtitles.ranked(info.subtitles).first
         let tracks = info.subtitles
         subtitleTask = Task { [weak self] in
-            let found = await Subtitles.choose(tracks) { track in await Subtitles.load(track.url, for: info) }
+            let found = await Subtitles.find(for: info)
             guard let self, !Task.isCancelled else { return }
             if let track = found.track {
-                self.selectedSubtitle = track
-                self.cues = found.cues
-                self.useASSRenderer(for: found.body)
-                self.updateCaption()
+                // (another server's stands in for this one's: its menu shows its own)
+                self.selectedSubtitle = tracks.contains(track) ? track : Subtitles.ranked(tracks).first
+                await self.present(.init(cues: found.cues, body: found.body), as: track, for: info)
             } else if await self.showInStreamSubtitles(), !Task.isCancelled {
                 self.selectedSubtitle = nil // the player draws these itself
             } else if !Task.isCancelled {
@@ -739,7 +781,7 @@ final class PlayerModel {
                 if target.burnsInSubtitles {
                     shows = true
                 } else {
-                    let found = await Subtitles.choose(result.info.subtitles) { await Subtitles.load($0.url, for: result.info) }
+                    let found = await Subtitles.find(for: result.info)
                     shows = found.track != nil
                 }
                 guard shows, let self, !Task.isCancelled, self.episode.number == episode.number else { continue }
@@ -762,7 +804,7 @@ final class PlayerModel {
         let episode = self.episode.number
         isPreparingASS = true
         assTask = Task { [weak self] in
-            let renderer = await Task.detached(priority: .userInitiated) { ASSRenderer(content: body) }.value
+            let renderer = await Self.renderer(for: body)
             guard let self, !Task.isCancelled, self.episode.number == episode else { return }
             self.assRenderer = renderer
             self.isPreparingASS = false

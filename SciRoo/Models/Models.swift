@@ -269,6 +269,10 @@ nonisolated struct StreamInfo: Sendable {
     var audioTracks: [AudioLanguage.Track] = []
     /// A download, played from the phone (a file, or a stream served on its loopback).
     var offline = false
+    /// The same episode's subtitles as every server of the source lists them, whether or not the
+    /// server itself plays: one may have the styled file the others only have converted (see
+    /// `Subtitles.styled`).
+    var otherSubtitles: [SubtitleOffer] = []
 
     var isOffline: Bool { offline || master.isFileURL }
 
@@ -282,6 +286,12 @@ nonisolated struct StreamInfo: Sendable {
         if let origin, !origin.isEmpty { headers["Origin"] = origin }
         return headers
     }
+}
+
+/// Subtitle tracks one server lists, and the headers its hosts want.
+nonisolated struct SubtitleOffer: Sendable {
+    let tracks: [SubtitleTrack]
+    let headers: [String: String]
 }
 
 nonisolated struct HistoryEntry: Codable, Identifiable, Hashable, Sendable {

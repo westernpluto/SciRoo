@@ -75,8 +75,14 @@ The source lists two apps:
   Drawings are dropped, a line repeated over itself (a layer each for its glow and letters)
   shows once, and when more lines are up than fit (or one is a whole panel), the signs share one
   small block along the top, a row for each window, while the dialogue stays where it always is. Lines never cover
-  each other or the player's controls (`SubtitlePlacer`). Where a source lists the same track
-  as ASS too, that's the one used.
+  each other or the player's controls (`SubtitlePlacer`).
+- **The styled original wherever it is** (`Subtitles.styled`). That's for when there's nothing
+  better: the ASS file a WebVTT track was converted from is usually listed by another server
+  (Miruro's site plays one, its other servers list the conversion), so it's looked for first,
+  on the source's other servers and then on Miruro, whatever source is playing. It's told by its
+  lines: the same words, all the same time apart, by which it's moved when the videos start at
+  different moments. Every sign then has its place, size and colours. Tracks picked by hand and
+  downloads get theirs too, and a server whose own subtitles don't load uses another's.
 - **Checked against libass.** `SciRooTests/Reference` holds scripts covering dialogue, signs,
   motion, karaoke, drawings and clips, wrapping, effects, layout and boxes, with frames libass
   drew of them (made by `scripts/ass_references.py`, in shared open-licence fonts). A test on the
