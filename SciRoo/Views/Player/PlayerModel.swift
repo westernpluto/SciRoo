@@ -62,7 +62,7 @@ final class PlayerModel {
 
     @ObservationIgnored weak var pictureInPicture: AVPictureInPictureController?
     private let history: HistoryStore
-    @ObservationIgnored private var cues: [WebVTT.Cue] = []
+    @ObservationIgnored private(set) var cues: [WebVTT.Cue] = []
     /// The opening, ending and recap in this video (marked on the scrubber).
     private(set) var skipIntervals: [AniSkip.Interval] = []
     @ObservationIgnored private var rawSkipIntervals: [AniSkip.Interval] = []

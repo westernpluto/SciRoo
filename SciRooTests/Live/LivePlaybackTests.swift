@@ -55,8 +55,9 @@ struct LivePlaybackTests {
             // in time: as it plays, each line comes and goes within a frame or two of its cue
             // (where playback was at each change, as the player recorded it, against the cues)
             await softStep(area, "subtitles keep time") {
-                let cues = try await WebVTT.load(track.url, referer: referer)
-                let edges = cues.flatMap { [$0.start, $0.end] }.sorted()
+                // (the lines the player has: its styled file's, which can differ a little from the
+                // converted copy the source lists)
+                let edges = model.cues.flatMap { [$0.start, $0.end] }.sorted()
                 try await Task.sleep(for: .seconds(1)) // past the seek above
                 let before = model.captionChanges.count
                 try await Task.sleep(for: .seconds(15))

@@ -82,10 +82,9 @@ final class SciRooUITests: XCTestCase {
             video.tap()
             tour.shot("08 Player controls")
             let scrubber = tour.element("player.scrubber")
-            if scrubber.exists { tour.log("Scrubber: \(scrubber.value as? String ?? "?")") }
-
             // turning the phone carries on where it was (it once started the episode over)
             let before = playedSeconds(scrubber)
+            tour.log("Scrubber at \(before.map(String.init) ?? "?") s")
             XCUIDevice.shared.orientation = .landscapeLeft
             sleep(4)
             tour.shot("08b Player turned")
@@ -596,8 +595,9 @@ struct Tour {
 }
 
 /// The seconds played, from the scrubber's value ("1:05 of 24:00").
-private func playedSeconds(_ element: XCUIElement) -> Int? {
-    guard element.exists, let value = element.value as? String, let first = value.split(separator: " ").first else { return nil }
+@MainActor private func playedSeconds(_ element: XCUIElement) -> Int? {
+    // read in one go: the controls hide by themselves, between asking whether it's there and its value
+    guard let value = (try? element.snapshot())?.value as? String, let first = value.split(separator: " ").first else { return nil }
     let parts = first.split(separator: ":").compactMap { Int($0) }
     guard !parts.isEmpty else { return nil }
     return parts.reduce(0) { $0 * 60 + $1 }
