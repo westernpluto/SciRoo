@@ -69,6 +69,14 @@ The source lists two apps:
   what they translate while dialogue stays on screen. WebVTT and SRT
   keep their italics, colours and placement. A timing control (Earlier/Later) fixes a file
   that's off from its video.
+- **Subtitles converted from ASS, put right** (`SubtitleTidying`). A source's WebVTT is often
+  an ASS file with its tags stripped: a typeset scene (a game's status windows) becomes dozens
+  of lines with no places, vector drawings among them as text ("m 0 0 l 75 0 75 6 0 6").
+  Drawings are dropped, a line repeated over itself (a layer each for its glow and letters)
+  shows once, and when more lines are up than fit, the signs share one small block along the
+  top, a row for each window, while the dialogue stays where it always is. Lines never cover
+  each other or the player's controls (`SubtitlePlacer`). Where a source lists the same track
+  as ASS too, that's the one used.
 - **Checked against libass.** `SciRooTests/Reference` holds scripts covering dialogue, signs,
   motion, karaoke, drawings and clips, wrapping, effects, layout and boxes, with frames libass
   drew of them (made by `scripts/ass_references.py`, in shared open-licence fonts). A test on the

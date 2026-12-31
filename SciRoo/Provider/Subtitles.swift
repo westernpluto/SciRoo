@@ -31,8 +31,21 @@ nonisolated enum Subtitles {
         if english.isEmpty { return tracks.sorted(by: order) }
         let full = english.filter { !isSignsOnly($0) }.sorted(by: order)
         let signs = english.filter(isSignsOnly).sorted(by: order)
-        return full + signs
+        return styledFirst(full) + signs
     }
+
+    /// The same track listed as ASS and as WebVTT: the ASS one, whose signs still have their
+    /// places. (Another track, by its label, keeps its turn.)
+    private static func styledFirst(_ tracks: [SubtitleTrack]) -> [SubtitleTrack] {
+        guard let first = tracks.first, !isStyled(first),
+              let twin = tracks.firstIndex(where: { isStyled($0) && $0.label.caseInsensitiveCompare(first.label) == .orderedSame })
+        else { return tracks }
+        var tracks = tracks
+        tracks.insert(tracks.remove(at: twin), at: 0)
+        return tracks
+    }
+
+    private static func isStyled(_ track: SubtitleTrack) -> Bool { ["ass", "ssa"].contains(track.url.pathExtension.lowercased()) }
 
     /// A track with few lines for its length (more than 12 seconds a line on average): signs
     /// and songs, not dialogue (which runs at a line every two or three seconds).

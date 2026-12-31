@@ -43,21 +43,28 @@ nonisolated enum WebVTT {
                 } else {
                     skipping = true
                 }
+            } else if line.contains("-->"), let next = timingRange(line) {
+                // the blank line between two cues is missing: the next one starts here (the
+                // number over an SRT cue's times isn't something said)
+                if text.count > 1, let number = text.last, number.allSatisfy(\.isNumber) { text.removeLast() }
+                finish()
+                timing = next
+                placement = settings(line)
             } else {
                 let trimmed = line.trimmingCharacters(in: .whitespaces)
                 if !trimmed.isEmpty { text.append(trimmed) }
             }
         }
         finish()
-        return cues.sorted { $0.start < $1.start }
+        return SubtitleTidying.tidied(cues)
     }
 
-    /// A cue's lines, their markup kept: italics, bold and underline (`<i>`, `<b>`, `<u>`) and
-    /// WebVTT's colours (`<c.yellow>`); voices, classes and timestamps dropped; entities decoded.
+    /// A cue's lines, their markup kept: italics, bold and underline (`<i>`, `<b>`, `<u>`),
+    /// WebVTT's colours (`<c.yellow>`) and SRT's (`<font color="#ffff00">`); voices, classes and timestamps dropped; entities decoded.
     /// ASS override tags left in by a conversion (`{\an8}`, `{\i1}…{\i0}`, `{\c&H00FFFF&}`)
     /// are applied the way a player of SRT applies them, never shown: the line's place, its
     /// italics, bold, underline, strikeout and colour; the rest (`\pos`, `\fs`…, which need the
-    /// original script's canvas) are dropped.
+    /// original script's canvas) are dropped, and so are vector drawings, tagged (`\p1`) or not.
     static func cue(_ lines: [String], start: Double, end: Double, look base: SubtitleLook) -> Cue? {
         var spans: [SubtitleLook.Span] = []
         var italic = 0, bold = 0, underline = 0
@@ -66,9 +73,14 @@ nonisolated enum WebVTT {
         var tagItalic: Bool?, tagBold: Bool?, tagUnderline: Bool?, tagStrikeout = false
         var tagColor: SubtitleLook.Color?
         var alignment: Int?
+        var drawing = false
         var buffer = ""
 
         func flush() {
+            guard !drawing else {
+                buffer = ""
+                return
+            }
             guard !buffer.isEmpty else { return }
             spans.append(SubtitleLook.Span(text: buffer.htmlDecoded, italic: tagItalic ?? (italic > 0), bold: tagBold ?? (bold > 0),
                                            underline: tagUnderline ?? (underline > 0), strikeout: tagStrikeout,
@@ -102,14 +114,17 @@ nonisolated enum WebVTT {
                       var color = ASS.color(String(tag.drop(while: { $0 != "&" && $0 != "H" }))) {
                 color.alpha = 1
                 tagColor = color
+            } else if tag.hasPrefix("p"), let scale = Int(tag.dropFirst(1)) {
+                drawing = scale > 0
             } else if tag == "r" {
                 (tagItalic, tagBold, tagUnderline, tagStrikeout, tagColor) = (nil, nil, nil, false, nil)
             }
         }
 
+        let lines = SubtitleTidying.withoutDrawings(lines.joined(separator: "\n")).split(separator: "\n")
         for (index, line) in lines.enumerated() {
             if index > 0 { buffer += "\n" }
-            var rest = Substring(line)
+            var rest = line
             while let open = rest.firstIndex(where: { $0 == "<" || $0 == "{" }) {
                 buffer += rest[..<open]
                 let isBlock = rest[open] == "{"
@@ -138,7 +153,7 @@ nonisolated enum WebVTT {
                 rest = rest[rest.index(after: close)...]
                 let closing = tag.hasPrefix("/")
                 let name = (closing ? tag.dropFirst() : Substring(tag)).prefix { $0.isLetter }.lowercased()
-                guard ["i", "b", "u", "c"].contains(name) else { continue } // <v Speaker>, <00:01.000>, <ruby>…
+                guard ["i", "b", "u", "c", "font"].contains(name) else { continue } // <v Speaker>, <00:01.000>, <ruby>…
                 flush()
                 let change = closing ? -1 : 1
                 switch name {
@@ -148,6 +163,8 @@ nonisolated enum WebVTT {
                 default:
                     if closing {
                         if !colors.isEmpty { colors.removeLast() }
+                    } else if name == "font" {
+                        colors.append(fontColor(tag))
                     } else {
                         colors.append(tag.split(separator: ".").dropFirst().lazy.compactMap { namedColors[String($0)] }.first)
                     }
@@ -160,7 +177,8 @@ nonisolated enum WebVTT {
         // ASS's line breaks, where a conversion left them
         spans = spans.map { span in
             var span = span
-            span.text = span.text.replacingOccurrences(of: "\\N", with: "\n").replacingOccurrences(of: "\\h", with: "\u{00A0}")
+            span.text = span.text.replacingOccurrences(of: "\\N", with: "\n").replacingOccurrences(of: "\\n", with: "\n")
+                .replacingOccurrences(of: "\\h", with: "\u{00A0}")
             return span
         }
         let text = spans.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -169,7 +187,7 @@ nonisolated enum WebVTT {
         if let alignment, alignment != look.alignment {
             // its own place: a WebVTT position for another corner doesn't apply
             look.alignment = alignment
-            look.position = nil
+            look.across = nil
             look.margin = nil
         }
         let first = spans[0]
@@ -194,6 +212,16 @@ nonisolated enum WebVTT {
         "cyan": .init(red: 0, green: 1, blue: 1), "magenta": .init(red: 1, green: 0, blue: 1),
     ]
 
+    /// The colour of SRT's `<font color="#ffff00">` (or a colour by name).
+    private static func fontColor(_ tag: String) -> SubtitleLook.Color? {
+        guard let key = tag.range(of: "color", options: .caseInsensitive) else { return nil }
+        let value = tag[key.upperBound...].drop { " =\"'".contains($0) }.prefix { !" \"'>".contains($0) }.lowercased()
+        if let named = namedColors[value] { return named }
+        let hex = value.drop { $0 == "#" }
+        guard hex.count == 6, let rgb = UInt32(hex, radix: 16) else { return nil }
+        return .init(red: Double(rgb >> 16 & 0xFF) / 255, green: Double(rgb >> 8 & 0xFF) / 255, blue: Double(rgb & 0xFF) / 255)
+    }
+
     /// A cue's settings after its timing (`line:10%`, `line:0`, `position:20%`, `align:start`):
     /// where it goes. A line number counts from the top (0 the first line) or, negative, from
     /// the bottom (-1 the last); a percentage is how far down the picture its box starts.
@@ -215,14 +243,16 @@ nonisolated enum WebVTT {
         }
         var row = 0 // bottom
         let lineHeight = 0.065
-        if let line = values["line"]?.split(separator: ",").first {
+        let lineParts = values["line"]?.split(separator: ",") ?? []
+        if let line = lineParts.first {
             if line.hasSuffix("%"), let percent = Double(line.dropLast()) {
                 let fraction = min(max(percent / 100, 0), 1)
                 if fraction < 0.5 {
                     row = 2
                     look.margin = fraction
                 } else {
-                    look.margin = max(0, 1 - fraction - lineHeight)
+                    // the line's top is there, unless the cue says its bottom is (`line:90%,end`)
+                    look.margin = max(0, 1 - fraction - (lineParts.last == "end" ? 0 : lineHeight))
                 }
             } else if let number = Int(line) {
                 if number >= 0 {
@@ -236,9 +266,9 @@ nonisolated enum WebVTT {
         look.alignment = row * 3 + column + 1
         if let position = values["position"]?.split(separator: ",").first, position.hasSuffix("%"),
            let percent = Double(position.dropLast()) {
-            // the box's anchor across, at that spot; down where its line puts it
-            let down: Double = row == 2 ? (look.margin ?? 0.05) : 1 - (look.margin ?? 0.05)
-            look.position = .init(x: min(max(percent / 100, 0), 1), y: down)
+            // the box's anchor across, at that spot; down where its line puts it. Half way across
+            // and centred is where a line goes anyway
+            if percent != 50 || column != 1 { look.across = min(max(percent / 100, 0), 1) }
         }
         return look
     }
@@ -300,7 +330,7 @@ nonisolated enum WebVTT {
     }
 
     /// Every cue visible at `time` (cues are sorted by start), drawn in order: by layer, then
-    /// by start.
+    /// by start; a crowd's signs as one (see `SubtitleTidying`).
     static func active(at time: Double, in cues: [Cue]) -> [Cue] {
         var low = 0, high = cues.count
         while low < high {
@@ -314,7 +344,7 @@ nonisolated enum WebVTT {
             if cues[index].end > time { active.append(cues[index]) }
             index -= 1
         }
-        return active.reversed().sorted { ($0.look.layer, $0.start) < ($1.look.layer, $1.start) }
+        return SubtitleTidying.gathered(active.reversed().sorted { ($0.look.layer, $0.start) < ($1.look.layer, $1.start) })
     }
 
     /// Text of every cue visible at `time` (cues are sorted by start).

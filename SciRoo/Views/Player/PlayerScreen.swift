@@ -139,6 +139,7 @@ private struct PlayerArrangement: View {
 struct VideoStageView: View {
     let model: PlayerModel
     @AppStorage(Prefs.subtitleScale) private var subtitleScale = 1.0
+    @State private var safeTop: CGFloat = 0
 
     /// What the player is doing, for VoiceOver (and the UI tests).
     private var status: String {
@@ -149,10 +150,12 @@ struct VideoStageView: View {
         }
     }
 
+    private var controlsCoverPicture: Bool { model.controlsOverlaid && model.controlsVisible }
+
     /// Subtitles move up while overlay controls cover the bottom of the picture.
-    private var captionLift: CGFloat {
-        model.controlsOverlaid && model.controlsVisible ? 96 : 14
-    }
+    private var captionLift: CGFloat { controlsCoverPicture ? 96 : 14 }
+    /// And down from the title and buttons over its top.
+    private var captionDrop: CGFloat { controlsCoverPicture ? safeTop + 68 : 0 }
 
     var body: some View {
         ZStack {
@@ -162,13 +165,26 @@ struct VideoStageView: View {
                 .accessibilityLabel("Video, \(model.anime.title), episode \(model.episode.number)")
                 .accessibilityValue(status)
                 .accessibilityIdentifier("player.video")
-            if model.isBuffering || model.phase == .loading {
+            // (with the controls over the picture, their play button shows it)
+            if model.isBuffering || model.phase == .loading, !controlsCoverPicture {
                 ProgressView()
                     .controlSize(.large)
                     .tint(.white)
                     .allowsHitTesting(false)
             }
+            if controlsCoverPicture {
+                // darker behind the controls, under the subtitles (they stay as bright as ever)
+                LinearGradient(stops: [.init(color: .black.opacity(0.7), location: 0),
+                                       .init(color: .clear, location: 0.28),
+                                       .init(color: .clear, location: 0.62),
+                                       .init(color: .black.opacity(0.8), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { safeTop = $0 }
         .overlay {
             // on the picture, as the subtitles describe: an ASS file as SciRoo's ASS renderer draws it
             // (everything it says), WebVTT and SRT by the app's own overlay (see SubtitleOverlay)
@@ -181,8 +197,8 @@ struct VideoStageView: View {
                                     bottomInset: max(captionLift - 14, 0),
                                     time: { [weak model] in model?.subtitleTime() ?? 0 })
                         .ignoresSafeArea()
-                } else {
-                    SubtitleLayer(model: model, scale: subtitleScale, bottomInset: captionLift)
+                } else if !model.isPreparingASS {
+                    SubtitleLayer(model: model, scale: subtitleScale, bottomInset: captionLift, topInset: captionDrop)
                 }
             }
             .allowsHitTesting(false)
@@ -200,10 +216,11 @@ private struct SubtitleLayer: View {
     let model: PlayerModel
     let scale: Double
     let bottomInset: CGFloat
+    let topInset: CGFloat
 
     var body: some View {
         SubtitleOverlay(cues: model.activeCues, clock: model.subtitleClock, videoSize: model.videoSize,
-                        fill: model.videoFill, scale: scale, bottomInset: bottomInset)
+                        fill: model.videoFill, scale: scale, bottomInset: bottomInset, topInset: topInset)
     }
 }
 

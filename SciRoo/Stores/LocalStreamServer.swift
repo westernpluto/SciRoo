@@ -14,6 +14,8 @@ nonisolated final class LocalStreamServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "dev.sciroo.downloads.server")
     private let lock = NSLock()
     private var listener: NWListener?
+    /// A listener is on its way: anyone else asking waits for it.
+    private var isStarting = false
     /// Which listener is current (one that fails is replaced on the next request).
     private var generation = 0
     private var port: UInt16?
@@ -73,9 +75,10 @@ nonisolated final class LocalStreamServer: @unchecked Sendable {
                 return
             }
             waiting.append(continuation)
-            let starting = listener != nil
+            let listens = listener == nil && !isStarting
+            if listens { isStarting = true }
             lock.unlock()
-            if !starting { listen() }
+            if listens { listen() }
         }
     }
 
@@ -122,6 +125,7 @@ nonisolated final class LocalStreamServer: @unchecked Sendable {
     private func finishStarting(_ port: UInt16?) {
         let continuations = lock.withLock {
             if let port { self.port = port }
+            isStarting = false
             defer { waiting = [] }
             return waiting
         }

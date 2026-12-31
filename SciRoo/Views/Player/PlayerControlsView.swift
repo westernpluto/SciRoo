@@ -34,15 +34,7 @@ private struct OverlayControls: View {
             gestureLayer
 
             if model.controlsVisible {
-                LinearGradient(stops: [.init(color: .black.opacity(0.7), location: 0),
-                                       .init(color: .clear, location: 0.28),
-                                       .init(color: .clear, location: 0.62),
-                                       .init(color: .black.opacity(0.8), location: 1)],
-                               startPoint: .top, endPoint: .bottom)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
-
+                // (the darkening behind them is the video's: see VideoStageView)
                 VStack(spacing: 0) {
                     PlayerTopBar(model: model, close: close)
                         .padding(.top, chrome.top)
@@ -160,24 +152,26 @@ private struct UpNextList: View {
                 .font(.headline)
             ScrollViewReader { reader in
                 ScrollView(horizontal ? .horizontal : .vertical) {
-                    let layout = horizontal
-                        ? AnyLayout(HStackLayout(spacing: 8))
-                        : AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                    layout {
-                        ForEach(Array(model.episodes.enumerated()), id: \.element.listID) { offset, episode in
-                            EpisodeChip(episode: episode, isCurrent: offset == model.index, wide: !horizontal) {
-                                model.play(at: offset)
-                            }
-                            .id(episode.id)
-                        }
+                    // lazy: a long runner has over a thousand of these
+                    if horizontal {
+                        LazyHStack(spacing: 8) { chips }
+                    } else {
+                        LazyVStack(alignment: .leading, spacing: 6) { chips }
                     }
-                    .scrollTargetLayout()
                 }
                 .scrollIndicators(.hidden)
-                .onAppear { reader.scrollTo(model.episode.id, anchor: .center) }
+                .onAppear { reader.scrollTo(model.episode.listID, anchor: .center) }
                 .onChange(of: model.index) { _, _ in
-                    withAnimation { reader.scrollTo(model.episode.id, anchor: .center) }
+                    withAnimation { reader.scrollTo(model.episode.listID, anchor: .center) }
                 }
+            }
+        }
+    }
+
+    private var chips: some View {
+        ForEach(Array(model.episodes.enumerated()), id: \.element.listID) { offset, episode in
+            EpisodeChip(episode: episode, isCurrent: offset == model.index, wide: !horizontal) {
+                model.play(at: offset)
             }
         }
     }
@@ -222,7 +216,7 @@ private struct PlayerTopBar: View {
             Button(action: close) {
                 Label("Close", systemImage: "chevron.down")
             }
-            .labelStyle(.iconOnly)
+            .labelStyle(BarIconStyle())
             .buttonStyle(.glass)
             .buttonBorderShape(.circle)
             .controlSize(.large)
@@ -260,10 +254,18 @@ private struct PlayerOptions: View {
                 }
             }
         }
-        .labelStyle(.iconOnly)
+        .labelStyle(BarIconStyle())
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
         .controlSize(.large)
+    }
+}
+
+/// The top bar's icons in a square of one size, so its buttons are too (a chevron's narrower
+/// than a gear). Menus' own items keep their titles.
+private struct BarIconStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.icon.frame(width: 24, height: 24)
     }
 }
 
@@ -285,19 +287,21 @@ private struct SubtitlesMenu: View {
                 }
             }
             // for a file that's off from its video: a quarter second a tap, the menu staying open
-            Section("Timing: \(SubtitleTiming.describe(model.subtitleDelay))") {
-                Button("Earlier", systemImage: "backward") { model.nudgeSubtitles(by: -SubtitleTiming.step) }
-                    .menuActionDismissBehavior(.disabled)
-                Button("Later", systemImage: "forward") { model.nudgeSubtitles(by: SubtitleTiming.step) }
-                    .menuActionDismissBehavior(.disabled)
-                if model.subtitleDelay != 0 {
-                    Button("On Time", systemImage: "arrow.counterclockwise") { model.setSubtitleDelay(0) }
+            if model.canTimeSubtitles {
+                Section("Timing: \(SubtitleTiming.describe(model.subtitleDelay))") {
+                    Button("Earlier", systemImage: "backward") { model.nudgeSubtitles(by: -SubtitleTiming.step) }
+                        .menuActionDismissBehavior(.disabled)
+                    Button("Later", systemImage: "forward") { model.nudgeSubtitles(by: SubtitleTiming.step) }
+                        .menuActionDismissBehavior(.disabled)
+                    if model.subtitleDelay != 0 {
+                        Button("On Time", systemImage: "arrow.counterclockwise") { model.setSubtitleDelay(0) }
+                    }
                 }
             }
         } label: {
             Label("Subtitles", systemImage: model.subtitlesEnabled ? "captions.bubble.fill" : "captions.bubble")
         }
-        .disabled(model.subtitleTracks.isEmpty)
+        .disabled(!model.hasSubtitles)
     }
 }
 
@@ -356,6 +360,9 @@ private struct TransportControls: View {
     let model: PlayerModel
     let prominent: Bool
 
+    /// Loading or buffering: the play button says so.
+    private var isWaiting: Bool { model.isBuffering || model.phase == .loading }
+
     var body: some View {
         HStack(spacing: prominent ? 28 : 18) {
             button("Previous Episode", "backward.end.fill", enabled: model.hasPrevious) { model.previous() }
@@ -366,6 +373,10 @@ private struct TransportControls: View {
                     .font(.system(size: prominent ? 34 : 26, weight: .semibold))
                     .frame(width: prominent ? 52 : 40, height: prominent ? 52 : 40)
                     .contentTransition(.symbolEffect(.replace))
+                    .opacity(isWaiting ? 0 : 1)
+                    .overlay {
+                        if isWaiting { ProgressView().controlSize(prominent ? .large : .regular).tint(.white) }
+                    }
             }
             .buttonStyle(.glass)
             .buttonBorderShape(.circle)
@@ -480,10 +491,10 @@ private struct PlayerErrorCard: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("player.error")
         .sheet(isPresented: $showChallenge) {
-            CloudflareChallengeView(source: model.episode.source, onSolved: {})
+            CloudflareChallengeView(source: model.currentSource, onSolved: {})
         }
         .task(id: error) {
-            if error == .cloudflare, ChallengeThrottle.claim(model.episode.source) { showChallenge = true }
+            if error == .cloudflare, ChallengeThrottle.claim(model.currentSource) { showChallenge = true }
         }
         .onChange(of: ChallengeCenter.shared.solved) { _, _ in model.retry() }
     }

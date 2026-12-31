@@ -47,8 +47,11 @@ nonisolated struct SubtitleLook: Hashable, Sendable {
     /// right); 2 is bottom centre.
     var alignment = 2
     /// An exact spot (0–1 of the picture's width and height) the line's anchor sits on (ASS's
-    /// `\pos`, a WebVTT cue's `line` and `position`): signs over the thing they translate.
+    /// `\pos`): signs over the thing they translate.
     var position: Point? = nil
+    /// How far across the picture (0–1) the line's anchor is, its height left to its margin (a
+    /// WebVTT cue's `position`): it still stacks with other lines and keeps clear of controls.
+    var across: Double? = nil
     var move: Move? = nil
     var fade: Fade? = nil
     /// The font's size, a fraction of the picture's height; nil for the standard size.
@@ -82,6 +85,9 @@ nonisolated struct SubtitleLook: Hashable, Sendable {
     var marginRight: Double? = nil
     /// Higher layers are drawn over lower ones.
     var layer = 0
+    /// One of a crowd of signs whose places a conversion lost: they share one small block along
+    /// the top (see `SubtitleTidying`).
+    var isCrowded = false
     /// The line's parts when they differ in style; nil when it's all one.
     var spans: [Span]? = nil
 

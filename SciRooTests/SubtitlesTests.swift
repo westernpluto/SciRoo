@@ -303,7 +303,8 @@ struct SubtitlesTests {
         #expect(cues[1].look.alignment == 7)
         #expect(cues[1].look.margin == 0.1)
         #expect(cues[2].look.alignment == 1)
-        #expect(cues[2].look.position?.x == 0.2)
+        #expect(cues[2].look.across == 0.2)
+        #expect(cues[2].look.position == nil) // it still stacks, and keeps clear of the controls
         #expect(cues[3].look.italic) // all of it: the look says so, no spans
         #expect(cues[3].look.spans == nil)
         let spans = try #require(cues[4].look.spans)

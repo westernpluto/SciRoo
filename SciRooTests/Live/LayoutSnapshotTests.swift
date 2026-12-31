@@ -264,9 +264,11 @@ enum Snapshots {
 
 /// A 16:9 picture (a gradient standing in for video) with subtitle lines on it, as the player
 /// lays them out.
-private struct SubtitleSample: View {
+struct SubtitleSample: View {
     let cues: [WebVTT.Cue]
     var clock: Double = 0
+    var scale = 1.0
+    var bottomInset: CGFloat = 14
 
     var body: some View {
         ZStack {
@@ -278,7 +280,7 @@ private struct SubtitleSample: View {
                 .ignoresSafeArea()
         }
         .overlay {
-            SubtitleOverlay(cues: cues, clock: clock, videoSize: CGSize(width: 1920, height: 1080), fill: false, scale: 1, bottomInset: 14)
+            SubtitleOverlay(cues: cues, clock: clock, videoSize: CGSize(width: 1920, height: 1080), fill: false, scale: scale, bottomInset: bottomInset)
         }
     }
 }

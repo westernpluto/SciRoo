@@ -32,6 +32,9 @@ final class PlayerModel {
     /// for WebVTT and SRT, which the app's own overlay draws.
     private(set) var assRenderer: ASSRenderer?
     @ObservationIgnored private var assTask: Task<Void, Never>?
+    /// An ASS file is being read for the renderer: nothing's drawn until it's in (not its lines
+    /// in the overlay's simpler look for a moment, then as written).
+    private(set) var isPreparingASS = false
     /// Their text (for accessibility and the tests).
     var caption: String? { activeCues.isEmpty ? nil : activeCues.map(\.text).joined(separator: "\n") }
     /// Where playback was (its own clock, less the subtitle timing) each time the lines on
@@ -74,7 +77,9 @@ final class PlayerModel {
     /// The episode whose subtitles were looked for on another copy (once an episode).
     @ObservationIgnored private var subtitleRecoveryFor: String?
     /// The stream's own subtitles, shown by the player when no listed track loads.
-    @ObservationIgnored private var inStreamSubtitles: (group: AVMediaSelectionGroup, option: AVMediaSelectionOption)?
+    private var inStreamSubtitles: (group: AVMediaSelectionGroup, option: AVMediaSelectionOption)?
+    /// No subtitles loaded for this stream while they were off: turned on, they're looked for again.
+    @ObservationIgnored private var subtitlesUnfound = false
     @ObservationIgnored private var skipTask: Task<Void, Never>?
     @ObservationIgnored private var sourceTask: Task<Void, Never>?
     /// Skip times saved with a download (played offline, so AniSkip isn't asked).
@@ -92,6 +97,8 @@ final class PlayerModel {
     /// Seeks you've made (a resume's retry doesn't override one), and whether you've paused.
     @ObservationIgnored private var seeksByYou = 0
     @ObservationIgnored private var pausedByYou = false
+    /// It was playing when a call (or another app's sound) interrupted it.
+    @ObservationIgnored private var playingBeforeInterruption = false
     @ObservationIgnored private var resumeCheck: Task<Void, Never>?
 
     /// Where you are in the episode: where it's about to resume (a seek still waiting for the
@@ -113,6 +120,10 @@ final class PlayerModel {
     var hasPrevious: Bool { index > 0 }
     var variants: [StreamVariant] { stream?.variants ?? [] }
     var subtitleTracks: [SubtitleTrack] { stream?.subtitles ?? [] }
+    /// There are subtitles to turn on or off: listed tracks, or the stream's own.
+    var hasSubtitles: Bool { !subtitleTracks.isEmpty || inStreamSubtitles != nil }
+    /// The app draws them, so it can show them earlier or later (the stream's own keep its time).
+    var canTimeSubtitles: Bool { inStreamSubtitles == nil }
     var displayTime: Double { isScrubbing ? scrubTime : currentTime }
     var qualityLabel: String {
         guard quality > 0 else { return "Auto" }
@@ -157,7 +168,7 @@ final class PlayerModel {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] status in self?.timeControlStatusChanged(status) }
             .store(in: &playerObservers)
-        // headphones taken out, or a call: iOS paused it, and it stays paused as if you had
+        // headphones taken out: iOS paused it, and it stays paused as if you had
         NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
             .compactMap { note in
                 (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap { AVAudioSession.RouteChangeReason(rawValue: $0) }
@@ -166,19 +177,40 @@ final class PlayerModel {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.pausedByYou = true }
             .store(in: &playerObservers)
-        NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
-            .map { _ in true }
+        // a call (or another app's sound): paused while it lasts, then on from there if iOS says to
+        NotificationCenter.default.publisher(for: AVAudioSession.didBecomeInactiveNotification)
+            .filter { ($0.userInfo?[AVAudioSession.deactivationContextKey] as? AVAudioSession.DeactivationContext)?.interruptionContext != nil }
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.pausedByYou = true }
+            .sink { [weak self] _ in self?.interrupted() }
+            .store(in: &playerObservers)
+        NotificationCenter.default.publisher(for: AVAudioSession.resumptionRecommendationNotification)
+            .map { ($0.userInfo?[AVAudioSession.resumptionContextKey] as? AVAudioSession.ResumptionContext)?.recommendation == .shouldResume }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.interruptionEnded(resumes: $0) }
             .store(in: &playerObservers)
 
         configureRemoteCommands()
         load(resume: true)
     }
 
+    private func interrupted() {
+        playingBeforeInterruption = !pausedByYou && phase == .playing
+        pausedByYou = true
+    }
+
+    private func interruptionEnded(resumes: Bool) {
+        guard playingBeforeInterruption else { return }
+        playingBeforeInterruption = false
+        guard resumes else { return }
+        pausedByYou = false
+        player.play()
+    }
+
     func teardown() {
         saveProgress()
-        for task in [loadTask, subtitleTask, skipTask, hideTask, toastTask, sourceTask, startWatchdog, resumeCheck] { task?.cancel() }
+        for task in [loadTask, subtitleTask, assTask, audioTask, skipTask, hideTask, toastTask, sourceTask, startWatchdog, resumeCheck] {
+            task?.cancel()
+        }
         if let timeObserver {
             player.removeTimeObserver(timeObserver)
             self.timeObserver = nil
@@ -316,8 +348,7 @@ final class PlayerModel {
         activeCues = []
         selectedSubtitle = nil
         inStreamSubtitles = nil
-        assTask?.cancel()
-        assRenderer = nil
+        dropASSRenderer()
         skipIntervals = []
         rawSkipIntervals = []
         skipIntervalsDuration = -1
@@ -478,7 +509,7 @@ final class PlayerModel {
                     toleranceBefore: CMTime(seconds: 3, preferredTimescale: 600), toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor in
                 guard let self, !finished, tries > 1, self.seeksByYou == seeks,
-                      self.player.currentItem.map { ObjectIdentifier($0) } == item,
+                      self.player.currentItem.map({ ObjectIdentifier($0) }) == item,
                       self.player.currentTime().seconds < target - 5
                 else { return }
                 self.resume(at: target, tries: tries - 1)
@@ -490,7 +521,7 @@ final class PlayerModel {
         resumeCheck?.cancel()
         resumeCheck = Task { [weak self] in
             try? await Task.sleep(for: .seconds(4))
-            guard let self, !Task.isCancelled, self.player.currentItem.map { ObjectIdentifier($0) } == item, !self.pausedByYou,
+            guard let self, !Task.isCancelled, self.player.currentItem.map({ ObjectIdentifier($0) }) == item, !self.pausedByYou,
                   self.player.timeControlStatus == .paused, self.phase == .playing
             else { return }
             self.player.play()
@@ -551,6 +582,7 @@ final class PlayerModel {
             player.pause()
         } else {
             if duration > 0, currentTime >= duration - 1 { seek(to: 0) }
+            pausedByYou = false
             player.play()
         }
         showControls()
@@ -624,6 +656,7 @@ final class PlayerModel {
         if let shown = inStreamSubtitles, let item = player.currentItem {
             item.select(enabled ? shown.option : nil, in: shown.group)
         }
+        if enabled, subtitlesUnfound, let info = stream { loadSubtitles(for: info) }
         updateCaption()
     }
 
@@ -634,10 +667,10 @@ final class PlayerModel {
         // the app draws this one: the stream's own, if they were showing, go
         if let shown = inStreamSubtitles, let item = player.currentItem { item.select(nil, in: shown.group) }
         inStreamSubtitles = nil
+        subtitlesUnfound = false
         setSubtitlesEnabled(true)
         subtitleTask?.cancel()
-        assTask?.cancel()
-        assRenderer = nil
+        dropASSRenderer()
         cues = []
         activeCues = []
         subtitleTask = Task { [weak self] in
@@ -658,6 +691,8 @@ final class PlayerModel {
     /// rather than "on" with nothing on screen.
     private func loadSubtitles(for info: StreamInfo) {
         subtitleTask?.cancel()
+        dropASSRenderer() // another server's file: not the last one's lines until it's in
+        subtitlesUnfound = false
         cues = []
         activeCues = []
         selectedSubtitle = Subtitles.ranked(info.subtitles).first
@@ -674,7 +709,9 @@ final class PlayerModel {
                 self.selectedSubtitle = nil // the player draws these itself
             } else if !Task.isCancelled {
                 self.selectedSubtitle = nil
-                if !tracks.isEmpty, self.mode == .sub, !info.isOffline {
+                self.subtitlesUnfound = !self.subtitlesEnabled
+                // off, they aren't missed: playback isn't moved to another copy for them
+                if self.subtitlesEnabled, !tracks.isEmpty, self.mode == .sub, !info.isOffline {
                     self.recoverSubtitles(problem: found.problem)
                 }
             }
@@ -717,20 +754,25 @@ final class PlayerModel {
     }
 
     /// An ASS file is drawn by the ASS renderer, everything it says; WebVTT and SRT by the
-    /// app's own overlay. The renderer reads the file off the main thread; until it has (or if
-    /// it can't), the overlay draws it.
+    /// app's own overlay. The renderer reads the file off the main thread; if it can't, the
+    /// overlay draws it.
     private func useASSRenderer(for body: String) {
-        assTask?.cancel()
-        guard Subtitles.isASS(body) else {
-            assRenderer = nil
-            return
-        }
+        dropASSRenderer()
+        guard Subtitles.isASS(body) else { return }
         let episode = self.episode.number
+        isPreparingASS = true
         assTask = Task { [weak self] in
             let renderer = await Task.detached(priority: .userInitiated) { ASSRenderer(content: body) }.value
             guard let self, !Task.isCancelled, self.episode.number == episode else { return }
             self.assRenderer = renderer
+            self.isPreparingASS = false
         }
+    }
+
+    private func dropASSRenderer() {
+        assTask?.cancel()
+        assRenderer = nil
+        isPreparingASS = false
     }
 
     /// The subtitles' clock: where playback is (as the picture shows it), or where you're
@@ -768,9 +810,10 @@ final class PlayerModel {
         item.select(nil, in: group)
     }
 
-    /// The stream's own English subtitles (not forced ones), shown by the player itself.
+    /// The stream's own English subtitles (not forced ones), shown by the player itself (once
+    /// they're on). False when it has none.
     private func showInStreamSubtitles() async -> Bool {
-        guard subtitlesEnabled, let item = player.currentItem, let asset = item.asset as? AVURLAsset,
+        guard let item = player.currentItem, let asset = item.asset as? AVURLAsset,
               let group = try? await asset.loadMediaSelectionGroup(for: .legible),
               let english = group.options.first(where: { option in
                   let tag = (option.extendedLanguageTag ?? option.locale?.identifier ?? "").lowercased()
@@ -778,8 +821,8 @@ final class PlayerModel {
               }),
               player.currentItem === item
         else { return false }
-        item.select(english, in: group)
         inStreamSubtitles = (group, english)
+        if subtitlesEnabled { item.select(english, in: group) }
         return true
     }
 
@@ -1011,7 +1054,10 @@ final class PlayerModel {
     private func configureRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()
         center.playCommand.addTarget { [weak self] _ in
-            MainActor.assumeIsolated { self?.player.play() }
+            MainActor.assumeIsolated {
+                self?.pausedByYou = false
+                self?.player.play()
+            }
             return .success
         }
         center.pauseCommand.addTarget { [weak self] _ in
