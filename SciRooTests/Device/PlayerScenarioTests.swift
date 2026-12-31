@@ -15,8 +15,8 @@ struct PlayerScenarioTests {
     final class Rig {
         let server: TestStreams
         let history = HistoryStore(fileURL: URL.temporaryDirectory.appending(path: "rig-\(UUID().uuidString).json"))
-        let anime = Anime(id: "rig-\(UUID().uuidString)", title: "Rig", source: .miruro, malID: 1)
-        let episodes = (1...5).map { Episode(id: "\($0)", number: "\($0)", source: .miruro) }
+        var anime = Anime(id: "rig-\(UUID().uuidString)", title: "Rig", source: .miruro, malID: 1)
+        var episodes = (1...5).map { Episode(id: "\($0)", number: "\($0)", source: .miruro) }
         /// What's handed over for an episode: how many times it's been asked for, and whether afresh.
         var give: (_ episode: String, _ times: Int, _ fresh: Bool) async throws -> StreamInfo
         private(set) var asked: [(episode: String, fresh: Bool)] = []
@@ -27,7 +27,8 @@ struct PlayerScenarioTests {
             self.server = server
             self.give = give ?? { episode, _, _ in server.info("e\(episode)") }
             startIndex = start
-            supplyInUse.stream = { [unowned self] episode, _, _, fresh in
+            supplyInUse.stream = { [weak self] episode, _, _, fresh in
+                guard let self else { throw CancellationError() } // asked as its test ended
                 self.asked.append((episode.number, fresh))
                 return try await self.give(episode.number, self.asked.filter { $0.episode == episode.number }.count, fresh)
             }
@@ -548,7 +549,7 @@ extension PlayerScenarioTests {
             defer { model.teardown() }
             try await rig.begun()
             model.beginScrub()
-            model.scrubTime = 25
+            model.scrub(to: 25)
             #expect(model.displayTime == 25)
             model.endScrub()
             #expect(await waitUntil(timeout: .seconds(8)) { rig.isPlaying("1", past: 25.2) && model.activeSkip != nil }, "\(rig.state)")
@@ -594,6 +595,105 @@ extension PlayerScenarioTests {
             #expect(await waitUntil(timeout: .seconds(5)) { model.player !== old }, "\(rig.state)")
             #expect(await waitUntil(timeout: .seconds(12)) { rig.isPlaying("1", past: 36) }, "\(rig.state)")
             #expect(model.currentTime < 55)
+        }
+
+        /// Asked to skip before it's opened: it opens there.
+        @Test func skippingWhileItLoads() async throws {
+            let rig = try await Rig()
+            rig.server.set(.slow(0.4), for: "e1")
+            let model = rig.play()
+            defer { model.teardown() }
+            model.seek(to: 60)
+            #expect(await waitUntil(timeout: .seconds(20)) { rig.isPlaying("1", past: 56) }, "\(rig.state)")
+            #expect(model.currentTime < 70)
+        }
+    }
+}
+
+extension PlayerScenarioTests {
+    @Suite("How it plays", .serialized)
+    struct Extras {
+        /// Speed holds through pausing, the next episode and a hold for 2×.
+        @Test func speed() async throws {
+            let rig = try await Rig()
+            let model = rig.play()
+            defer { model.teardown() }
+            try await rig.begun()
+            model.setSpeed(1.5)
+            #expect(await waitUntil(timeout: .seconds(3)) { model.player.rate == 1.5 })
+            model.beginFast()
+            #expect(model.player.rate == 2 && model.isFast)
+            model.endFast()
+            #expect(model.player.rate == 1.5)
+            model.togglePlay()
+            #expect(await waitUntil(timeout: .seconds(3)) { !model.isPlaying })
+            model.beginFast() // paused: holding does nothing
+            #expect(!model.isFast && model.player.rate == 0)
+            model.togglePlay()
+            #expect(await waitUntil(timeout: .seconds(3)) { model.player.rate == 1.5 })
+            model.next()
+            #expect(await waitUntil(timeout: .seconds(12)) { rig.isPlaying("2") && model.player.rate == 1.5 }, "\(rig.state)")
+        }
+
+        /// The card comes over the ending in place of Skip Ending; closed, it stays here.
+        @Test func upNextCard() async throws {
+            let rig = try await Rig()
+            rig.supplyInUse.skips = { _, _ in [AniSkip.Interval(kind: .ending, start: 110, end: TestStreams.duration)] }
+            let model = rig.play()
+            defer { model.teardown() }
+            try await rig.begun()
+            #expect(model.upNext == nil)
+            model.seek(to: 111)
+            #expect(await waitUntil(timeout: .seconds(8)) { model.upNext?.number == "2" }, "\(rig.state)")
+            #expect(model.activeSkip == nil)
+            #expect((25...41).contains(model.upNextCountdown ?? 0))
+            model.seek(to: 50)
+            #expect(await waitUntil(timeout: .seconds(5)) { model.upNext == nil })
+            model.seek(to: 111)
+            #expect(await waitUntil(timeout: .seconds(8)) { model.upNext != nil })
+            model.dismissUpNext()
+            model.seek(to: TestStreams.duration - 2)
+            #expect(await waitUntil(timeout: .seconds(10)) { !model.isPlaying }, "\(rig.state)")
+            #expect(model.episode.number == "1")
+        }
+
+        /// Pauses when its time's up; or at the end of the episode, without the next one.
+        @Test func sleepTimer() async throws {
+            let rig = try await Rig()
+            let model = rig.play()
+            defer { model.teardown() }
+            try await rig.begun()
+            model.setSleep(.minutes(15), minute: .milliseconds(100))
+            #expect(await waitUntil(timeout: .seconds(4)) { !model.isPlaying })
+            #expect(model.sleep == .off)
+            model.togglePlay()
+            model.setSleep(.endOfEpisode)
+            #expect(model.upNextCountdown == nil)
+            model.seek(to: TestStreams.duration - 2)
+            #expect(await waitUntil(timeout: .seconds(10)) { !model.isPlaying && model.sleep == .off }, "\(rig.state)")
+            #expect(model.episode.number == "1")
+        }
+
+        /// Dragging the time line shows the picture there, and the episode stays put until you let go.
+        @Test func scrubPreview() async throws {
+            let rig = try await Rig()
+            let model = rig.play()
+            defer { model.teardown() }
+            try await rig.begun()
+            let picture = UIHostingController(rootView: PreviewSurface(player: model.preview.player))
+            Stage.shared.show(picture) // over the time line, as you drag
+            defer { Stage.shared.remove(picture) }
+            model.beginScrub()
+            for time in stride(from: 10.0, through: 90, by: 10) { model.scrub(to: time) }
+            #expect(await waitUntil(timeout: .seconds(8)) {
+                model.preview.isReady && abs(model.preview.player.currentTime().seconds - 90) < 4
+            }, "\(model.preview.player.currentTime().seconds), item \(model.preview.player.currentItem?.status.rawValue ?? -9) \(String(describing: model.preview.player.currentItem?.error)), ready \(model.preview.isReady)")
+            #expect(model.player.currentTime().seconds < 20)
+            #expect(model.preview.player.rate == 0 && model.preview.player.isMuted)
+            model.endScrub()
+            #expect(await waitUntil(timeout: .seconds(8)) { rig.isPlaying("1", past: 89) }, "\(rig.state)")
+            model.next()
+            #expect(!model.preview.isReady) // the last episode's picture isn't the next one's
         }
     }
 }

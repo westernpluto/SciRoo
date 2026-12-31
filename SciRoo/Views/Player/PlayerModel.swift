@@ -63,7 +63,8 @@ final class PlayerModel {
     @ObservationIgnored weak var pictureInPicture: AVPictureInPictureController?
     private let history: HistoryStore
     @ObservationIgnored private var cues: [WebVTT.Cue] = []
-    @ObservationIgnored private var skipIntervals: [AniSkip.Interval] = []
+    /// The opening, ending and recap in this video (marked on the scrubber).
+    private(set) var skipIntervals: [AniSkip.Interval] = []
     @ObservationIgnored private var rawSkipIntervals: [AniSkip.Interval] = []
     @ObservationIgnored private var skipIntervalsDuration: Double = -1
     @ObservationIgnored private var skippedIntervals: Set<AniSkip.Interval> = []
@@ -131,6 +132,32 @@ final class PlayerModel {
     @ObservationIgnored private var retriedFresh = false
     /// Counts streams handed to the player, so a late check knows whether it's still current.
     @ObservationIgnored private var generation = 0
+
+    // How it plays (see "Speed", "Sleep timer", "Up next")
+
+    static let speeds: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
+    /// Kept from one episode to the next, until the player's closed.
+    private(set) var speed: Float = 1
+    /// Twice as fast while a finger's held on the picture.
+    private(set) var isFast = false
+    private(set) var sleep: SleepTimer = .off
+    @ObservationIgnored private var sleepTask: Task<Void, Never>?
+    /// The next episode's card is up (over the ending, or the last seconds).
+    private(set) var showsUpNext = false
+    /// You closed the card: it stays on this episode when it ends.
+    @ObservationIgnored private var staysHere = false
+    /// How far ahead the video has loaded.
+    private(set) var bufferedUntil: Double = 0
+    /// Controls locked: touches do nothing until it's unlocked.
+    var isLocked = false
+    /// There's something to AirPlay to.
+    private(set) var canAirPlay = false
+    @ObservationIgnored private let routes = AVRouteDetector()
+    @ObservationIgnored private var wasAirPlaying = false
+    /// The picture above the scrubber while you drag it.
+    let preview = ScrubPreview()
+    @ObservationIgnored private var artwork: (url: URL, image: MPMediaItemArtwork)?
+    @ObservationIgnored private var artworkTask: Task<Void, Never>?
 
     // Kept playing (see "Staying alive")
 
@@ -240,6 +267,19 @@ final class PlayerModel {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.mediaServicesRestarted() }
             .store(in: &playerObservers)
+        NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.routeChanged() }
+            .store(in: &playerObservers)
+        NotificationCenter.default.publisher(for: .AVRouteDetectorMultipleRoutesDetectedDidChange, object: routes)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.canAirPlay = self.routes.multipleRoutesDetected
+            }
+            .store(in: &playerObservers)
+        routes.isRouteDetectionEnabled = true
+        wasAirPlaying = StreamRoute.airPlaying
         watchNetwork()
         healthTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -256,6 +296,7 @@ final class PlayerModel {
     /// The player's clocks and state, watched.
     private func attachPlayer() {
         player.allowsExternalPlayback = true
+        player.defaultRate = speed
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] time in
             guard let self else { return }
             let seconds = time.seconds
@@ -304,9 +345,11 @@ final class PlayerModel {
     func teardown() {
         saveProgress()
         for task in [loadTask, subtitleTask, assTask, audioTask, skipTask, hideTask, toastTask, sourceTask, startWatchdog, resumeCheck,
-                     standbyTask, healthTask] {
+                     standbyTask, healthTask, sleepTask, artworkTask] {
             task?.cancel()
         }
+        routes.isRouteDetectionEnabled = false
+        preview.close()
         pathMonitor?.cancel()
         pathMonitor = nil
         itemObservers.removeAll()
@@ -315,7 +358,7 @@ final class PlayerModel {
         let center = MPRemoteCommandCenter.shared()
         let commands: [MPRemoteCommand] = [center.playCommand, center.pauseCommand, center.togglePlayPauseCommand,
                         center.skipForwardCommand, center.skipBackwardCommand, center.nextTrackCommand,
-                        center.previousTrackCommand, center.changePlaybackPositionCommand]
+                        center.previousTrackCommand, center.changePlaybackPositionCommand, center.changePlaybackRateCommand]
         for command in commands { command.removeTarget(nil) }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         history.saveNow()
@@ -404,6 +447,7 @@ final class PlayerModel {
     /// Once a second: playback that's waiting with nothing coming in is moved on, from where it
     /// is. With something coming in, it's only slow; with no network, it waits for that.
     private func checkHealth() {
+        updateBuffered()
         guard phase == .playing, !isScrubbing, let item = player.currentItem,
               player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         else {
@@ -617,6 +661,11 @@ final class PlayerModel {
         skipIntervalsDuration = -1
         skippedIntervals = []
         activeSkip = nil
+        showsUpNext = false
+        staysHere = false
+        isFast = false
+        bufferedUntil = 0
+        preview.close()
         if !isRecovery {
             currentTime = 0
             duration = 0
@@ -641,6 +690,7 @@ final class PlayerModel {
         }
         currentTime = pendingSeek ?? 0
         updateNowPlaying()
+        loadArtwork()
 
         offlineSkips = nil
         loadTask = Task { [weak self, supply] in
@@ -847,7 +897,11 @@ final class PlayerModel {
 
     private func didPlayToEnd() {
         saveProgress()
-        if autoplayNext, hasNext {
+        if sleep == .endOfEpisode {
+            setSleep(.off)
+            showControls(autoHide: false)
+            flash("Paused by the sleep timer")
+        } else if autoplayNext, hasNext, !staysHere {
             flash("Up next: Episode \(episodes[index + 1].number)")
             next()
         } else {
@@ -878,25 +932,39 @@ final class PlayerModel {
         var target = max(seconds, 0)
         if duration > 0 { target = min(target, duration - 0.5) }
         currentTime = target
+        if phase != .playing {
+            // not open yet: it opens there
+            pendingSeek = target
+            return updateNowPlaying()
+        }
         jump(to: target, before: .zero, after: CMTime(seconds: 0.25, preferredTimescale: 600))
         updateCaption(at: target)
         updateSkip()
         updateNowPlaying()
     }
 
-    func skip(by delta: Double) {
+    /// `quietly`: by tapping the picture, which leaves the controls as they are.
+    func skip(by delta: Double, quietly: Bool = false) {
         seek(to: currentTime + delta)
-        showControls()
+        if !quietly { showControls() }
     }
 
     func beginScrub() {
         scrubTime = currentTime
         isScrubbing = true
         hideTask?.cancel()
+        if let stream { preview.open(stream) }
+    }
+
+    func scrub(to seconds: Double) {
+        scrubTime = min(max(seconds, 0), max(duration, 0))
+        preview.show(scrubTime)
     }
 
     func endScrub() {
+        guard isScrubbing else { return }
         isScrubbing = false
+        preview.rest()
         seek(to: scrubTime)
         showControls()
     }
@@ -905,6 +973,90 @@ final class PlayerModel {
         guard let interval = activeSkip else { return }
         skippedIntervals.insert(interval)
         seek(to: interval.end)
+    }
+
+    // MARK: Speed
+
+    func setSpeed(_ value: Float) {
+        speed = value
+        player.defaultRate = value // what `play()` plays at, on every episode from here
+        if player.timeControlStatus != .paused, !isFast { player.rate = value }
+        updateNowPlaying()
+    }
+
+    /// Twice as fast for as long as a finger's held on the picture.
+    func beginFast() {
+        guard phase == .playing, player.timeControlStatus != .paused, !isFast else { return }
+        isFast = true
+        player.rate = max(2, speed)
+    }
+
+    func endFast() {
+        guard isFast else { return }
+        isFast = false
+        if player.timeControlStatus != .paused { player.rate = speed }
+    }
+
+    // MARK: Sleep timer
+
+    enum SleepTimer: Hashable { case off, minutes(Int), endOfEpisode }
+
+    /// `minute`: how long one is (the tests' are shorter).
+    func setSleep(_ timer: SleepTimer, minute: Duration = .seconds(60)) {
+        sleep = timer
+        sleepTask?.cancel()
+        guard case .minutes(let minutes) = timer else { return }
+        sleepTask = Task { [weak self] in
+            try? await Task.sleep(for: minute * minutes)
+            guard let self, !Task.isCancelled else { return }
+            self.sleep = .off
+            self.pausedByYou = true
+            self.player.pause()
+            self.flash("Paused by the sleep timer")
+        }
+    }
+
+    // MARK: Up next
+
+    var upNext: Episode? { showsUpNext && hasNext ? episodes[index + 1] : nil }
+    /// Seconds until the next episode plays by itself (nil: it won't).
+    var upNextCountdown: Int? {
+        autoplayNext && sleep != .endOfEpisode && duration > 0 ? max(Int(((duration - currentTime) / Double(speed)).rounded(.up)), 0) : nil
+    }
+
+    /// The card's closed: the credits play out, and it stays here.
+    func dismissUpNext() {
+        staysHere = true
+        showsUpNext = false
+    }
+
+    /// The ending that runs to the end of the video (nothing after it to miss).
+    private var lastEnding: AniSkip.Interval? { skipIntervals.first { $0.slot == 1 && $0.end >= duration - 30 } }
+
+    private func updateUpNext() {
+        let starts = min(duration - 20, lastEnding?.start ?? .infinity)
+        let shows = hasNext && !staysHere && duration > 120 && currentTime >= max(starts, duration / 2)
+        if shows != showsUpNext { showsUpNext = shows }
+    }
+
+    private func updateBuffered() {
+        guard let item = player.currentItem else { return }
+        let now = player.currentTime().seconds
+        let until = item.loadedTimeRanges.map(\.timeRangeValue).first { $0.start.seconds <= now + 1 && $0.end.seconds >= now }?.end.seconds ?? now
+        if until.isFinite, abs(until - bufferedUntil) > 0.5 { bufferedUntil = until }
+    }
+
+    // MARK: AirPlay
+
+    /// To a TV, or back: a stream passed on by the phone's own server can't be reached from the
+    /// TV, so it's opened straight from its host there, and through the phone again after.
+    private func routeChanged() {
+        let airPlaying = StreamRoute.airPlaying
+        guard airPlaying != wasAirPlaying else { return }
+        wasAirPlaying = airPlaying
+        guard let stream, !stream.isOffline, phase == .playing, let url = (player.currentItem?.asset as? AVURLAsset)?.url,
+              url != StreamRoute.address(for: stream) else { return }
+        swapToSameStream()
     }
 
     func setQuality(_ height: Int) {
@@ -1225,6 +1377,7 @@ final class PlayerModel {
             skipIntervalsDuration = duration
             skipIntervals = AniSkip.select(rawSkipIntervals, duration: duration)
         }
+        updateUpNext()
         let interval = skipIntervals.first { $0.contains(currentTime) && !skippedIntervals.contains($0) }
         if let interval, autoSkip {
             skippedIntervals.insert(interval)
@@ -1232,7 +1385,8 @@ final class PlayerModel {
             seek(to: interval.end, byYou: false)
             return
         }
-        let visible = showSkipButtons ? interval : nil
+        // over an ending with nothing after it, the next episode's card is the way on
+        let visible = showSkipButtons && !(showsUpNext && interval == lastEnding) ? interval : nil
         if visible != activeSkip { activeSkip = visible }
     }
 
@@ -1246,6 +1400,7 @@ final class PlayerModel {
         }
         updateCaption(at: seconds)
         updateSkip()
+        updateBuffered()
         if abs(seconds - lastSavedTime) >= 5 { saveProgress() }
         prefetchNextIfNearEnd()
     }
@@ -1361,19 +1516,44 @@ final class PlayerModel {
 
     private func updateNowPlaying() {
         var info: [String: Any] = [
-            MPMediaItemPropertyTitle: "Episode \(episode.number)",
+            MPMediaItemPropertyTitle: ["Episode \(episode.number)", episode.title].compactMap { $0 }.joined(separator: " · "),
             MPMediaItemPropertyAlbumTitle: anime.title,
             MPMediaItemPropertyArtist: anime.title,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(speed) : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: Double(speed),
         ]
+        if let artwork { info[MPMediaItemPropertyArtwork] = artwork.image }
         if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
+    /// The episode's still (or the show's poster) on the lock screen and in Control Centre.
+    private func loadArtwork() {
+        guard let url = episode.thumbnail ?? anime.poster, artwork?.url != url else { return }
+        artwork = nil
+        artworkTask?.cancel()
+        artworkTask = Task { [weak self] in
+            guard let image = await ImagePipeline.shared.image(url, pixels: 960), let self, !Task.isCancelled else { return }
+            self.artwork = (url, Self.lockScreenArtwork(image))
+            self.updateNowPlaying()
+        }
+    }
+
+    /// (iOS asks for the picture on a thread of its own)
+    private nonisolated static func lockScreenArtwork(_ image: UIImage) -> MPMediaItemArtwork {
+        MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+    }
+
     private func configureRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()
+        center.changePlaybackRateCommand.supportedPlaybackRates = Self.speeds.map { NSNumber(value: $0) }
+        center.changePlaybackRateCommand.addTarget { [weak self] event in
+            guard let rate = (event as? MPChangePlaybackRateCommandEvent)?.playbackRate else { return .commandFailed }
+            MainActor.assumeIsolated { self?.setSpeed(rate) }
+            return .success
+        }
         center.playCommand.addTarget { [weak self] _ in
             MainActor.assumeIsolated { self?.playNow() }
             return .success

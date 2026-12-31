@@ -28,25 +28,39 @@ private struct OverlayControls: View {
     let model: PlayerModel
     let close: () -> Void
     @State private var chrome = ChromeInsets()
+    @State private var burst: SeekBurst?
+    /// Locked, and touched: the way to unlock it shows for a moment.
+    @State private var showsUnlock = false
+    @State private var showsEpisodes = false
+    @GestureState private var isHeld = false
 
     var body: some View {
         ZStack {
             gestureLayer
 
-            if model.controlsVisible {
+            if let burst { SeekBurstView(burst: burst).transition(.opacity) }
+
+            if model.controlsVisible, !model.isLocked {
                 // (the darkening behind them is the video's: see VideoStageView)
                 VStack(spacing: 0) {
+                    // out of the way of the picture you're dragging through
                     PlayerTopBar(model: model, close: close)
                         .padding(.top, chrome.top)
                         .padding(.leading, chrome.leading)
                         .padding(.trailing, chrome.trailing)
+                        .opacity(model.isScrubbing ? 0 : 1)
                     Spacer(minLength: 12)
                     TransportControls(model: model, prominent: true)
+                        .opacity(model.isScrubbing ? 0 : 1)
                     Spacer(minLength: 12)
-                    ScrubberView(model: model)
+                    PlayerScrubber(model: model)
+                    TimeRow(model: model) {
+                        QuickControls(model: model, showsEpisodes: $showsEpisodes)
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
+                .animation(.easeInOut(duration: 0.15), value: model.isScrubbing)
                 .background {
                     // Keep the top bar clear of camera occlusions (reserved regions).
                     Color.clear.onGeometryChange(for: ChromeInsets.self) { proxy in
@@ -59,21 +73,49 @@ private struct OverlayControls: View {
             }
 
             VStack {
-                if let toast = model.toast {
+                if model.isFast {
+                    Label("2×", systemImage: "forward.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .glassEffect()
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                } else if let toast = model.toast {
                     ToastView(text: toast).transition(.move(edge: .top).combined(with: .opacity))
                 }
                 Spacer()
             }
-            .padding(.top, model.controlsVisible ? 64 : 12)
+            .padding(.top, model.controlsVisible && !model.isLocked ? 64 : 12)
             .allowsHitTesting(false)
             .animation(.smooth, value: model.toast)
+            .animation(.smooth, value: model.isFast)
 
-            if let skip = model.activeSkip {
-                SkipButton(interval: skip) { model.performSkip() }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                    .padding(.trailing, 20)
-                    .padding(.bottom, model.controlsVisible ? 88 : 24)
-                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            if !model.isScrubbing, !model.isLocked {
+                Group {
+                    if let next = model.upNext {
+                        UpNextCard(model: model, episode: next)
+                    } else if let skip = model.activeSkip {
+                        SkipButton(interval: skip) { model.performSkip() }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .padding(.trailing, 20)
+                .padding(.bottom, model.controlsVisible ? 92 : 24)
+                .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottomTrailing)))
+            }
+
+            if model.isLocked, showsUnlock {
+                Button("Unlock", systemImage: "lock.open.fill") {
+                    model.isLocked = false
+                    showsUnlock = false
+                    model.showControls()
+                }
+                .buttonStyle(.glass)
+                .controlSize(.large)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .padding(.bottom, 24)
+                .transition(.opacity)
+                .accessibilityIdentifier("player.unlock")
             }
 
             if case .failed(let error) = model.phase {
@@ -82,24 +124,134 @@ private struct OverlayControls: View {
             }
         }
         .animation(.smooth, value: model.activeSkip)
+        .animation(.smooth, value: model.showsUpNext)
+        .animation(.easeOut(duration: 0.2), value: burst == nil)
+        .animation(.easeInOut(duration: 0.2), value: showsUnlock)
+        .task(id: burst) {
+            guard burst != nil else { return }
+            try? await Task.sleep(for: .seconds(0.8))
+            if !Task.isCancelled { burst = nil }
+        }
+        .task(id: model.isLocked) {
+            // shown as it locks, so you know how to unlock it
+            guard model.isLocked else { return }
+            showsUnlock = true
+        }
+        .task(id: showsUnlock) {
+            guard showsUnlock else { return }
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { showsUnlock = false }
+        }
+        .onDisappear { model.isLocked = false } // folded: the panel has no lock
+        .sheet(isPresented: $showsEpisodes) { PlayerEpisodesSheet(model: model) }
     }
 
-    /// Tap toggles the chrome, double-tap on either side seeks ±10 s, pinch zooms to fill.
+    /// Tap toggles the controls; double-tap a side skips ten seconds, and each tap after it ten
+    /// more; hold for twice the speed; pinch to fill the screen.
     private var gestureLayer: some View {
         GeometryReader { proxy in
             Color.clear
                 .contentShape(.rect)
                 .onTapGesture(count: 2, coordinateSpace: .local) { location in
-                    model.skip(by: location.x < proxy.size.width / 2 ? -10 : 10)
-                    model.flash(location.x < proxy.size.width / 2 ? "−10 seconds" : "+10 seconds")
+                    guard !model.isLocked else { return showsUnlock = true }
+                    skip(forward: location.x >= proxy.size.width / 2, times: burst == nil ? 1 : 2)
                 }
-                .onTapGesture { model.toggleControls() }
+                .onTapGesture(coordinateSpace: .local) { location in
+                    if model.isLocked {
+                        showsUnlock.toggle()
+                    } else if let burst, burst.isForward == (location.x >= proxy.size.width / 2) {
+                        skip(forward: burst.isForward, times: 1)
+                    } else {
+                        model.toggleControls()
+                    }
+                }
+                .simultaneousGesture(
+                    LongPressGesture(minimumDuration: 0.4)
+                        .sequenced(before: DragGesture(minimumDistance: 0))
+                        .updating($isHeld) { value, held, _ in
+                            if case .second(true, _) = value { held = true }
+                        }, isEnabled: !model.isLocked)
                 .simultaneousGesture(MagnifyGesture().onEnded { value in
                     model.videoFill = value.magnification > 1
-                })
+                }, isEnabled: !model.isLocked)
         }
         .ignoresSafeArea()
+        .onChange(of: isHeld) { _, held in
+            if held { model.beginFast() } else { model.endFast() }
+        }
+        .sensoryFeedback(.impact(weight: .medium), trigger: model.isFast) { _, fast in fast }
         .accessibilityAction(named: "Show Controls") { model.showControls() }
+    }
+
+    private func skip(forward: Bool, times: Int) {
+        let seconds = 10 * times
+        withAnimation(.snappy(duration: 0.2)) {
+            if let going = burst, going.isForward == forward {
+                burst = SeekBurst(isForward: forward, seconds: going.seconds + seconds)
+            } else {
+                burst = SeekBurst(isForward: forward, seconds: seconds)
+            }
+        }
+        model.skip(by: Double(forward ? seconds : -seconds), quietly: true)
+    }
+}
+
+/// The time played and left, with what goes between them.
+private struct TimeRow<Middle: View>: View {
+    let model: PlayerModel
+    @ViewBuilder var middle: Middle
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(TimeFormat.string(model.displayTime))
+                .frame(maxWidth: .infinity, alignment: .leading)
+            middle
+            Text(model.duration > 0 ? "−" + TimeFormat.string(max(model.duration - model.displayTime, 0)) : "--:--")
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .font(.footnote.weight(.medium).monospacedDigit())
+        .foregroundStyle(.white.opacity(0.85))
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// Speed, the episodes, and the lock, under the time line.
+private struct QuickControls: View {
+    let model: PlayerModel
+    @Binding var showsEpisodes: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Menu {
+                SpeedPicker(model: model)
+            } label: {
+                Text(SpeedPicker.label(model.speed))
+                    .font(.footnote.weight(.bold).monospacedDigit())
+                    .foregroundStyle(model.speed == 1 ? AnyShapeStyle(.white) : AnyShapeStyle(.tint))
+                    .frame(minWidth: 44, minHeight: 36)
+                    .contentShape(.rect)
+            }
+            .accessibilityLabel("Speed, \(SpeedPicker.label(model.speed))")
+            if model.episodes.count > 1 {
+                button("Episodes", "rectangle.stack") { showsEpisodes = true }
+            }
+            button("Lock Controls", "lock") {
+                model.isLocked = true
+                if model.controlsVisible { model.toggleControls() }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func button(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .labelStyle(.iconOnly)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 36)
+                .contentShape(.rect)
+        }
     }
 }
 
@@ -115,13 +267,20 @@ private struct PanelControls: View {
             let wide = proxy.size.width > proxy.size.height * 1.3
             VStack(alignment: .leading, spacing: 14) {
                 PlayerTopBar(model: model, close: close)
-                ScrubberView(model: model)
+                VStack(spacing: 2) {
+                    PlayerScrubber(model: model)
+                    TimeRow(model: model) { EmptyView() }
+                }
+                .zIndex(1) // its picture goes over what's above
                 HStack {
                     Spacer(minLength: 0)
                     TransportControls(model: model, prominent: false)
                     Spacer(minLength: 0)
                 }
-                if let skip = model.activeSkip {
+                if let next = model.upNext {
+                    UpNextCard(model: model, episode: next)
+                        .frame(maxWidth: .infinity)
+                } else if let skip = model.activeSkip {
                     SkipButton(interval: skip) { model.performSkip() }
                         .frame(maxWidth: .infinity)
                 }
@@ -138,6 +297,7 @@ private struct PanelControls: View {
         }
         .background(Color(.systemBackground).opacity(0.97))
         .animation(.smooth, value: model.activeSkip)
+        .animation(.smooth, value: model.showsUpNext)
         .animation(.smooth, value: model.toast)
     }
 }
@@ -156,7 +316,7 @@ private struct UpNextList: View {
                     if horizontal {
                         LazyHStack(spacing: 8) { chips }
                     } else {
-                        LazyVStack(alignment: .leading, spacing: 6) { chips }
+                        LazyVStack(alignment: .leading, spacing: 10) { chips }
                     }
                 }
                 .scrollIndicators(.hidden)
@@ -170,8 +330,15 @@ private struct UpNextList: View {
 
     private var chips: some View {
         ForEach(Array(model.episodes.enumerated()), id: \.element.listID) { offset, episode in
-            EpisodeChip(episode: episode, isCurrent: offset == model.index, wide: !horizontal) {
-                model.play(at: offset)
+            if horizontal {
+                EpisodeChip(episode: episode, isCurrent: offset == model.index) { model.play(at: offset) }
+            } else {
+                Button {
+                    if offset != model.index { model.play(at: offset) }
+                } label: {
+                    PlayerEpisodeRow(model: model, episode: episode, isCurrent: offset == model.index)
+                }
+                .buttonStyle(.plain)
             }
         }
     }
@@ -180,7 +347,6 @@ private struct UpNextList: View {
 private struct EpisodeChip: View {
     let episode: Episode
     let isCurrent: Bool
-    let wide: Bool
     let action: () -> Void
 
     var body: some View {
@@ -192,11 +358,9 @@ private struct EpisodeChip: View {
                 Text("Episode \(episode.number)")
                     .font(.subheadline.weight(isCurrent ? .semibold : .regular))
                     .monospacedDigit()
-                if wide { Spacer(minLength: 0) }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .frame(maxWidth: wide ? .infinity : nil, alignment: .leading)
             .background(isCurrent ? AnyShapeStyle(.tint.opacity(0.18)) : AnyShapeStyle(.fill.tertiary),
                         in: .rect(cornerRadius: 10))
         }
@@ -210,31 +374,44 @@ private struct EpisodeChip: View {
 private struct PlayerTopBar: View {
     let model: PlayerModel
     let close: () -> Void
+    /// Too narrow for the title between the buttons: it goes under them.
+    @State private var isNarrow = true
 
     var body: some View {
-        HStack(spacing: 12) {
-            Button(action: close) {
-                Label("Close", systemImage: "chevron.down")
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                closeButton
+                if isNarrow { Spacer(minLength: 0) } else { title }
+                PlayerOptions(model: model)
             }
-            .labelStyle(BarIconStyle())
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .controlSize(.large)
-            .accessibilityIdentifier("player.close")
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(model.anime.title)
-                    .font(.headline)
-                    .lineLimit(1)
-                Text(["Episode \(model.episode.number)", model.mode.label, model.episode.title].compactMap { $0 }.joined(separator: " · "))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            PlayerOptions(model: model)
+            if isNarrow { title.padding(.horizontal, 4) }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: Bool.self) { $0.size.width < 520 } action: { isNarrow = $0 }
+    }
+
+    private var closeButton: some View {
+        Button(action: close) {
+            Label("Close", systemImage: "chevron.down")
+        }
+        .labelStyle(BarIconStyle())
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .controlSize(.large)
+        .accessibilityIdentifier("player.close")
+    }
+
+    private var title: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(model.anime.title)
+                .font(.headline)
+                .lineLimit(1)
+            Text(["Episode \(model.episode.number)", model.mode.label, model.episode.title].compactMap { $0 }.joined(separator: " · "))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -246,6 +423,7 @@ private struct PlayerOptions: View {
 
     var body: some View {
         HStack(spacing: 8) {
+            if model.canAirPlay { AirPlayButton() }
             SubtitlesMenu(model: model)
             PlaybackMenu(model: model)
             if model.canUsePictureInPicture {
@@ -324,6 +502,8 @@ private struct PlaybackMenu: View {
                 ForEach(model.sourceChoices) { Text($0.name).tag($0) }
             }
             .pickerStyle(.menu)
+            SpeedPicker(model: model).pickerStyle(.menu)
+            SleepTimerPicker(model: model).pickerStyle(.menu)
             Toggle("Zoom to Fill", systemImage: "arrow.up.left.and.arrow.down.right", isOn: Binding(
                 get: { model.videoFill },
                 set: { model.videoFill = $0 }))
@@ -367,6 +547,7 @@ private struct TransportControls: View {
         HStack(spacing: prominent ? 28 : 18) {
             button("Previous Episode", "backward.end.fill", enabled: model.hasPrevious) { model.previous() }
             button("Back 10 Seconds", "gobackward.10") { model.skip(by: -10) }
+                .keyboardShortcut(.leftArrow, modifiers: [])
 
             Button { model.togglePlay() } label: {
                 Label(model.isPlaying ? "Pause" : "Play", systemImage: model.isPlaying ? "pause.fill" : "play.fill")
@@ -383,6 +564,7 @@ private struct TransportControls: View {
             .keyboardShortcut(.space, modifiers: [])
 
             button("Forward 10 Seconds", "goforward.10") { model.skip(by: 10) }
+                .keyboardShortcut(.rightArrow, modifiers: [])
             button("Next Episode", "forward.end.fill", enabled: model.hasNext) { model.next() }
         }
         .labelStyle(.iconOnly)
@@ -399,31 +581,6 @@ private struct TransportControls: View {
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
         .disabled(!enabled)
-    }
-}
-
-private struct ScrubberView: View {
-    @Bindable var model: PlayerModel
-
-    var body: some View {
-        VStack(spacing: 4) {
-            Slider(value: Binding(get: { model.displayTime }, set: { model.scrubTime = $0 }),
-                   in: 0...max(model.duration, 1)) { editing in
-                if editing { model.beginScrub() } else { model.endScrub() }
-            }
-            .disabled(model.duration <= 0)
-            .accessibilityLabel("Playback position")
-            .accessibilityIdentifier("player.scrubber")
-            .accessibilityValue("\(TimeFormat.string(model.displayTime)) of \(TimeFormat.string(model.duration))")
-
-            HStack {
-                Text(TimeFormat.string(model.displayTime))
-                Spacer()
-                Text(model.duration > 0 ? "−" + TimeFormat.string(max(model.duration - model.displayTime, 0)) : "--:--")
-            }
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
-        }
     }
 }
 

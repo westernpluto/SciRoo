@@ -115,7 +115,7 @@ private struct PlayerHost: ViewModifier {
     }
 }
 
-private struct PlayerArrangement: View {
+struct PlayerArrangement: View {
     let model: PlayerModel
     let close: () -> Void
 

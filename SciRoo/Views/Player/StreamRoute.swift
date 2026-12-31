@@ -34,7 +34,7 @@ enum StreamRoute {
         return passedOn
     }
 
-    private static var airPlaying: Bool {
+    static var airPlaying: Bool {
         AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
     }
 

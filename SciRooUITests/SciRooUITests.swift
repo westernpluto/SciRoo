@@ -303,6 +303,80 @@ final class SciRooUITests: XCTestCase {
         tour.finish()
     }
 
+    /// Skipping on from the middle of an episode, going back to it, then leaving the app for a
+    /// while (`SCIROO_AWAY` seconds, a minute if not given) and pressing Play on the way back.
+    @MainActor
+    func test6SkippingLeavingAndComingBack() throws {
+        let away = ProcessInfo.processInfo.environment["SCIROO_AWAY"].flatMap(UInt32.init) ?? 60
+        executionTimeAllowance = TimeInterval(away) + 420
+        let tour = Tour(app: launchApp(searching: "Frieren"), test: self)
+        guard tour.openPoster(NSPredicate(format: "identifier == 'poster' AND label CONTAINS[c] 'Frieren'"), name: "Frieren") else { return }
+        let first = tour.element("episode.1")
+        guard first.waitForExistence(timeout: 60) else { return tour.problem("No episodes") }
+        first.tap()
+        let video = tour.element("player.video"), scrubber = tour.element("player.scrubber")
+        guard video.waitForExistence(timeout: 15) else { return tour.problem("The player didn't open") }
+        tour.waitForValue(of: video, toStartWith: "Playing", timeout: 75, step: "Episode 1 plays")
+
+        /// The controls hide by themselves: brought back when they're needed.
+        func press(_ name: String) {
+            let button = tour.app.buttons[name].firstMatch
+            for _ in 0..<6 {
+                if button.exists, button.isHittable { button.tap(); return }
+                video.tap()
+                _ = button.waitForExistence(timeout: 2)
+            }
+            tour.problem("No \(name) button")
+        }
+        func place() -> Int? {
+            for _ in 0..<6 where !scrubber.exists { video.tap(); _ = scrubber.waitForExistence(timeout: 2) }
+            return playedSeconds(scrubber)
+        }
+        func wait(for episode: String, step: String, timeout: TimeInterval = 60) {
+            let label = NSPredicate(format: "label ENDSWITH %@", "episode \(episode)")
+            _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: label, object: video)], timeout: 10)
+            tour.waitForValue(of: video, toStartWith: "Playing", timeout: timeout, step: step)
+        }
+
+        for _ in 0..<18 { press("Forward 10 Seconds") }
+        tour.waitForValue(of: video, toStartWith: "Playing", timeout: 40, step: "Plays on from further in")
+        let middle = place() ?? 0
+        tour.log("In the middle of episode 1: \(middle) s")
+        if middle < 120 { tour.problem("Skipping forward only got to \(middle) s") }
+
+        press("Next Episode")
+        wait(for: "2", step: "Episode 2 plays")
+        let second = place() ?? -1
+        tour.shot("Episode 2 after skipping")
+        if (0..<60).contains(second) { tour.log("✅ Episode 2 started at its start (\(second) s)") }
+        else { tour.problem("Episode 2 started at \(second) s") }
+
+        press("Previous Episode")
+        wait(for: "1", step: "Episode 1 plays again")
+        let back = place() ?? -1
+        if abs(back - middle) < 45 { tour.log("✅ Episode 1 carried on (\(middle) s → \(back) s)") }
+        else { tour.problem("Episode 1 was left at \(middle) s and came back at \(back) s") }
+
+        press("Pause")
+        sleep(1)
+        XCUIDevice.shared.press(.home)
+        tour.log("Away for \(away) s")
+        sleep(away)
+        tour.app.activate()
+        _ = video.waitForExistence(timeout: 10)
+        sleep(1) // about as long as it takes to reach for Play
+        press("Play")
+        let pressed = Date.now
+        tour.waitForValue(of: video, toStartWith: "Playing", timeout: 60, step: "Plays after \(away) s away")
+        let took = Date.now.timeIntervalSince(pressed)
+        tour.shot("Back after \(away) s")
+        if took > 8 { tour.problem("Coming back took \(String(format: "%.1f", took)) s to play") }
+        let after = place() ?? -1
+        if abs(after - back) < 45 { tour.log("✅ Carried on where it was (\(back) s → \(after) s)") }
+        else { tour.problem("Left at \(back) s, came back at \(after) s") }
+        tour.finish()
+    }
+
     @MainActor
     private func launchApp(searching query: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
