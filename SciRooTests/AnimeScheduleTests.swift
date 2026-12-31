@@ -78,4 +78,30 @@ struct AnimeScheduleTests {
         #expect(!AnimeSchedule.hasAired(show("2026-12-31T00:10:00Z"), now: now, calendar: Self.utc)) // on now
         #expect(AnimeSchedule.hasAired(show("2027-01-07T00:05:00Z"), now: now, calendar: Self.utc)) // the next is a week off
     }
+
+    /// What's on next, how long until it, and when that is in words.
+    @Test func whatsNext() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "America/Denver"))
+        calendar.locale = Locale(identifier: "en_US")
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 21, minute: 15)))
+        func show(_ id: Int, in minutes: Double?) -> AnimeSchedule.Listing {
+            AnimeSchedule.Listing(anilistID: id, title: "\(id)", nextAiring: minutes.map { now.addingTimeInterval($0 * 60) })
+        }
+        let shows = [show(1, in: 400), show(2, in: 90), show(3, in: -5), show(4, in: nil), show(5, in: 90)]
+        #expect(AnimeSchedule.next(shows, after: now)?.anilistID == 2) // the first of the two at that time
+        #expect(AnimeSchedule.next([show(3, in: -5), show(4, in: nil)], after: now) == nil)
+
+        func countdown(_ minutes: Double) -> String { AnimeSchedule.countdown(to: now.addingTimeInterval(minutes * 60), now: now) }
+        #expect(countdown(-3) == "Now")
+        #expect(countdown(24.2) == "in 25 min")
+        #expect(countdown(60) == "in 1 h")
+        #expect(countdown(200) == "in 3 h 20 min")
+        #expect(countdown(1500) == "in 1 day")
+        #expect(countdown(3 * 1440 + 5) == "in 3 days")
+
+        #expect(AnimeSchedule.when(now.addingTimeInterval(30 * 60), now: now, calendar: calendar).hasPrefix("Today at "))
+        #expect(AnimeSchedule.when(now.addingTimeInterval(4 * 3600), now: now, calendar: calendar).hasPrefix("Tomorrow at "))
+        #expect(AnimeSchedule.when(now.addingTimeInterval(40 * 3600), now: now, calendar: calendar).hasPrefix("Saturday at "))
+    }
 }

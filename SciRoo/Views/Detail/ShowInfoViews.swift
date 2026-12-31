@@ -73,9 +73,11 @@ struct GenreTags: View {
     }
 }
 
-/// The synopsis: four lines, the rest a tap away.
+/// The synopsis: a few lines, the rest a tap away.
 struct SynopsisText: View {
     let text: String
+    /// Before it's opened up.
+    var lines = 4
     @State private var expanded = false
     /// The text's height in four lines, and in as many as it takes.
     @State private var shortHeight: CGFloat = 0
@@ -94,11 +96,15 @@ struct SynopsisText: View {
         VStack(alignment: .leading, spacing: 6) {
             words
                 .foregroundStyle(.secondary)
-                .lineLimit(expanded ? nil : 4)
-                .animation(.smooth, value: expanded)
+                .lineLimit(expanded ? nil : lines)
+                // (one length fades into the other: left to flow, words fly from line to line)
+                .id(expanded)
+                .transition(.opacity)
+                .animation(.easeOut(duration: 0.2), value: expanded)
+                .geometryGroup()
                 .background(alignment: .top) {
                     ZStack(alignment: .top) {
-                        words.lineLimit(4).onGeometryChange(for: CGFloat.self) { $0.size.height.settled } action: { shortHeight = $0 }
+                        words.lineLimit(lines).onGeometryChange(for: CGFloat.self) { $0.size.height.settled } action: { shortHeight = $0 }
                         words.onGeometryChange(for: CGFloat.self) { $0.size.height.settled } action: { fullHeight = $0 }
                     }
                     .hidden()
@@ -109,6 +115,7 @@ struct SynopsisText: View {
                     .font(.callout.weight(.semibold))
                     .buttonStyle(PressedStyle())
                     .foregroundStyle(.tint)
+                    .accessibilityIdentifier("detail.synopsis.more")
             }
         }
         .contentShape(.rect)

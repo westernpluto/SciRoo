@@ -122,24 +122,25 @@ final class SciRooUITests: XCTestCase {
         }
 
         // Another season opens in the show page's place, not on top of it: one Back is search
+        tour.showRelated(timeout: 15)
         let season = tour.element("franchise.card")
         if season.waitForExistence(timeout: 15) {
             if !season.isHittable { tour.app.swipeUp() }
             let name = season.label
-            let before = season.frame.minY
             season.tap()
-            let current = tour.element("franchise.current")
+            // the page is that season's now, on its episodes
+            let title = tour.app.staticTexts[name].firstMatch
             let start = Date.now
-            while Date.now.timeIntervalSince(start) < 30, !(current.exists && current.label == name) { usleep(300_000) }
-            if current.exists, current.label == name {
+            while Date.now.timeIntervalSince(start) < 30, !title.exists || season.exists { usleep(300_000) }
+            if title.exists, !season.exists {
                 let took = Date.now.timeIntervalSince(start)
                 tour.log("✅ Opened \(name) in the page's place in \(String(format: "%.1f", took)) s")
                 tour.shot("06c Another season")
-                // the page stays where it was (the card tapped is where it was, now marked) and
-                // the switch is quick
-                let after = current.frame.minY
-                if abs(after - before) > 80 { tour.problem("The page moved when switching seasons (card at \(Int(before)) → \(Int(after)))") }
+                // the switch is quick, and the season's marked among the others
                 if took > 6 { tour.problem("Switching seasons took \(String(format: "%.1f", took)) s") }
+                tour.showRelated(timeout: 5)
+                let current = tour.element("franchise.current")
+                if !current.waitForExistence(timeout: 5) || current.label != name { tour.problem("\(name) isn't marked as the one that's open") }
                 // Back: in the navigation bar unfolded, in iPhone Duo's vertical bar on the outer
                 // display; else the edge swipe
                 let back = tour.app.buttons.matching(NSPredicate(format: "identifier == 'BackButton' OR label == 'Back'")).firstMatch
@@ -161,10 +162,10 @@ final class SciRooUITests: XCTestCase {
             tour.log("No other season to open")
         }
 
-        // Library (the show is in history now), and Settings from its gear
+        // Library (the show is in history now), and Settings from the gear every tab has
         tour.openTab("Library")
         tour.shot("09 Library")
-        let settings = tour.app.buttons["library.settings"].firstMatch
+        let settings = tour.app.buttons["settings.open"].firstMatch
         if settings.waitForExistence(timeout: 5) {
             settings.tap()
             if tour.app.navigationBars["Settings"].waitForExistence(timeout: 5) {
@@ -173,7 +174,7 @@ final class SciRooUITests: XCTestCase {
                 tour.problem("Settings didn't open")
             }
         } else {
-            tour.problem("No Settings in the Library")
+            tour.problem("No Settings button")
         }
         tour.finish()
     }
@@ -267,7 +268,8 @@ final class SciRooUITests: XCTestCase {
             .matching(NSPredicate(format: "identifier == 'franchise.card' AND value == 'Movies'")).firstMatch
         // (the UI tests follow the live suites, which spend AniList's minute: the page asks again
         // once it lets requests through, about a minute on)
-        _ = app.descendants(matching: .any).matching(identifier: "franchise.card").firstMatch.waitForExistence(timeout: 80)
+        tour.showRelated(timeout: 80)
+        _ = app.descendants(matching: .any).matching(identifier: "franchise.card").firstMatch.waitForExistence(timeout: 10)
         guard tour.scrollIntoView(movie) else {
             tour.shot("One Piece, no movie")
             tour.problem("One Piece's page has no movie to open")
@@ -293,7 +295,8 @@ final class SciRooUITests: XCTestCase {
         // back on it, the movie is an ordinary card in its Movies row again
         let movieAgain = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier == 'franchise.card' AND value == 'Movies' AND label == %@", name)).firstMatch
-        if movieAgain.waitForExistence(timeout: 30) {
+        tour.showRelated(timeout: 30)
+        if movieAgain.waitForExistence(timeout: 10) {
             tour.log("✅ Back to One Piece from its movie")
             tour.shot("Back to One Piece")
         } else {
@@ -618,7 +621,7 @@ final class SciRooUITests: XCTestCase {
         let parts = Set((ProcessInfo.processInfo.environment["SCIROO_MOTION"] ?? "home,show,player,tabs").split(separator: ",").map(String.init))
         func part(_ name: String, searching: String? = nil, _ walk: (Tour, XCUIApplication, (String) -> Void) -> Void) {
             guard parts.contains(name) else { return }
-            let tour = Tour(app: launchApp(searching: searching), test: self)
+            let tour = Tour(app: launchApp(searching: searching, animated: true), test: self)
             walk(tour, tour.app) { step in print(String(format: "SCIROO-MARK %.2f %@ %@", Date.now.timeIntervalSince1970, name, step)) }
             tour.finish()
         }
@@ -653,10 +656,14 @@ final class SciRooUITests: XCTestCase {
             mark("fling down"); drag(app, from: 0.8, to: 0.15, fast: true); pause(1.5)
             for index in 1...2 { mark("up \(index)"); drag(app, from: 0.3, to: 0.85); pause(0.7) }
             mark("fling up"); drag(app, from: 0.2, to: 0.9, fast: true); pause(1.2); drag(app, from: 0.2, to: 0.9, fast: true); pause(1.2)
-            let more = app.buttons["More"].firstMatch
-            if more.exists, more.isHittable { mark("synopsis"); more.tap(); pause(1); if app.buttons["Less"].firstMatch.exists { app.buttons["Less"].firstMatch.tap(); pause(1) } }
+            let more = tour.element("detail.synopsis.more")
+            if more.exists, more.isHittable { mark("synopsis"); more.tap(); pause(1); more.tap(); pause(1) }
+            let rest = app.buttons["Seasons & Movies"].firstMatch
+            if rest.exists { mark("related"); rest.tap(); pause(1.2); tour.shot("related") }
             let season = tour.element("franchise.card")
-            if season.exists, season.isHittable { mark("another season"); season.tap(); pause(4) }
+            if season.exists, season.isHittable { mark("another season"); season.tap(); pause(4); tour.shot("another season") }
+            let back = app.buttons["BackButton"].firstMatch
+            if back.exists { mark("back"); back.tap(); pause(1.5) }
         }
 
         // a thousand episodes flicked through, their pictures arriving on the way
@@ -678,9 +685,14 @@ final class SciRooUITests: XCTestCase {
                 for _ in 0..<4 where !button.exists { video.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.25)).tap(); _ = button.waitForExistence(timeout: 1.5) }
             }
             mark("controls"); up(app.buttons["Episodes"].firstMatch); pause(0.6)
-            mark("list opens"); app.buttons["Episodes"].firstMatch.tap(); pause(1.6)
+            mark("list opens")
+            for _ in 0..<4 where !app.buttons["Close Episodes"].exists { // (the controls may hide just before the tap)
+                up(app.buttons["Episodes"].firstMatch); app.buttons["Episodes"].firstMatch.tap()
+                _ = app.buttons["Close Episodes"].waitForExistence(timeout: 1.5)
+            }
+            pause(1.2)
             for index in 1...3 { mark("list down \(index)"); drag(app, from: 0.85, to: 0.45, x: 0.8, fast: index == 3); pause(0.8) }
-            mark("list up"); drag(app, from: 0.5, to: 0.95, x: 0.8, fast: true); pause(1)
+            mark("list up"); drag(app, from: 0.64, to: 0.95, x: 0.8, fast: true); pause(1)
             mark("list closes"); app.buttons["Close Episodes"].firstMatch.tap(); pause(1)
             up(tour.element("player.scrubber"))
             let line = tour.element("player.scrubber")
@@ -698,25 +710,30 @@ final class SciRooUITests: XCTestCase {
             mark("browse"); tour.openTab("Browse"); pause(1.5)
             let list = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Popular'")).firstMatch
             if list.waitForExistence(timeout: 5) { mark("a list"); list.tap(); pause(2.5); drag(app, from: 0.85, to: 0.2, fast: true); pause(1); mark("back"); tour.goBack(); pause(1.2) }
-            mark("schedule"); tour.openTab("Schedule"); pause(2.5)
+            mark("schedule"); tour.openTab("Schedule"); pause(3); tour.shot("schedule")
             let days = app.buttons.matching(identifier: "schedule.day")
-            for index in 1..<4 where days.count > index { mark("day \(index)"); days.element(boundBy: index).tap(); pause(1) }
-            if app.buttons["Seasons"].firstMatch.exists { mark("seasons"); app.buttons["Seasons"].firstMatch.tap(); pause(2) }
+            for index in [2, 5] where days.count > index {
+                let day = days.element(boundBy: index)
+                if day.isEnabled, day.isHittable { mark("day \(index)"); day.tap(); pause(1.2); tour.shot("schedule day \(index)"); drag(app, from: 0.2, to: 0.95, fast: true); drag(app, from: 0.2, to: 0.95, fast: true); drag(app, from: 0.2, to: 0.95, fast: true); pause(0.8) }
+            }
+            if app.buttons["Seasons"].firstMatch.exists { mark("seasons"); app.buttons["Seasons"].firstMatch.tap(); pause(2.5); tour.shot("seasons") }
             if app.buttons["Previous season"].firstMatch.exists { mark("previous season"); app.buttons["Previous season"].firstMatch.tap(); pause(2.5) }
             mark("library"); tour.openTab("Library"); pause(1.2)
             if app.buttons["Downloads"].firstMatch.exists { mark("downloads"); app.buttons["Downloads"].firstMatch.tap(); pause(1) }
+            tour.openTab("Home"); pause(0.5)
             let settings = app.buttons["Settings"].firstMatch
-            if settings.exists { mark("settings"); settings.tap(); pause(1.5); mark("settings close"); app.buttons["Done"].firstMatch.tap(); pause(1.2) }
+            if settings.waitForExistence(timeout: 3) { mark("settings"); settings.tap(); pause(1.5); tour.shot("settings"); mark("settings close"); app.buttons["Done"].firstMatch.tap(); pause(1.2) } else { tour.problem("No Settings on Home") }
             mark("search"); tour.openTab("Search"); pause(1.5)
         }
     }
 
     @MainActor
-    private func launchApp(searching query: String? = nil, holdingControls: Bool = false) -> XCUIApplication {
+    private func launchApp(searching query: String? = nil, holdingControls: Bool = false, animated: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += ["-uiTesting", "YES"]
         if holdingControls { app.launchArguments += ["-uiTestHoldControls", "YES"] }
         if let query { app.launchArguments += ["-uiTestSearch", query] }
+        if animated { app.launchArguments += ["-uiTestAnimations", "YES"] }
         app.launch()
         return app
     }
@@ -808,6 +825,15 @@ struct Tour {
             usleep(250_000)
         }
         problem("\(step): \(last.isEmpty ? "no state" : last)")
+    }
+
+    /// A show's seasons, movies and specials, in place of its episodes.
+    func showRelated(timeout: TimeInterval) {
+        let rest = app.buttons["Seasons & Movies"].firstMatch
+        if rest.waitForExistence(timeout: timeout) {
+            if !rest.isHittable { app.swipeUp() }
+            rest.tap()
+        }
     }
 
     func openTab(_ name: String) {

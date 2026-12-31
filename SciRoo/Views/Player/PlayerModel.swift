@@ -187,6 +187,7 @@ final class PlayerModel {
     private(set) var awaitsPicture = true
     /// The picture above the scrubber while you drag it.
     let preview = ScrubPreview()
+    @ObservationIgnored private var previewTask: Task<Void, Never>?
     @ObservationIgnored private var artwork: (url: URL, image: MPMediaItemArtwork)?
     @ObservationIgnored private var artworkTask: Task<Void, Never>?
 
@@ -366,10 +367,11 @@ final class PlayerModel {
         if resumes { playNow() }
     }
 
-    func teardown() {
+    /// `keepingPicture`: it stays as it stopped while the player slides off the screen.
+    func teardown(keepingPicture: Bool = false) {
         saveProgress()
         for task in [loadTask, subtitleTask, assTask, audioTask, skipTask, hideTask, toastTask, sourceTask, startWatchdog, resumeCheck,
-                     standbyTask, healthTask, sleepTask, artworkTask, unlockTask, menuTask] {
+                     standbyTask, healthTask, sleepTask, artworkTask, unlockTask, menuTask, previewTask] {
             task?.cancel()
         }
         preview.close()
@@ -377,7 +379,15 @@ final class PlayerModel {
         pathMonitor = nil
         itemObservers.removeAll()
         playerObservers.removeAll()
-        detachPlayer()
+        if keepingPicture {
+            player.pause()
+            Task {
+                try? await Task.sleep(for: .seconds(0.7))
+                detachPlayer()
+            }
+        } else {
+            detachPlayer()
+        }
         let center = MPRemoteCommandCenter.shared()
         let commands: [MPRemoteCommand] = [center.playCommand, center.pauseCommand, center.togglePlayPauseCommand,
                         center.skipForwardCommand, center.skipBackwardCommand, center.nextTrackCommand,
@@ -689,6 +699,7 @@ final class PlayerModel {
         staysHere = false
         isFast = false
         bufferedUntil = 0
+        previewTask?.cancel()
         preview.close()
         if !isRecovery {
             currentTime = 0
@@ -1502,7 +1513,13 @@ final class PlayerModel {
     func closeEpisodes(showingControls: Bool = true) {
         guard showsEpisodes else { return }
         showsEpisodes = false
-        if showingControls { showControls() }
+        guard showingControls else { return }
+        // the picture first, then the controls on it (and the clock, where the list's title was)
+        menuTask?.cancel()
+        menuTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.3))
+            if !Task.isCancelled { self?.showControls() }
+        }
     }
 
     func toggleControls() {
@@ -1516,7 +1533,21 @@ final class PlayerModel {
     func showControls(autoHide: Bool = true) {
         guard !showsEpisodes else { return } // (the next episode starting under the list, say)
         if !controlsVisible { controlsVisible = true }
+        readyPreview()
         if autoHide { scheduleAutoHide() } else { hideTask?.cancel() }
+    }
+
+    /// The scrubber's picture made ready while the controls are up (once the episode itself is
+    /// playing well, and not to save the battery).
+    private func readyPreview() {
+        previewTask?.cancel()
+        previewTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.4))
+            guard let self, !Task.isCancelled, self.controlsVisible, !self.isBuffering, let stream = self.stream, self.duration > 0,
+                  !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+            self.preview.open(stream, at: self.currentTime)
+            self.preview.rest()
+        }
     }
 
     /// A menu or list over the controls opened or closed.

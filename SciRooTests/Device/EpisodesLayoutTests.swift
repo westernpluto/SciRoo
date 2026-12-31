@@ -71,4 +71,40 @@ struct EpisodesLayoutTests {
         #expect(EpisodeLines(Episode(id: "8", number: "8"), progress: nil, isCurrent: false).title == "Episode 8")
         #expect(EpisodeLines(Episode(id: "8", number: "8"), progress: nil, isCurrent: false).meta == nil)
     }
+
+    /// The time line's parts, named where there's room: every opening and ending has its colour, no
+    /// two names touch, and none leaves the line.
+    @Test(arguments: [CGFloat(214), 300, 760]) func chapters(width: CGFloat) {
+        func part(_ kind: AniSkip.Interval.Kind, _ start: Double, _ end: Double) -> AniSkip.Interval { AniSkip.Interval(kind: kind, start: start, end: end) }
+        let total = 1440.0
+        for parts in [[part(.opening, 0, 90), part(.ending, 1340, 1430)],
+                      [part(.recap, 0, 45), part(.opening, 60, 150), part(.ending, 1290, 1380)],
+                      [part(.opening, 700, 790)], [part(.mixedEnding, 1400, 1440)], []] {
+            let chapters = Chapter.all(parts, total: total, width: width)
+            #expect(chapters.count == parts.count)
+            #expect(chapters.contains { !$0.name.isEmpty } == !parts.isEmpty)
+            for (chapter, given) in zip(chapters, parts) {
+                #expect(abs(chapter.start - width * given.start / total) < 0.01 && abs(chapter.end - width * given.end / total) < 0.01)
+            }
+            let names = chapters.filter { !$0.name.isEmpty }.map { ($0.label - Chapter.width(of: $0.name) / 2)...($0.label + Chapter.width(of: $0.name) / 2) }
+            for name in names { #expect(name.lowerBound >= -0.01 && name.upperBound <= width + 0.01) }
+            for (a, b) in zip(names, names.dropFirst()) { #expect(b.lowerBound - a.upperBound >= 5.9) }
+        }
+        #expect(Chapter.all([part(.opening, 0, 90)], total: 0, width: 300).isEmpty)
+        #expect(Chapter.all([part(.ending, 1340, 1430)], total: total, width: 760).first?.name == "Ending")
+    }
+
+    /// The carousel's place, from how far it's been scrolled: whole at every show, not a little less
+    /// at each.
+    @Test func carouselPlace() {
+        let travel = HeroTravel()
+        #expect(travel.place == 0)
+        travel.page = 861.33
+        for show in 0..<6 {
+            travel.offset = (861.33 * CGFloat(show)).settled
+            #expect(travel.place == CGFloat(show))
+        }
+        travel.offset = 861.33 * 2.5
+        #expect(abs(travel.place - 2.5) < 0.001)
+    }
 }

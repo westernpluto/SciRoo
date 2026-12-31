@@ -148,6 +148,30 @@ struct PosterCard: View {
     }
 }
 
+/// Posters in grey where a list's will be.
+struct PosterPlaceholders: View {
+    let layout: FoldGridLayout
+    var rows = 3
+
+    var body: some View {
+        LazyVGrid(columns: layout.columns, alignment: .leading, spacing: 20) {
+            ForEach(0..<(layout.columns.count * rows), id: \.self) { _ in
+                VStack(alignment: .leading, spacing: 7) {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.fill.tertiary).aspectRatio(2 / 3, contentMode: .fit)
+                    Capsule().fill(.fill.tertiary).frame(maxWidth: 90).frame(height: 10)
+                    Capsule().fill(.fill.quaternary).frame(width: 52, height: 8)
+                }
+                .padding(.bottom, 12)
+            }
+        }
+        .padding(.leading, layout.leadingInset)
+        .padding(.trailing, layout.trailingInset)
+        .modifier(ComesIn())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading")
+    }
+}
+
 /// A titled section whose title opens the full listing, when there is one.
 struct SectionTitle: View {
     let title: String

@@ -317,7 +317,7 @@ struct ShowPage: View {
             if let shown = info ?? (infoWaited ? nil : ShowInfo.placeholder) {
                 VStack(alignment: .leading, spacing: 14) {
                     if !shown.genres.isEmpty { GenreTags(genres: shown.genres) }
-                    if let synopsis = shown.synopsis { SynopsisText(text: synopsis) }
+                    if let synopsis = shown.synopsis { SynopsisText(text: synopsis, lines: isWide ? 2 : 4) }
                 }
                 .frame(maxWidth: 720, alignment: .leading)
                 .modifier(Known(isIn: info != nil))
@@ -346,7 +346,8 @@ struct ShowPage: View {
                 Text("Episodes").font(.title3.bold()).accessibilityAddTraits(.isHeader)
             }
             Spacer(minLength: 0)
-            if seasons.count > 1, let here = seasons.firstIndex(where: { $0.malID == currentMALID }) {
+            // (folded there's only room for the names of the two: the other one lists them)
+            if isWide, seasons.count > 1, let here = seasons.firstIndex(where: { $0.malID == currentMALID }) {
                 Menu {
                     ForEach(Array(seasons.enumerated()), id: \.element.id) { index, season in
                         Button { openSeason(season) } label: {
@@ -358,7 +359,7 @@ struct ShowPage: View {
                 } label: {
                     HStack(spacing: 5) {
                         if opening != nil { ProgressView().controlSize(.small) }
-                        Text(isWide ? "Season \(here + 1)" : "S\(here + 1)")
+                        Text("Season \(here + 1)")
                         Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
                     }
                     .modifier(BarButton())
@@ -731,7 +732,8 @@ struct BarButton: ViewModifier {
             .fixedSize()
             .padding(.horizontal, 13)
             .frame(minWidth: 38, minHeight: 34)
-            .background(.fill.tertiary, in: .capsule)
+            .foregroundStyle(Color.primary)
+            .background(Color(.tertiarySystemFill), in: .capsule) // (named: a menu's label has greys of its own)
             .contentShape(.capsule)
     }
 }

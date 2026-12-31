@@ -152,7 +152,7 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
     /// episodes are off it.
     private var heroHeight: CGFloat {
         let width = geometry.contentWidth > 0 ? geometry.contentWidth : 390
-        return min(max(width * 0.68, 300), 460, geometry.height > 0 ? max(geometry.height * 0.56, rise + 16 + overlap) : 460)
+        return min(max(width * 0.68, 300), 460, geometry.height > 0 ? max(geometry.height * 0.48, rise + 16 + overlap) : 460)
     }
 
     /// Episodes the guide describes (a still or a description) are cards: unfolded always, with

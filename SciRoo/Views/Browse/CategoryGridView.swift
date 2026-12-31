@@ -55,8 +55,12 @@ struct CategoryGridView: View {
                 ContentUnavailableView("Nothing Here Yet", systemImage: "square.grid.2x2",
                                        description: Text("AniList lists nothing under \(listName)."))
             case .idle, .loading:
-                ProgressView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ScrollView {
+                    PosterPlaceholders(layout: FoldGridLayout.make(for: geometry, minCellWidth: 104, spacing: 14, margin: 20, maxColumns: 8))
+                        .padding(.vertical, 12)
+                }
+                .scrollDisabled(true)
+                .onGeometryChange(for: FoldGeometry.self) { FoldGeometry.read($0) } action: { geometry = $0 }
             }
         } else {
             let layout = FoldGridLayout.make(for: geometry, minCellWidth: 104, spacing: 14, margin: 20, maxColumns: 8)

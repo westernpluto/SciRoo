@@ -14,7 +14,7 @@ struct SciRooApp: App {
         // UI tests launch with `-uiTesting YES`: a fresh history each run, and no animations
         if UITesting.isActive {
             _history = State(initialValue: HistoryStore(fileURL: UITesting.historyFile))
-            UIView.setAnimationsEnabled(false)
+            if !UITesting.animates { UIView.setAnimationsEnabled(false) }
         } else {
             _history = State(initialValue: HistoryStore())
         }

@@ -40,8 +40,25 @@ struct RootView: View {
     private func stack<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         NavigationStack {
             content()
+                .modifier(SettingsButton())
                 .browseDestinations()
         }
         .measuresWideLayout()
+    }
+}
+
+/// Settings, in the same corner of every tab.
+private struct SettingsButton: ViewModifier {
+    @State private var showsSettings = false
+
+    func body(content: Content) -> some View {
+        content
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Settings", systemImage: "gearshape") { showsSettings = true }
+                        .accessibilityIdentifier("settings.open")
+                }
+            }
+            .sheet(isPresented: $showsSettings) { SettingsView() }
     }
 }

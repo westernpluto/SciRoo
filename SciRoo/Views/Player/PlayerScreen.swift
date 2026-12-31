@@ -82,7 +82,7 @@ enum PlayerSessions {
 
     /// Closed: stops now.
     static func end(_ request: PlayerRequest) {
-        sessions.removeValue(forKey: request.session)?.model.teardown()
+        sessions.removeValue(forKey: request.session)?.model.teardown(keepingPicture: true)
     }
 }
 

@@ -143,6 +143,7 @@ struct EpisodesOverlay: View {
                 .zIndex(1) // (the list comes up under it)
                 EpisodeList(model: model, axis: .vertical, margin: 20, bottom: safe.bottom + 12, jump: $jump) { model.closeEpisodes(showingControls: false) }
                     .frame(width: layout.list.width, height: layout.list.height)
+                    .clipped() // (a list reaches on up under the clock when that comes back)
                     .background(alignment: .bottomLeading) {
                         // all the way up beside the picture, and to the edge of the screen
                         EpisodeGlow(model: model, isBeside: layout.isBeside)

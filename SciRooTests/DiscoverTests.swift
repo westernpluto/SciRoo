@@ -169,4 +169,14 @@ struct DiscoverTests {
         #expect(feed.sections.first?.items.map(\.anime.title) == ["Show 2"])
         #expect(feed.sections.last?.items.map(\.anime.title) == ["Show 1"]) // it's still among what's coming
     }
+
+    /// A series leads Home once, however many of its seasons are trending.
+    @Test func aSeriesLeadsOnce() throws {
+        func show(_ id: Int, _ title: String) -> String {
+            #"{"id": \#(id), "status": "RELEASING", "format": "TV", "title": {"romaji": "\#(title)"}, "bannerImage": "https://img.anili.st/b\#(id).jpg"}"#
+        }
+        let answer = #"{"data": {"trending": {"media": [\#(show(1, "Black Clover Season 2")), \#(show(2, "Bleach")), \#(show(3, "Black Clover"))]}}}"#
+        let feed = try #require(Discover.parseHome(Data(answer.utf8), now: Self.december))
+        #expect(feed.spotlight.map(\.item.anime.title) == ["Black Clover Season 2", "Bleach"])
+    }
 }

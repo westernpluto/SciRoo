@@ -207,49 +207,6 @@ struct HomeView: View {
     }
 }
 
-/// A poster with your progress on it, the title, and where you are.
-struct ContinueCard: View {
-    let entry: HistoryEntry
-    let progress: EpisodeProgress?
-
-    /// "14 min left", or that it's been seen to the end.
-    private var remaining: String? {
-        guard let progress, progress.fraction > 0.02 else { return nil }
-        if progress.isFinished { return "Watched" }
-        return "\(max(Int(((progress.duration - progress.position) / 60).rounded()), 1)) min left"
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            PosterImage(anime: entry.anime, cornerRadius: 12)
-                .aspectRatio(2 / 3, contentMode: .fit)
-                .overlay(alignment: .bottom) {
-                    if let progress, progress.fraction > 0.02, !progress.isFinished {
-                        GeometryReader { proxy in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(.white.opacity(0.35))
-                                Capsule().fill(.white).frame(width: proxy.size.width * progress.fraction)
-                            }
-                        }
-                        .frame(height: 4)
-                        .padding(10)
-                    }
-                }
-            Text(entry.anime.title)
-                .font(.footnote.weight(.medium))
-                .lineLimit(2, reservesSpace: true)
-            Text(["Episode \(entry.lastEpisode)", remaining].compactMap { $0 }.joined(separator: " · "))
-                .font(.caption2)
-                .lineLimit(1)
-                .foregroundStyle(.secondary)
-        }
-        .contentShape(.rect)
-        .hoverEffect()
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-    }
-}
-
 /// A Top 10 poster with its number big beside it, the poster over the number's edge.
 private struct RankedCard: View {
     let rank: Int

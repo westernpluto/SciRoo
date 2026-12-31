@@ -24,18 +24,18 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section("Playback") {
-                    Picker("Audio", selection: $defaultMode) {
+                    Picker(selection: $defaultMode) {
                         ForEach(AudioMode.allCases) { Text($0.label).tag($0) }
-                    }
-                    Picker("Quality", selection: $preferredQuality) {
+                    } label: { SettingLabel(title: "Audio", symbol: "waveform", color: .pink) }
+                    Picker(selection: $preferredQuality) {
                         ForEach(QualityOption.allCases) { Text($0.label).tag($0.rawValue) }
-                    }
-                    Toggle("Autoplay Next Episode", isOn: $autoplayNext)
+                    } label: { SettingLabel(title: "Quality", symbol: "sparkles.tv", color: .indigo) }
+                    Toggle(isOn: $autoplayNext) { SettingLabel(title: "Autoplay Next Episode", symbol: "forward.end.fill", color: .blue) }
                 }
 
                 Section {
-                    Toggle("Show Skip Buttons", isOn: $showSkipButtons)
-                    Toggle("Skip Automatically", isOn: $autoSkipIntros)
+                    Toggle(isOn: $showSkipButtons) { SettingLabel(title: "Show Skip Buttons", symbol: "forward.fill", color: .orange) }
+                    Toggle(isOn: $autoSkipIntros) { SettingLabel(title: "Skip Automatically", symbol: "bolt.fill", color: .yellow) }
                 } header: {
                     Text("Openings & Endings")
                 } footer: {
@@ -43,9 +43,9 @@ struct SettingsView: View {
                 }
 
                 Section("Subtitles") {
-                    Toggle("Show Subtitles", isOn: $subtitlesEnabled)
+                    Toggle(isOn: $subtitlesEnabled) { SettingLabel(title: "Show Subtitles", symbol: "captions.bubble.fill", color: .teal) }
                     VStack(alignment: .leading) {
-                        Text("Size")
+                        SettingLabel(title: "Size", symbol: "textformat.size", color: .gray)
                         Slider(value: $subtitleScale, in: 0.7...1.6, step: 0.1) {
                             Text("Subtitle Size")
                         } minimumValueLabel: {
@@ -62,12 +62,10 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Picker("Preferred Source", selection: $preferredSource) {
+                    Picker(selection: $preferredSource) {
                         ForEach(Source.allCases) { Text($0.name).tag($0) }
-                    }
-                    NavigationLink("Sites & Verification") {
-                        SourcesConnectionView()
-                    }
+                    } label: { SettingLabel(title: "Preferred Source", symbol: "antenna.radiowaves.left.and.right", color: .green) }
+                    NavigationLink { SourcesConnectionView() } label: { SettingLabel(title: "Sites & Verification", symbol: "checkmark.shield.fill", color: .blue) }
                 } header: {
                     Text("Sources")
                 } footer: {
@@ -75,7 +73,7 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Toggle("Series Covers", isOn: $seriesCovers)
+                    Toggle(isOn: $seriesCovers) { SettingLabel(title: "Series Covers", symbol: "photo.stack.fill", color: .purple) }
                 } header: {
                     Text("Appearance")
                 } footer: {
@@ -83,8 +81,7 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    LabeledContent("Storage Used",
-                                   value: ByteCountFormatter.string(fromByteCount: downloads.totalBytes, countStyle: .file))
+                    LabeledContent { Text(ByteCountFormatter.string(fromByteCount: downloads.totalBytes, countStyle: .file)) } label: { SettingLabel(title: "Storage Used", symbol: "internaldrive.fill", color: .gray) }
                     Button("Remove All Downloads", systemImage: "trash", role: .destructive) {
                         confirmRemoveDownloads = true
                     }
@@ -100,7 +97,7 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    LabeledContent("Version", value: version)
+                    LabeledContent { Text(version) } label: { SettingLabel(title: "Version", symbol: "info.circle.fill", color: .gray) }
                 } header: {
                     Text("About")
                 } footer: {
@@ -109,11 +106,30 @@ struct SettingsView: View {
             }
             .navigationTitle("Settings")
             .toolbar {
-                // opened from the Library as a sheet
+                // a sheet over whichever tab it was opened from
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }
+        }
+    }
+}
+
+/// A setting's name beside its symbol on a coloured tile, as iOS's own settings have them.
+private struct SettingLabel: View {
+    let title: String
+    let symbol: String
+    let color: Color
+
+    var body: some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 29, height: 29)
+                .background(color.gradient, in: .rect(cornerRadius: 7, style: .continuous))
         }
     }
 }

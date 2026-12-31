@@ -131,6 +131,31 @@ nonisolated enum AnimeSchedule {
         }
     }
 
+    /// The next to air of them all, the best known first among those on at the same time.
+    static func next(_ listings: [Listing], after now: Date) -> Listing? {
+        listings.enumerated().filter { ($0.element.nextAiring ?? .distantPast) > now }
+            .min { ($0.element.nextAiring!, $0.offset) < ($1.element.nextAiring!, $1.offset) }?.element
+    }
+
+    /// "in 25 min", "in 3 h 20 min", "in 2 days".
+    static func countdown(to date: Date, now: Date) -> String {
+        let minutes = Int((date.timeIntervalSince(now) / 60).rounded(.up))
+        switch minutes {
+        case ...0: return "Now"
+        case ..<60: return "in \(minutes) min"
+        case ..<1440: return minutes % 60 == 0 ? "in \(minutes / 60) h" : "in \(minutes / 60) h \(minutes % 60) min"
+        default: return minutes < 2880 ? "in 1 day" : "in \(minutes / 1440) days"
+        }
+    }
+
+    /// "Today at 9:00 PM", "Tomorrow at 1:30 AM", "Saturday at 11:00 AM".
+    static func when(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
+        let time = date.formatted(date: .omitted, time: .shortened)
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 0
+        let day = days == 0 ? "Today" : days == 1 ? "Tomorrow" : calendar.weekdaySymbols[calendar.component(.weekday, from: date) - 1]
+        return "\(day) at \(time)"
+    }
+
     /// Of a show listed under today: its episode for today is out already (the next one is on
     /// this weekday a week from now, not later today, however many hours off that is).
     static func hasAired(_ listing: Listing, now: Date = .now, calendar: Calendar = .current) -> Bool {

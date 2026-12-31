@@ -17,23 +17,24 @@ struct ScheduleView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Picker("Schedule", selection: $mode) {
-                    ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 340)
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 20)
-                .accessibilityIdentifier("schedule.mode")
+        ScrollViewReader { reader in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    Picker("Schedule", selection: $mode) {
+                        ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 340)
+                    .padding(.horizontal, 20)
+                    .accessibilityIdentifier("schedule.mode")
 
-                switch mode {
-                case .week: WeekSchedule(refreshes: refreshes)
-                case .seasons: SeasonChart(refreshes: refreshes)
+                    switch mode {
+                    case .week: WeekSchedule(refreshes: refreshes) { day in withAnimation(.smooth(duration: 0.4)) { reader.scrollTo(day, anchor: .top) } }
+                    case .seasons: SeasonChart(refreshes: refreshes)
+                    }
                 }
+                .padding(.vertical, 8)
             }
-            .padding(.vertical, 8)
         }
         .refreshable {
             refreshes += 1
@@ -45,10 +46,11 @@ struct ScheduleView: View {
 
 // MARK: - This week
 
-/// The shows airing now, a weekday at a time from today, in time order: each with its next
-/// episode and when it airs (or, today, how long until it does).
+/// The week ahead at a glance: what's on next, the days with how much airs on each (tap one to go
+/// to it), then each day's shows in time order, their posters with when they air.
 private struct WeekSchedule: View {
     let refreshes: Int
+    let go: (Int) -> Void
     @State private var listings: [AnimeSchedule.Listing] = []
     @State private var phase: LoadPhase = .idle
     /// What the listings were loaded for: another day, or a pull to refresh, loads them again.
@@ -57,13 +59,10 @@ private struct WeekSchedule: View {
     @State private var refreshed = 0
     @State private var retries = 0
     @Environment(\.scenePhase) private var scenePhase
-    @State private var day = 0
     @Environment(\.isWideLayout) private var isWide
 
     var body: some View {
-        let week = AnimeSchedule.week(listings)
-        VStack(alignment: .leading, spacing: 14) {
-            dayPicker(week)
+        VStack(alignment: .leading, spacing: 28) {
             if listings.isEmpty {
                 switch phase {
                 case .failed(let error):
@@ -75,22 +74,20 @@ private struct WeekSchedule: View {
                 case .idle, .loading:
                     ProgressView().frame(maxWidth: .infinity, minHeight: 240)
                 }
-            } else if week.indices.contains(day), week[day].listings.isEmpty {
-                Text(day < 2 ? "Nothing airs \(week[day].name.lowercased())." : "Nothing airs on \(week[day].name).")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 160)
-            } else if week.indices.contains(day) {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 24), count: isWide ? 2 : 1),
-                          alignment: .leading, spacing: 4) {
-                    ForEach(week[day].listings) { listing in
-                        NavigationLink(value: BrowseRoute.listing(listing.entry)) {
-                            ScheduleRow(listing: listing, isToday: day == 0)
-                        }
-                        .buttonStyle(PressedStyle())
+            } else {
+                // (what's next, and how long until it, by the minute)
+                TimelineView(.everyMinute) { context in
+                    if let next = AnimeSchedule.next(listings, after: context.date) {
+                        NavigationLink(value: BrowseRoute.listing(next.entry)) { NextUpCard(listing: next, now: context.date) }
+                            .buttonStyle(PressedStyle())
                     }
                 }
                 .padding(.horizontal, 20)
+                let week = AnimeSchedule.week(listings)
+                WeekStrip(week: week, go: go).padding(.horizontal, 20)
+                ForEach(Array(week.enumerated()), id: \.element.id) { offset, day in
+                    if !day.listings.isEmpty { AiringDay(day: day, offset: offset).id(day.weekday) }
+                }
             }
         }
         .task(id: "\(refreshes)|\(retries)|\(scenePhase == .active)") {
@@ -98,37 +95,6 @@ private struct WeekSchedule: View {
             guard loadedFor != wanted || listings.isEmpty else { return }
             await load(for: wanted, fresh: refreshes != refreshed)
         }
-    }
-
-    /// Today and the six days after it, each with how many shows air then.
-    private func dayPicker(_ week: [AnimeSchedule.Day]) -> some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ForEach(Array(week.enumerated()), id: \.element.id) { index, entry in
-                    let isSelected = index == day
-                    Button { withAnimation(.smooth(duration: 0.2)) { day = index } } label: {
-                        VStack(spacing: 2) {
-                            Text(entry.short)
-                                .font(.subheadline.weight(.semibold))
-                            Text(listings.isEmpty ? " " : "\(entry.listings.count)")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(isSelected ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
-                        }
-                        .frame(minWidth: 52)
-                        .padding(.vertical, 8)
-                        .padding(.horizontal, 10)
-                        .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-                        .background(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.fill.tertiary),
-                                    in: .rect(cornerRadius: 14, style: .continuous))
-                    }
-                    .buttonStyle(PressedStyle())
-                    .accessibilityLabel("\(entry.name), \(entry.listings.count) shows")
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-                }
-            }
-        }
-        .contentMargins(.horizontal, 20, for: .scrollContent)
-        .scrollIndicators(.hidden)
     }
 
     private func load(for wanted: String, fresh: Bool) async {
@@ -145,61 +111,190 @@ private struct WeekSchedule: View {
     }
 }
 
-/// An airing show: its poster, the series' name, the season and the episode next to air, and
-/// when (today, how long until; or that today's has aired).
-private struct ScheduleRow: View {
+/// The next episode to air, across the page: its series' art, when, and how long until then.
+private struct NextUpCard: View {
     let listing: AnimeSchedule.Listing
-    let isToday: Bool
+    let now: Date
+    @Environment(\.isWideLayout) private var isWide
 
-    /// Today, but its next episode is a week off: today's has aired.
-    private var airedToday: Bool { isToday && AnimeSchedule.hasAired(listing) }
-
-    private var caption: String {
-        var parts: [String] = []
-        if let season = SeriesGrouping.seasonLabel(Anime(id: "", title: listing.title), show: nil) { parts.append(season) }
-        if let episode = listing.nextEpisode {
-            parts.append(airedToday ? "Episode \(max(episode - 1, 1)) aired" : "Episode \(episode)")
-        }
-        return parts.joined(separator: " · ")
+    var body: some View {
+        let anime = listing.anime
+        let store = SeriesPosterStore.shared
+        let art = store.fanart(for: anime) ?? (store.isWaiting(for: anime) ? nil : store.poster(for: anime) ?? anime.poster)
+        RemoteImage(url: art) { Rectangle().fill(.fill.tertiary) } failure: { MonogramArtwork(title: listing.title) }
+            .frame(height: isWide ? 230 : 200)
+            .overlay {
+                LinearGradient(stops: [.init(color: .black.opacity(0.1), location: 0), .init(color: .black.opacity(0.35), location: 0.45), .init(color: .black.opacity(0.85), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+            .overlay(alignment: .bottomLeading) {
+                HStack(alignment: .bottom, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("Next Up", systemImage: "clock.fill").font(.subheadline.weight(.bold)).labelIconToTitleSpacing(5)
+                        Text(SeriesFolding.seriesTitle(listing.title))
+                            .font(isWide ? .title.weight(.heavy) : .title2.weight(.heavy))
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        if let airing = listing.nextAiring {
+                            Text([listing.nextEpisode.map { "Episode \($0)" }, AnimeSchedule.when(airing, now: now)].compactMap { $0 }.joined(separator: " · "))
+                                .font(.subheadline.weight(.medium))
+                                .opacity(0.85)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    if isWide { countdown }
+                }
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.4), radius: 6, y: 1)
+                .padding(18)
+            }
+            .overlay(alignment: .topTrailing) {
+                if !isWide { countdown.padding(14) } // (no room for it beside the words)
+            }
+            .clipShape(.rect(cornerRadius: 22, style: .continuous))
+            .modifier(ArtEdge(cornerRadius: 22))
+            .contentShape(.rect(cornerRadius: 22))
+            .hoverEffect()
+            .task(id: anime.title) { store.request(anime) }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("schedule.next")
     }
 
-    /// "in 3h", "in 25m" for an episode airing today.
-    private var countdown: String? {
-        guard isToday, !airedToday, let airing = listing.nextAiring else { return nil }
-        let minutes = Int(airing.timeIntervalSinceNow / 60)
-        guard minutes > 0 else { return "airing" }
-        return minutes < 60 ? "in \(minutes)m" : "in \(minutes / 60)h"
+    @ViewBuilder
+    private var countdown: some View {
+        if let airing = listing.nextAiring {
+            Text(AnimeSchedule.countdown(to: airing, now: now))
+                .font(.subheadline.weight(.bold).monospacedDigit())
+                .foregroundStyle(.white)
+                .contentTransition(.numericText())
+                .padding(.horizontal, 14)
+                .frame(height: 36)
+                .background(isWide ? AnyShapeStyle(.white.opacity(0.2)) : AnyShapeStyle(.black.opacity(0.5)), in: .capsule)
+                .fixedSize()
+        }
+    }
+}
+
+/// The days as a calendar's week: its name, its date and how many shows, today's filled in.
+private struct WeekStrip: View {
+    let week: [AnimeSchedule.Day]
+    let go: (Int) -> Void
+    @Environment(\.isWideLayout) private var isWide
+
+    var body: some View {
+        HStack(spacing: isWide ? 10 : 6) {
+            ForEach(Array(week.enumerated()), id: \.element.id) { offset, day in
+                let isToday = offset == 0, count = day.listings.count
+                let date = Calendar.current.date(byAdding: .day, value: offset, to: .now) ?? .now
+                Button { go(day.weekday) } label: {
+                    VStack(spacing: 3) {
+                        Text(date.formatted(.dateTime.weekday(.abbreviated)))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(isToday ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
+                        Text(date.formatted(.dateTime.day())).font(.title3.weight(.bold).monospacedDigit())
+                        Text(isWide ? (count == 1 ? "1 show" : "\(count) shows") : "\(count)")
+                            .font(.caption2.weight(.medium).monospacedDigit())
+                            .foregroundStyle(isToday ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
+                    }
+                    .foregroundStyle(isToday ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(isToday ? AnyShapeStyle(.tint) : AnyShapeStyle(.fill.tertiary), in: .rect(cornerRadius: 14, style: .continuous))
+                    .opacity(count == 0 ? 0.45 : 1)
+                }
+                .buttonStyle(PressedStyle())
+                .disabled(count == 0)
+                .accessibilityLabel("\(day.name), \(count) shows")
+                .accessibilityIdentifier("schedule.day")
+            }
+        }
+    }
+}
+
+/// A day's shows along a row.
+private struct AiringDay: View {
+    let day: AnimeSchedule.Day
+    let offset: Int
+    @Environment(\.isWideLayout) private var isWide
+
+    var body: some View {
+        let date = Calendar.current.date(byAdding: .day, value: offset, to: .now) ?? .now
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(day.name).font(.title3.bold())
+                Text(date.formatted(.dateTime.month(.wide).day())).font(.subheadline).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 20)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: 14) {
+                    ForEach(day.listings) { listing in
+                        NavigationLink(value: BrowseRoute.listing(listing.entry)) {
+                            AiringCard(listing: listing, isToday: offset == 0, width: isWide ? 150 : 124)
+                        }
+                        .buttonStyle(PressedStyle())
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .contentMargins(.horizontal, 20, for: .scrollContent)
+            .scrollTargetBehavior(.viewAligned)
+            .scrollIndicators(.hidden)
+        }
+    }
+}
+
+/// An airing show: its poster with the time on it, the series' name, the episode, and today how
+/// long until it's on, or that it has been.
+private struct AiringCard: View {
+    let listing: AnimeSchedule.Listing
+    let isToday: Bool
+    let width: CGFloat
+
+    /// Today, but its next episode is a week off: today's has aired.
+    private var hasAired: Bool { isToday && AnimeSchedule.hasAired(listing) }
+
+    private var caption: String {
+        guard let episode = listing.nextEpisode else { return "New episode" }
+        if hasAired { return "Episode \(max(episode - 1, 1)) is out" }
+        guard isToday, let airing = listing.nextAiring else { return "Episode \(episode)" }
+        return "Episode \(episode) · \(AnimeSchedule.countdown(to: airing, now: .now))"
     }
 
     var body: some View {
-        HStack(spacing: 14) {
-            PosterImage(anime: listing.anime, cornerRadius: 8)
-                .frame(width: 50, height: 75)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(SeriesFolding.seriesTitle(listing.title))
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(2)
-                Text(caption)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 3) {
-                if let airing = listing.nextAiring {
-                    Text(airing.formatted(date: .omitted, time: .shortened))
-                        .font(.subheadline.weight(.medium).monospacedDigit())
-                        .foregroundStyle(airedToday ? .secondary : .primary)
+        VStack(alignment: .leading, spacing: 6) {
+            PosterImage(anime: listing.anime, cornerRadius: 12)
+                .aspectRatio(2 / 3, contentMode: .fit)
+                .overlay(alignment: .bottomLeading) {
+                    if let airing = listing.nextAiring {
+                        HStack(spacing: 4) {
+                            if hasAired { Image(systemName: "checkmark").font(.system(size: 9, weight: .black)) }
+                            Text(hasAired ? "Aired" : airing.formatted(date: .omitted, time: .shortened))
+                        }
+                        .font(.caption.weight(.bold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 9)
+                        .frame(height: 24)
+                        .background(.black.opacity(0.68), in: .capsule)
+                        .padding(8)
+                    }
                 }
-                if let countdown {
-                    Text(countdown)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.tint)
-                }
-            }
+            Text(SeriesFolding.seriesTitle(listing.title))
+                .font(.footnote.weight(.semibold))
+                .lineLimit(2, reservesSpace: true)
+                .multilineTextAlignment(.leading)
+            Text(caption)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(isToday && !hasAired ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                .lineLimit(1)
         }
-        .padding(.vertical, 6)
+        .frame(width: width)
         .contentShape(.rect)
+        .hoverEffect()
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("schedule.show")
@@ -207,6 +302,26 @@ private struct ScheduleRow: View {
 }
 
 // MARK: - Seasons
+
+extension AnimeSchedule.Season {
+    var symbol: String {
+        switch self {
+        case .winter: "snowflake"
+        case .spring: "camera.macro"
+        case .summer: "sun.max.fill"
+        case .fall: "leaf.fill"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .winter: Color(hue: 0.57, saturation: 0.6, brightness: 0.88)
+        case .spring: Color(hue: 0.93, saturation: 0.45, brightness: 0.93)
+        case .summer: Color(hue: 0.11, saturation: 0.8, brightness: 0.95)
+        case .fall: Color(hue: 0.05, saturation: 0.72, brightness: 0.88)
+        }
+    }
+}
 
 /// A season's anime, most popular first: any season back to 1990, a page of 50 at a time.
 private struct SeasonChart: View {
@@ -240,6 +355,7 @@ private struct SeasonChart: View {
     /// The last pull to refresh, and whether this season's pages are being asked for again for it.
     @State private var refreshed = 0
     @State private var isFresh = false
+    @Environment(\.isWideLayout) private var isWide
     @State private var geometry = FoldGeometry()
 
     /// This season, and the one after it (announced shows) at the latest.
@@ -259,12 +375,16 @@ private struct SeasonChart: View {
         let shown = listings.filter { kind.includes($0.format) }
         let layout = FoldGridLayout.make(for: geometry, minCellWidth: 104, spacing: 14, margin: 20, maxColumns: 8)
         VStack(alignment: .leading, spacing: 16) {
-            header
-            Picker("Kind", selection: $kind) {
-                ForEach(Kind.allCases) { Text($0.rawValue).tag($0) }
+            let bar = isWide ? AnyLayout(HStackLayout(spacing: 20)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+            bar {
+                header
+                if isWide { Spacer(minLength: 0) }
+                Picker("Kind", selection: $kind) {
+                    ForEach(Kind.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 260)
             }
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 280)
             .padding(.horizontal, 20)
 
             if listings.isEmpty {
@@ -276,7 +396,7 @@ private struct SeasonChart: View {
                     ContentUnavailableView("Nothing Listed", systemImage: "calendar",
                                            description: Text("AniList lists nothing for \(season.label) \(String(year))."))
                 case .idle, .loading:
-                    ProgressView().frame(maxWidth: .infinity, minHeight: 240)
+                    PosterPlaceholders(layout: layout)
                 }
             } else {
                 LazyVGrid(columns: layout.columns, alignment: .leading, spacing: 20) {
@@ -326,49 +446,52 @@ private struct SeasonChart: View {
         }
     }
 
-    /// "‹  Fall 2026 ⌄  ›": the season before and after, or any season from the menu.
+    /// "❄ Winter 2027 ⌄   ‹ ›": any season from the menu, or the one before and after.
     private var header: some View {
         HStack(spacing: 12) {
-            Button { move(by: -1) } label: {
-                Image(systemName: "chevron.left")
-                    .font(.headline)
-                    .frame(width: 40, height: 40)
-            }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .accessibilityLabel("Previous season")
-
             Menu {
                 Picker("Season", selection: $season) {
-                    ForEach(AnimeSchedule.Season.allCases, id: \.self) { Text($0.label).tag($0) }
+                    ForEach(AnimeSchedule.Season.allCases, id: \.self) { Label($0.label, systemImage: $0.symbol).tag($0) }
                 }
                 Picker("Year", selection: $year) {
                     ForEach((1990...latest.year).reversed(), id: \.self) { Text(String($0)).tag($0) }
                 }
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 10) {
+                    Image(systemName: season.symbol)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 40)
+                        .background(season.color.gradient, in: .circle)
                     Text("\(season.label) \(String(year))")
-                        .font(.title3.bold())
+                        .font(.title2.weight(.heavy))
+                        .lineLimit(1)
                     Image(systemName: "chevron.down")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(.secondary)
                 }
                 .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity)
+                .fixedSize()
             }
+            .tint(.primary)
             .accessibilityIdentifier("schedule.season")
-
-            Button { move(by: 1) } label: {
-                Image(systemName: "chevron.right")
-                    .font(.headline)
-                    .frame(width: 40, height: 40)
+            if !isWide { Spacer(minLength: 0) }
+            HStack(spacing: 0) {
+                step("Previous season", "chevron.left", by: -1)
+                Divider().frame(height: 18)
+                step("Next season", "chevron.right", by: 1).disabled(atLatest)
             }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .disabled(atLatest)
-            .accessibilityLabel("Next season")
+            .background(.fill.tertiary, in: .capsule)
         }
-        .padding(.horizontal, 20)
+    }
+
+    private func step(_ name: String, _ symbol: String, by steps: Int) -> some View {
+        Button { move(by: steps) } label: {
+            Image(systemName: symbol).font(.subheadline.weight(.bold)).frame(width: 44, height: 38).contentShape(.rect)
+        }
+        .buttonStyle(ToolButtonStyle())
+        .foregroundStyle(.primary)
+        .accessibilityLabel(name)
     }
 
     /// "Season 3 · TV · 10 eps", "Movie".

@@ -638,7 +638,7 @@ struct WaitsVisibly: ViewModifier {
             .animation(.easeInOut(duration: 0.2), value: shows)
             .task(id: isWaiting) {
                 guard isWaiting else { return shows = false }
-                try? await Task.sleep(for: .seconds(0.4))
+                try? await Task.sleep(for: .seconds(0.6))
                 if !Task.isCancelled { shows = true }
             }
     }

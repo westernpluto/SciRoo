@@ -74,8 +74,10 @@ nonisolated enum Discover {
         var feed = HomeFeed()
         var series = Set<String>()
         feed.spotlight = media("trending").compactMap { object -> SpotlightItem? in
-            guard let listing = AnimeSchedule.listing(object), series.insert(Anime.matchKey(SeriesFolding.seriesTitle(listing.title))).inserted,
-                  let banner = (object["bannerImage"] as? String).flatMap(URL.init(string:)) else { return nil }
+            guard let listing = AnimeSchedule.listing(object),
+                  let banner = (object["bannerImage"] as? String).flatMap(URL.init(string:)),
+                  // a series once, whichever of its seasons is first here with a picture
+                  series.insert(Anime.matchKey(SeriesFolding.seriesTitle(listing.title))).inserted else { return nil }
             let synopsis = (object["description"] as? String).map(ShowInfoProvider.cleanSynopsis).flatMap { $0.isEmpty ? nil : $0 }
             let aired = listing.year.map { year in
                 listing.month.map { AnimeSchedule.Season.of(month: $0).label + " \(year)" } ?? String(year)

@@ -98,8 +98,9 @@ The source lists two apps:
   play in the middle of the picture. Its menus are system menus made as they open (`PlayerMenus`):
   nothing that happens to the episode redraws one, and the controls stay up under it. While an
   episode loads, its still is where the picture will be, and dissolves into it.
-- **The time line** shows what's loaded and where the opening and ending are; drag it and the
-  picture there shows above your finger, while the episode stays where it was until you let go.
+- **The time line** shows what's loaded, and the opening, ending and recap in colour with their
+  names (`Chapter`); drag it and the picture there shows above your finger, ready before you touch
+  it and exact once you rest, while the episode stays where it was until you let go.
 - **Touches**: double-tap a side to skip ten seconds, and each tap after it adds ten more; hold for
   2×; pinch to fill the screen; lock the controls against stray touches. **Speed** from 0.5× to 2×
   carries over to the next episode, and a **sleep timer** pauses after a while or at the end of one.
@@ -258,6 +259,7 @@ kept stream none), and the last two modes save real pages from each site to `.bu
     menus open for a while as it plays (`test7MenusStayOpenWhileItPlays`), and its episode list on a
     season and on a thousand episodes (`test9EpisodesInThePlayer`), and the phone turned at any moment
     (`test10TurningThePhone`: on a regular iPhone too, whose sides measure differently)
+  - every transition in the app one after another, to be filmed (`test11Motion`)
   - a UI tour (Home → a show from Home → Browse → a listing → Schedule → Search → a show → playback → Library → Settings)
     with a screenshot per step, launch-to-feed time measured by the app, and flinging Home and a
     1,100-episode grid.

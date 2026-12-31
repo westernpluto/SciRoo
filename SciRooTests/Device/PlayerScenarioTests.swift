@@ -701,7 +701,8 @@ extension PlayerScenarioTests {
             model.showControls()
             #expect(!model.controlsVisible)
             model.closeEpisodes()
-            #expect(model.controlsVisible && !model.showsEpisodes && model.fillsScreen)
+            #expect(!model.showsEpisodes && model.fillsScreen)
+            #expect(await waitUntil(timeout: .seconds(2)) { model.controlsVisible })
             model.openEpisodes()
             model.seek(to: 60)
             _ = await waitUntil(timeout: .seconds(4)) { abs(model.player.currentTime().seconds - 60) < 2 }
@@ -715,6 +716,20 @@ extension PlayerScenarioTests {
             #expect(!model.showsEpisodes && model.controlsVisible)
             model.openEpisodes() // (the panel has them already)
             #expect(!model.showsEpisodes)
+        }
+
+        /// Closed: your place is saved and it stops at once; its picture stays for as long as the
+        /// player takes to slide away, and no longer.
+        @Test func closing() async throws {
+            let rig = try await Rig()
+            let model = rig.play()
+            try await rig.begun()
+            model.seek(to: 60)
+            _ = await waitUntil(timeout: .seconds(4)) { model.player.currentTime().seconds > 60 }
+            model.teardown(keepingPicture: true)
+            #expect((rig.history.progress(for: rig.anime, episode: rig.episodes[0])?.position ?? 0) >= 59)
+            #expect(model.player.rate == 0 && model.player.currentItem != nil)
+            #expect(await waitUntil(timeout: .seconds(2)) { model.player.currentItem == nil })
         }
 
         /// The card comes over the ending in place of Skip Ending; closed, it stays here.

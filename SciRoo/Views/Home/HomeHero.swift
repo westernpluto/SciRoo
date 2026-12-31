@@ -194,7 +194,8 @@ private struct HeroDots: View {
 /// Continue Watching: the very episode, its still with how much is left on it.
 struct ResumeCard: View {
     let entry: HistoryEntry
-    let width: CGFloat
+    /// Fixed along a row; nil to fill a grid's cell.
+    var width: CGFloat?
     @Environment(HistoryStore.self) private var history
     @State private var guide: EpisodeGuide.Guide?
 
@@ -218,7 +219,7 @@ struct ResumeCard: View {
             } failure: {
                 MonogramArtwork(title: entry.anime.title)
             }
-            .frame(width: width, height: width * 9 / 16)
+            .aspectRatio(16 / 9, contentMode: .fit)
             .overlay(alignment: .bottom) {
                 HStack(spacing: 8) {
                     Image(systemName: "play.fill").font(.system(size: 13, weight: .bold))
