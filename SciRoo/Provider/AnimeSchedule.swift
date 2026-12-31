@@ -90,11 +90,11 @@ nonisolated enum AnimeSchedule {
 
     // MARK: Airing now
 
-    /// The shows airing now (the 150 most popular), kept half an hour.
+    /// The shows airing now (the 150 most popular), kept half an hour (`fresh`: asked for again).
     @concurrent
-    static func airing() async throws -> [Listing] {
+    static func airing(fresh: Bool = false) async throws -> [Listing] {
         let key = "airing"
-        if let kept = cached(key, lifetime: 1800) { return kept.listings }
+        if !fresh, let kept = cached(key, lifetime: 1800) { return kept.listings }
         var all: [Listing] = []
         for page in 1...3 {
             let data = try await ShowInfoProvider.query(
@@ -131,6 +131,13 @@ nonisolated enum AnimeSchedule {
         }
     }
 
+    /// Of a show listed under today: its episode for today is out already (the next one is on
+    /// this weekday a week from now, not later today, however many hours off that is).
+    static func hasAired(_ listing: Listing, now: Date = .now, calendar: Calendar = .current) -> Bool {
+        guard let airing = listing.nextAiring else { return false }
+        return airing > now && !calendar.isDate(airing, inSameDayAs: now)
+    }
+
     nonisolated struct Day: Hashable, Sendable, Identifiable {
         let weekday: Int
         let name: String
@@ -150,11 +157,11 @@ nonisolated enum AnimeSchedule {
     /// A season's anime, most popular first, 50 a page. Kept a week for a season that's over,
     /// six hours for this one and those to come.
     @concurrent
-    static func season(_ season: Season, year: Int, page: Int = 1) async throws -> Page {
+    static func season(_ season: Season, year: Int, page: Int = 1, fresh: Bool = false) async throws -> Page {
         let key = "season-\(season.rawValue)-\(year)-\(page)"
         let current = Season.of(.now)
         let over = year < current.year || (year == current.year && Season.allCases.firstIndex(of: season)! < Season.allCases.firstIndex(of: current.season)!)
-        if let kept = cached(key, lifetime: over ? 7 * 86400 : 6 * 3600) { return kept }
+        if !fresh, let kept = cached(key, lifetime: over ? 7 * 86400 : 6 * 3600) { return kept }
         let data = try await ShowInfoProvider.query(
             "query ($page: Int, $year: Int) { Page(page: $page, perPage: 50) { pageInfo { hasNextPage } media(season: \(season.rawValue), seasonYear: $year, type: ANIME, isAdult: false, sort: POPULARITY_DESC) { \(fields) } } }",
             integers: ["page": page, "year": year])

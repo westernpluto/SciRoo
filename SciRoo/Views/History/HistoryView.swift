@@ -30,7 +30,7 @@ struct HistoryView: View {
             ContentUnavailableView("Nothing Yet", systemImage: "clock.arrow.circlepath",
                                    description: Text("Shows you watch appear here, ready to pick up where you left off."))
         } else {
-            let layout = FoldGridLayout.make(for: geometry, minCellWidth: 112, spacing: 14, margin: 20, maxColumns: 8)
+            let layout = FoldGridLayout.make(for: geometry, minCellWidth: 104, spacing: 14, margin: 20, maxColumns: 8)
             ScrollView {
                 LazyVGrid(columns: layout.columns, alignment: .leading, spacing: 20) {
                     ForEach(history.recent) { entry in

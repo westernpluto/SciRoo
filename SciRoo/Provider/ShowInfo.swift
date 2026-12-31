@@ -367,11 +367,11 @@ nonisolated enum ShowInfoProvider {
                       timeout: TimeInterval = 10, waits: Bool = true) async throws -> Data {
         let blocked = AniListGate.shared.blockedUntil.timeIntervalSinceNow
         if blocked > 0 {
-            guard waits, blocked <= 15 else { throw ProviderError.badResponse("AniList (too many requests)") }
+            guard waits, blocked <= 15 else { throw ProviderError.busy("AniList") }
             try await Task.sleep(for: .seconds(blocked))
         }
         // the minute's last few requests are kept for show pages (their info and seasons)
-        if !waits, AniListGate.shared.reserveReached { throw ProviderError.badResponse("AniList (kept for show pages)") }
+        if !waits, AniListGate.shared.reserveReached { throw ProviderError.busy("AniList") }
         let endpoint = URL(string: "https://graphql.anilist.co")!
         RequestLog.shared.record(endpoint) // counted in request budgets like the sites' requests
         var request = URLRequest(url: endpoint, timeoutInterval: timeout)
@@ -388,7 +388,7 @@ nonisolated enum ShowInfoProvider {
         AniListGate.shared.record(remaining: http?.value(forHTTPHeaderField: "X-RateLimit-Remaining").flatMap { Int($0) })
         if http?.statusCode == 429 {
             AniListGate.shared.block(for: http?.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init) ?? 60)
-            throw ProviderError.badResponse("AniList (too many requests)")
+            throw ProviderError.busy("AniList")
         }
         guard http?.statusCode == 200 else { throw ProviderError.badResponse("AniList") }
         return data

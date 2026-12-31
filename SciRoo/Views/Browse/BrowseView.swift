@@ -41,6 +41,7 @@ private struct CategoryTile: View {
             Image(systemName: category.symbol)
                 .font(.title3)
                 .foregroundStyle(.tint)
+                .frame(height: 24, alignment: .leading) // symbols differ in height: the tiles don't
             Text(category.title)
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)

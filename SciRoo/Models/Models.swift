@@ -328,7 +328,21 @@ nonisolated enum LoadPhase: Equatable, Sendable {
 
 nonisolated extension ProviderError {
     init(_ error: any Error) {
-        self = (error as? ProviderError) ?? .network(error.localizedDescription)
+        if let known = error as? ProviderError {
+            self = known
+            return
+        }
+        switch (error as? URLError)?.code {
+        case .serverCertificateUntrusted?, .serverCertificateHasBadDate?, .serverCertificateNotYetValid?, .serverCertificateHasUnknownRoot?:
+            // not connected to, and rightly: said plainly, without iOS's paragraph
+            let host = (error as? URLError)?.failingURL?.host() ?? "The site"
+            self = .unavailable("\(host)’s security certificate isn’t valid right now, so SciRoo didn’t connect to it.")
+        default:
+            // iOS's messages end in a full stop, and so does ours
+            var message = error.localizedDescription
+            while message.last == "." { message.removeLast() }
+            self = .network(message)
+        }
     }
 }
 

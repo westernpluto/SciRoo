@@ -64,15 +64,10 @@ struct SearchView: View {
         content
             .navigationTitle("Search")
             .searchable(text: $query, prompt: "Anime title")
-            .searchSuggestions {
-                if query.isEmpty {
-                    ForEach(recents, id: \.self) { recent in
-                        Label(recent, systemImage: "clock.arrow.circlepath")
-                            .searchCompletion(recent)
-                    }
-                }
-            }
             .onSubmit(of: .search) { submit(query) }
+            // cleared (or cancelled): back to the recent searches (the page lists them: as
+            // suggestions too, they'd be there twice)
+            .onChange(of: query) { _, text in if text.isEmpty { reset() } }
             .onAppear {
                 if let test = UITesting.searchQuery, submittedQuery.isEmpty {
                     query = test
@@ -93,7 +88,7 @@ struct SearchView: View {
         } else if results.isEmpty, pending.isEmpty, failures.count == sources.count, let first = failures.first {
             ErrorStateView(error: first.error, source: first.source) { submit(submittedQuery) }
         } else {
-            let layout = FoldGridLayout.make(for: geometry, minCellWidth: 112, spacing: 14, margin: 20, maxColumns: 8)
+            let layout = FoldGridLayout.make(for: geometry, minCellWidth: 104, spacing: 14, margin: 20, maxColumns: 8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     status
@@ -225,6 +220,16 @@ struct SearchView: View {
                 }
             }
         }
+    }
+
+    private func reset() {
+        searchTask?.cancel()
+        seriesTask?.cancel()
+        submittedQuery = ""
+        outcomes = [:]
+        results = []
+        hits = []
+        series = nil
     }
 
     private func retry(_ source: Source) {

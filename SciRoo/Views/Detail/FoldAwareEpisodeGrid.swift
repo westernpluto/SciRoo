@@ -92,6 +92,8 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
     var wideArt: URL?
     /// The episodes are the last season's, the next ones on their way: dimmed, not tappable.
     var dimmed = false
+    /// Told when the show's title scrolls up under the navigation bar, and back.
+    var onTitlePassed: (Bool) -> Void = { _ in }
     let header: Header
 
     @Environment(HistoryStore.self) private var history
@@ -105,7 +107,8 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
     private let foldGap: CGFloat = 12
 
     init(anime: Anime, episodes: [Episode], lastWatched: String?, mode: AudioMode = .sub, backdrop: URL? = nil,
-         hero: URL? = nil, wideArt: URL? = nil, dimmed: Bool = false, onPlay: @escaping (Episode) -> Void,
+         hero: URL? = nil, wideArt: URL? = nil, dimmed: Bool = false, onTitlePassed: @escaping (Bool) -> Void = { _ in },
+         onPlay: @escaping (Episode) -> Void,
          @ViewBuilder header: () -> Header) {
         self.anime = anime
         self.episodes = episodes
@@ -115,6 +118,7 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
         self.hero = hero
         self.wideArt = wideArt
         self.dimmed = dimmed
+        self.onTitlePassed = onTitlePassed
         self.onPlay = onPlay
         self.header = header()
     }
@@ -222,6 +226,7 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
                 if let hero {
                     HeroBackdrop(url: hero, height: heroHeight)
                         .padding(.top, -rise) // up under the navigation bar
+                        .ignoresSafeArea(.container, edges: .horizontal) // and under a bar at the side
                 } else if let backdrop {
                     // blurred heavily, so a small decode is plenty
                     RemoteImage(url: backdrop) { Color.clear } failure: { Color.clear }
@@ -232,6 +237,7 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
                     .opacity(0.45)
                     .mask(LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom))
                     .padding(.top, -120) // up under the navigation bar
+                    .ignoresSafeArea(.container, edges: .horizontal)
                     .accessibilityHidden(true)
                 }
             }
@@ -241,11 +247,18 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
         } action: { newValue in
             geometry = newValue
         }
+        // under a hero, the title's at its lower edge; without one, at the top beside the poster
+        .onScrollGeometryChange(for: Bool.self) { [past = hero == nil ? 90 : heroHeight - rise + 20] scroll in
+            scroll.contentOffset.y + scroll.contentInsets.top > past
+        } action: { _, passed in
+            onTitlePassed(passed)
+        }
     }
 }
 
-/// The show's wide art, sharp, across the top of its page: darkened a little under the status
-/// and navigation bars, fading into the page below.
+/// The show's wide art, sharp, across the top of its page: toned down a little under the status
+/// and navigation bars (lighter in light mode, where the clock is black; darker in dark),
+/// fading into the page below.
 struct HeroBackdrop: View {
     let url: URL
     let height: CGFloat
@@ -256,7 +269,10 @@ struct HeroBackdrop: View {
             .frame(maxWidth: .infinity)
             .clipped()
             .overlay(alignment: .top) {
-                LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .top, endPoint: .bottom)
+                LinearGradient(stops: [.init(color: Color(.systemBackground).opacity(0.7), location: 0),
+                                       .init(color: Color(.systemBackground).opacity(0.45), location: 0.4),
+                                       .init(color: Color(.systemBackground).opacity(0), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
                     .frame(height: height * 0.42)
             }
             .mask {

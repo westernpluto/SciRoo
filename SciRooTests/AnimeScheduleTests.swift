@@ -67,4 +67,15 @@ struct AnimeScheduleTests {
         #expect(week[4].listings.map(\.title) == ["Sunday Early", "Sunday Late"])
         #expect(week.flatMap(\.listings).count == 4) // no date, no day; a break, not this week
     }
+
+    /// Just after midnight, a show on at nine tonight hasn't aired, though it's over 20 hours off.
+    @Test func tonightsEpisodeHasNotAiredYet() {
+        func show(_ airing: String) -> AnimeSchedule.Listing {
+            AnimeSchedule.Listing(anilistID: 1, title: "Tonight", nextAiring: Self.date(airing))
+        }
+        let now = Self.date("2026-12-31T00:18:00Z")
+        #expect(!AnimeSchedule.hasAired(show("2026-12-31T21:00:00Z"), now: now, calendar: Self.utc))
+        #expect(!AnimeSchedule.hasAired(show("2026-12-31T00:10:00Z"), now: now, calendar: Self.utc)) // on now
+        #expect(AnimeSchedule.hasAired(show("2027-01-07T00:05:00Z"), now: now, calendar: Self.utc)) // the next is a week off
+    }
 }

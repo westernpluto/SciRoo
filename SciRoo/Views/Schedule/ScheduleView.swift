@@ -9,6 +9,8 @@ struct ScheduleView: View {
     }
 
     @State private var mode: Mode
+    /// Bumped by pulling to refresh.
+    @State private var refreshes = 0
 
     init(mode: Mode = .week) {
         _mode = State(initialValue: mode)
@@ -27,11 +29,15 @@ struct ScheduleView: View {
                 .accessibilityIdentifier("schedule.mode")
 
                 switch mode {
-                case .week: WeekSchedule()
-                case .seasons: SeasonChart()
+                case .week: WeekSchedule(refreshes: refreshes)
+                case .seasons: SeasonChart(refreshes: refreshes)
                 }
             }
             .padding(.vertical, 8)
+        }
+        .refreshable {
+            refreshes += 1
+            try? await Task.sleep(for: .milliseconds(700)) // the spinner stays long enough to be seen
         }
         .navigationTitle("Schedule")
     }
@@ -42,8 +48,15 @@ struct ScheduleView: View {
 /// The shows airing now, a weekday at a time from today, in time order: each with its next
 /// episode and when it airs (or, today, how long until it does).
 private struct WeekSchedule: View {
+    let refreshes: Int
     @State private var listings: [AnimeSchedule.Listing] = []
     @State private var phase: LoadPhase = .idle
+    /// What the listings were loaded for: another day, or a pull to refresh, loads them again.
+    @State private var loadedFor: String?
+    /// The last pull to refresh that's been answered.
+    @State private var refreshed = 0
+    @State private var retries = 0
+    @Environment(\.scenePhase) private var scenePhase
     @State private var day = 0
     @Environment(\.isWideLayout) private var isWide
 
@@ -54,8 +67,8 @@ private struct WeekSchedule: View {
             if listings.isEmpty {
                 switch phase {
                 case .failed(let error):
-                    ContentUnavailableView("No Schedule", systemImage: "calendar.badge.exclamationmark",
-                                           description: Text(error.localizedDescription))
+                    ListErrorView(error: error) { retries += 1 }
+                        .frame(minHeight: 300)
                 case .loaded:
                     ContentUnavailableView("Nothing Airing", systemImage: "calendar",
                                            description: Text("AniList lists nothing airing right now."))
@@ -80,7 +93,11 @@ private struct WeekSchedule: View {
                 .padding(.horizontal, 20)
             }
         }
-        .task { if listings.isEmpty { await load() } }
+        .task(id: "\(refreshes)|\(retries)|\(scenePhase == .active)") {
+            let wanted = "\(Calendar.current.startOfDay(for: .now).timeIntervalSince1970)|\(refreshes)"
+            guard loadedFor != wanted || listings.isEmpty else { return }
+            await load(for: wanted, fresh: refreshes != refreshed)
+        }
     }
 
     /// Today and the six days after it, each with how many shows air then.
@@ -114,10 +131,12 @@ private struct WeekSchedule: View {
         .scrollIndicators(.hidden)
     }
 
-    private func load() async {
+    private func load(for wanted: String, fresh: Bool) async {
         if listings.isEmpty { phase = .loading }
         do {
-            listings = try await AnimeSchedule.airing()
+            listings = try await AnimeSchedule.airing(fresh: fresh)
+            loadedFor = wanted
+            refreshed = refreshes
             phase = .loaded
         } catch is CancellationError {
         } catch {
@@ -133,10 +152,7 @@ private struct ScheduleRow: View {
     let isToday: Bool
 
     /// Today, but its next episode is a week off: today's has aired.
-    private var airedToday: Bool {
-        guard isToday, let airing = listing.nextAiring else { return false }
-        return airing.timeIntervalSinceNow > 20 * 3600
-    }
+    private var airedToday: Bool { isToday && AnimeSchedule.hasAired(listing) }
 
     private var caption: String {
         var parts: [String] = []
@@ -207,6 +223,7 @@ private struct SeasonChart: View {
         }
     }
 
+    let refreshes: Int
     @State private var season: AnimeSchedule.Season
     @State private var year: Int
     @State private var kind: Kind = .all
@@ -215,12 +232,21 @@ private struct SeasonChart: View {
     @State private var hasMore = true
     @State private var phase: LoadPhase = .idle
     @State private var loadingMore = false
+    @State private var moreFailed = false
+    /// Counts the seasons asked for: a page that comes back after another was picked is dropped.
+    @State private var generation = 0
+    @State private var retries = 0
+    @State private var loadedFor: String?
+    /// The last pull to refresh, and whether this season's pages are being asked for again for it.
+    @State private var refreshed = 0
+    @State private var isFresh = false
     @State private var geometry = FoldGeometry()
 
     /// This season, and the one after it (announced shows) at the latest.
     private let latest: (season: AnimeSchedule.Season, year: Int)
 
-    init() {
+    init(refreshes: Int) {
+        self.refreshes = refreshes
         let now = AnimeSchedule.Season.of(.now)
         _season = State(initialValue: now.season)
         _year = State(initialValue: now.year)
@@ -231,7 +257,7 @@ private struct SeasonChart: View {
 
     var body: some View {
         let shown = listings.filter { kind.includes($0.format) }
-        let layout = FoldGridLayout.make(for: geometry, minCellWidth: 112, spacing: 14, margin: 20, maxColumns: 8)
+        let layout = FoldGridLayout.make(for: geometry, minCellWidth: 104, spacing: 14, margin: 20, maxColumns: 8)
         VStack(alignment: .leading, spacing: 16) {
             header
             Picker("Kind", selection: $kind) {
@@ -244,8 +270,8 @@ private struct SeasonChart: View {
             if listings.isEmpty {
                 switch phase {
                 case .failed(let error):
-                    ContentUnavailableView("No Season", systemImage: "calendar.badge.exclamationmark",
-                                           description: Text(error.localizedDescription))
+                    ListErrorView(error: error) { retries += 1 }
+                        .frame(minHeight: 300)
                 case .loaded:
                     ContentUnavailableView("Nothing Listed", systemImage: "calendar",
                                            description: Text("AniList lists nothing for \(season.label) \(String(year))."))
@@ -267,13 +293,37 @@ private struct SeasonChart: View {
                 }
                 .padding(.leading, layout.leadingInset)
                 .padding(.trailing, layout.trailingInset)
-                if loadingMore {
+                if shown.isEmpty, !hasMore {
+                    Text("No \(kind == .movies ? "movies" : "TV shows") in \(season.label) \(String(year)).")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 160)
+                } else if moreFailed {
+                    Button("Load More", systemImage: "arrow.clockwise") { Task { await loadMore() } }
+                        .buttonStyle(.glass)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                } else if loadingMore {
                     ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12)
                 }
             }
         }
+        // a filter that hides everything loaded so far: on to the next page for some
+        .task(id: "\(kind.rawValue)|\(page)|\(loadingMore)") {
+            if !listings.isEmpty, hasMore, !loadingMore, !moreFailed, !listings.contains(where: { kind.includes($0.format) }) {
+                await loadMore()
+            }
+        }
         .onGeometryChange(for: FoldGeometry.self) { FoldGeometry.read($0) } action: { geometry = $0 }
-        .task(id: "\(season.rawValue)-\(year)") { await loadFirst() }
+        .task(id: "\(season.rawValue)-\(year)|\(refreshes)|\(retries)") {
+            // (not each time the screen comes back into view)
+            let wanted = "\(season.rawValue)-\(year)|\(refreshes)"
+            guard loadedFor != wanted || listings.isEmpty else { return }
+            loadedFor = wanted
+            isFresh = refreshes != refreshed
+            refreshed = refreshes
+            await loadFirst()
+        }
     }
 
     /// "‹  Fall 2026 ⌄  ›": the season before and after, or any season from the menu.
@@ -340,21 +390,24 @@ private struct SeasonChart: View {
     }
 
     private func loadFirst() async {
+        generation += 1
         listings = []
         page = 0
         hasMore = true
+        loadingMore = false
         phase = .loading
         await loadMore()
     }
 
     private func loadMore() async {
         guard hasMore, !loadingMore else { return }
-        let asked = (season, year)
+        let asked = generation
         loadingMore = page > 0
-        defer { loadingMore = false }
+        moreFailed = false
+        defer { if asked == generation { loadingMore = false } }
         do {
-            let next = try await AnimeSchedule.season(asked.0, year: asked.1, page: page + 1)
-            guard asked == (season, year) else { return } // another season picked meanwhile
+            let next = try await AnimeSchedule.season(season, year: year, page: page + 1, fresh: isFresh)
+            guard asked == generation else { return } // another season picked meanwhile
             let known = Set(listings.map(\.id))
             listings += next.listings.filter { !known.contains($0.id) }
             page += 1
@@ -362,7 +415,8 @@ private struct SeasonChart: View {
             phase = .loaded
         } catch is CancellationError {
         } catch {
-            if listings.isEmpty { phase = .failed(ProviderError(error)) }
+            guard asked == generation else { return }
+            if listings.isEmpty { phase = .failed(ProviderError(error)) } else { moreFailed = true }
         }
     }
 }

@@ -36,7 +36,6 @@ struct SettingsView: View {
                 Section {
                     Toggle("Show Skip Buttons", isOn: $showSkipButtons)
                     Toggle("Skip Automatically", isOn: $autoSkipIntros)
-                        .disabled(!showSkipButtons)
                 } header: {
                     Text("Openings & Endings")
                 } footer: {
@@ -89,6 +88,7 @@ struct SettingsView: View {
                     Button("Remove All Downloads", systemImage: "trash", role: .destructive) {
                         confirmRemoveDownloads = true
                     }
+                    .tint(.red) // its icon too
                     .disabled(downloads.items.isEmpty)
                 } header: {
                     Text("Downloads")

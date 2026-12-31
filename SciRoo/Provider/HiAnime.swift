@@ -4,6 +4,8 @@ nonisolated enum ProviderError: LocalizedError, Equatable, Sendable {
     case cloudflare, http(Int), network(String), noSources(AudioMode), badResponse(String), notReleased
     /// A source that doesn't have the show or the episode (when switching to it by hand).
     case unavailable(String)
+    /// AniList asked for fewer requests: it answers again within a minute.
+    case busy(String)
 
     var errorDescription: String? {
         switch self {
@@ -11,9 +13,10 @@ nonisolated enum ProviderError: LocalizedError, Equatable, Sendable {
         case .http(let code): "Request failed (HTTP \(code))."
         case .network(let msg): "Connection error: \(msg)."
         case .noSources(let mode): mode == .sub ? "No source has this episode subbed." : "No source has this episode dubbed."
-        case .badResponse(let what): "Unexpected response from \(what). The site may have changed — check ani-cli for an update."
+        case .badResponse(let what): "Unexpected response from \(what). The site may have changed."
         case .notReleased: "This episode isn't available yet."
         case .unavailable(let message): message
+        case .busy(let what): "\(what) is getting a lot of requests. This loads by itself in under a minute."
         }
     }
 }

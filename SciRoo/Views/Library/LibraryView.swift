@@ -70,7 +70,7 @@ struct DownloadsView: View {
                                         .frame(width: 30, height: 45)
                                     Text(show.anime.title)
                                         .font(.headline)
-                                        .foregroundStyle(.primary)
+                                        .foregroundStyle(Color.primary) // (`.primary` is a header's own grey here)
                                         .lineLimit(1)
                                     Spacer(minLength: 0)
                                 }

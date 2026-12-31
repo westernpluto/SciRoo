@@ -13,7 +13,8 @@ struct CategoryGridView: View {
     @State private var page = 0
     @State private var lastPage = 1
     @State private var phase: LoadPhase = .idle
-    @State private var loadingMore = false
+    /// The filter a next page is on its way for.
+    @State private var loadingMore: Discover.Kind?
     @State private var moreFailed = false
     @State private var geometry = FoldGeometry()
 
@@ -58,11 +59,8 @@ struct CategoryGridView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         } else {
-            let layout = FoldGridLayout.make(for: geometry, minCellWidth: 112, spacing: 14, margin: 20, maxColumns: 8)
-            // each series once (see SeriesFolding), opening the season you've been watching
-            let art = SeriesPosterStore.shared
-            let watched = Dictionary(history.entries.map { (art.seriesKey(for: $0.anime), $0.anime) }, uniquingKeysWith: { first, _ in first })
-            let shown = SeriesFolding.fold(items, series: art.seriesKey(for:)) { key, anime in watched[key] ?? anime }
+            let layout = FoldGridLayout.make(for: geometry, minCellWidth: 104, spacing: 14, margin: 20, maxColumns: 8)
+            let shown = folded
             ScrollView {
                 LazyVGrid(columns: layout.columns, alignment: .leading, spacing: 20) {
                     ForEach(shown) { item in
@@ -101,6 +99,13 @@ struct CategoryGridView: View {
         }
     }
 
+    /// Each series once (see SeriesFolding), opening the season you've been watching.
+    private var folded: [BrowseItem] {
+        let art = SeriesPosterStore.shared
+        let watched = Dictionary(history.entries.map { (art.seriesKey(for: $0.anime), $0.anime) }, uniquingKeysWith: { first, _ in first })
+        return SeriesFolding.fold(items, series: art.seriesKey(for:)) { key, anime in watched[key] ?? anime }
+    }
+
     /// The first page: for another filter, in place of what's shown; pulled to refresh, over it.
     private func loadFirstPage(fresh: Bool = false) async {
         let asked = kind
@@ -126,19 +131,27 @@ struct CategoryGridView: View {
         }
     }
 
+    /// The next page; and the one after, while a page only has more seasons of series already
+    /// shown (the last poster stays the last, so scrolling wouldn't ask again).
     private func loadNextPage() async {
-        guard !loadingMore, page < lastPage, !items.isEmpty else { return }
+        guard loadingMore != kind, page < lastPage, !items.isEmpty else { return }
         let asked = kind
-        loadingMore = true
-        defer { loadingMore = false }
+        loadingMore = asked
+        defer { if loadingMore == asked { loadingMore = nil } }
+        let last = folded.last?.id
         do {
-            let next = try await Discover.page(category, kind: asked, page: page + 1)
-            guard asked == kind else { return }
-            let known = Set(items.map(\.id))
-            items += next.items.filter { !known.contains($0.id) }
-            page = next.page
-            lastPage = max(next.lastPage, next.page)
-            moreFailed = false
+            for _ in 0..<4 where page < lastPage {
+                let next = try await Discover.page(category, kind: asked, page: page + 1)
+                guard asked == kind, loadedKind == asked, next.page == page + 1 else { return } // or refreshed meanwhile
+                let known = Set(items.map(\.id))
+                items += next.items.filter { !known.contains($0.id) }
+                page = next.page
+                lastPage = max(next.lastPage, next.page)
+                moreFailed = false
+                if folded.last?.id != last { return }
+            }
+            // still nothing new: the button carries on from here
+            moreFailed = page < lastPage
         } catch is CancellationError {
             // left the screen
         } catch {

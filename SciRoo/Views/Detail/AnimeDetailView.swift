@@ -55,6 +55,8 @@ struct ShowPage: View {
     @State private var switching = false
     /// Waited long enough for the season's AniList cover: show what there is.
     @State private var coverWaited = false
+    /// The page's own title has scrolled away: the navigation bar takes it up.
+    @State private var titlePassed = false
     /// The season being looked up on the sources, and one none of them has.
     @State private var opening: Int?
     @State private var missing: ShowInfo.Entry?
@@ -221,6 +223,15 @@ struct ShowPage: View {
             }
     }
 
+    /// The bar's title: once the page's own is out of sight, or when there's no page (an error).
+    private var showsBarTitle: Bool {
+        if titlePassed { return true }
+        switch (loadingEpisodes, phase) {
+        case (true, .failed), (true, .loaded): return true
+        default: return false
+        }
+    }
+
     /// The page, its header there at once (what's known of the show) and the episodes below
     /// as they come; a source error or an empty list in its place when there's nothing else.
     @ViewBuilder
@@ -234,7 +245,7 @@ struct ShowPage: View {
         default:
             FoldAwareEpisodeGrid(anime: show, episodes: isFeature ? [] : orderedEpisodes, lastWatched: entry?.lastEpisode,
                                  mode: mode, backdrop: info?.banner ?? seasonCover ?? carried?.banner,
-                                 hero: art?.fanart, wideArt: wideArt, dimmed: switching, onPlay: play) {
+                                 hero: art?.fanart, wideArt: wideArt, dimmed: switching, onTitlePassed: { titlePassed = $0 }, onPlay: play) {
                 header
             }
             .refreshable { await load(fresh: true) }
@@ -529,6 +540,17 @@ struct ShowPage: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        // the title once the page's own has scrolled away: not twice, nor over the art, where it
+        // can't be read
+        ToolbarItem(placement: .principal) {
+            Text(anime.title)
+                .font(.headline)
+                .lineLimit(1)
+                .opacity(showsBarTitle ? 1 : 0)
+                .animation(.easeInOut(duration: 0.2), value: showsBarTitle)
+                .accessibilityHidden(!showsBarTitle)
+        }
+
         // Play is pinned so it never overflows, with an icon so it can sit in iPhone Duo's
         // vertical bar on the outer display; everything else is in the overflow menu.
         ToolbarItem(placement: .topBarPinnedTrailing) {

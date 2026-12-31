@@ -70,17 +70,33 @@ struct GenreTags: View {
 struct SynopsisText: View {
     let text: String
     @State private var expanded = false
+    /// The text's height in four lines, and in as many as it takes.
+    @State private var shortHeight: CGFloat = 0
+    @State private var fullHeight: CGFloat = 0
 
-    private var isLong: Bool { text.count > 220 || text.contains("\n") }
+    /// There's more than the four lines show, at this width and text size.
+    private var isLong: Bool { fullHeight > shortHeight + 1 }
+
+    private var words: some View {
+        Text(text)
+            .font(.callout)
+            .fixedSize(horizontal: false, vertical: true)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(text)
-                .font(.callout)
+            words
                 .foregroundStyle(.secondary)
                 .lineLimit(expanded ? nil : 4)
-                .fixedSize(horizontal: false, vertical: true)
                 .animation(.smooth, value: expanded)
+                .background(alignment: .top) {
+                    ZStack(alignment: .top) {
+                        words.lineLimit(4).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shortHeight = $0 }
+                        words.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                    }
+                    .hidden()
+                    .accessibilityHidden(true)
+                }
             if isLong {
                 Button(expanded ? "Less" : "More") { expanded.toggle() }
                     .font(.callout.weight(.semibold))

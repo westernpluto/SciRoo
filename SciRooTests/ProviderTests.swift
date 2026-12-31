@@ -273,3 +273,21 @@ struct HistoryStoreTests {
         #expect(reloaded.progress(for: anime, episode: episode) == nil)
     }
 }
+
+@Suite("What went wrong, said plainly")
+struct ProviderErrorTests {
+    @Test func oneFullStop() {
+        let error = ProviderError(URLError(.timedOut, userInfo: [NSLocalizedDescriptionKey: "The request timed out."]))
+        #expect(error.localizedDescription == "Connection error: The request timed out.")
+    }
+
+    @Test func anInvalidCertificateIsNamed() {
+        let error = ProviderError(URLError(.serverCertificateUntrusted, userInfo: [NSURLErrorFailingURLErrorKey: URL(string: "https://site.example/x")!]))
+        #expect(error.localizedDescription.hasPrefix("site.example’s security certificate isn’t valid"))
+    }
+
+    /// AniList asking to slow down isn't AniList having changed.
+    @Test func busyIsNotBroken() {
+        #expect(!ProviderError.busy("AniList").localizedDescription.contains("changed"))
+    }
+}

@@ -231,14 +231,20 @@ struct SectionTitle: View {
     }
 }
 
-/// A list that didn't load (AniList's lists: no site to verify in a browser), and a retry.
+/// A list that didn't load (AniList's lists: no site to verify in a browser), and a retry; when
+/// AniList has only asked to slow down, it's tried again by itself once it allows.
 struct ListErrorView: View {
     let error: ProviderError
     var retry: () -> Void
 
+    private var isBusy: Bool {
+        if case .busy = error { return true }
+        return false
+    }
+
     var body: some View {
         ContentUnavailableView {
-            Label("Couldn’t Load", systemImage: "exclamationmark.triangle")
+            Label(isBusy ? "One Moment" : "Couldn’t Load", systemImage: isBusy ? "hourglass" : "exclamationmark.triangle")
         } description: {
             Text(error.localizedDescription)
         } actions: {
@@ -246,6 +252,12 @@ struct ListErrorView: View {
                 .buttonStyle(.glass)
         }
         .accessibilityIdentifier("error.state")
+        .task {
+            guard isBusy else { return }
+            let wait = max(AniListGate.shared.blockedUntil.timeIntervalSinceNow, 1) + 1
+            guard (try? await Task.sleep(for: .seconds(wait))) != nil else { return }
+            retry()
+        }
     }
 }
 
