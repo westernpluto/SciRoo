@@ -35,8 +35,14 @@ The source lists two apps:
   Movies) and its genres, each a coloured tile with a show from it (all their covers come in one
   request a day), opening poster grids that keep loading as you scroll, each narrowed to TV or
   movies from the toolbar.
-- **Downloads** for watching offline: long-press an episode (or ⋯ → Download Next 5, or the
-  player's ⚙ menu). They run one at a time, in the order asked for; Library → Downloads lists
+- **Schedule**: what airs next and how long until it does, the week as a calendar has it, and each
+  day's shows with their times; and any season's anime back to 1990. **Settings** are behind the
+  gear in the same corner of every tab.
+- **A show's page** has its episodes straight under its synopsis, and its other seasons, movies and
+  specials a tap away beside them. What isn't in yet keeps its place in grey: nothing moves as it
+  comes.
+- **Downloads** for watching offline: the arrow by a show's episodes, a long press on one, or the
+  player's ⋯ menu. They run one at a time, in the order asked for; Library → Downloads lists
   them by show with their size, speed and time left, and pauses, resumes or retries them.
   - HLS streams go through SciRoo's own downloader (`HLSDownloader`), not AVFoundation's,
     which asked for as many segments at once as it liked and gave up at the first "HTTP 429:
@@ -179,7 +185,7 @@ SciRoo/
   Networking/   SafariHTTPClient (URLSession), site addresses, Cloudflare challenge sheet
   Stores/       HistoryStore (history + resume positions), DownloadStore, BrowseStore, preferences
   Views/        Home, Browse, Search, History, Detail (fold-aware grid), Player
-                (ArrangementView), Schedule, Library (with Settings behind its gear)
+                (ArrangementView), Schedule, Library, Settings
 SciRooTests/    Swift Testing suites for the scrapers, listings, combining sources, HLS, WebVTT,
                 AniSkip and history; Live/ holds the end-to-end suites (see Testing)
 SciRooUITests/  the UI tour, launch and scroll performance
