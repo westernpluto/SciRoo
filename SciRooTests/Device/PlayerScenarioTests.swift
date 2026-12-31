@@ -662,6 +662,30 @@ extension PlayerScenarioTests {
             #expect(await waitUntil(timeout: .seconds(12)) { rig.isPlaying("2") && model.player.rate == 1.5 }, "\(rig.state)")
         }
 
+        /// The controls stay up under an open menu, whatever goes on, and hide again after; a menu
+        /// that never says it closed doesn't leave the player deaf.
+        @Test func menusHoldTheControls() async throws {
+            let rig = try await Rig()
+            let model = rig.play()
+            defer { model.teardown() }
+            model.setControlsOverlaid(true)
+            try await rig.begun()
+            model.showControls()
+            model.menuOpened(true)
+            #expect(model.isMenuUp)
+            model.seek(to: 40)
+            try await Task.sleep(for: .seconds(5))
+            #expect(model.controlsVisible && model.isMenuUp)
+            model.menuOpened(false)
+            #expect(await waitUntil(timeout: .seconds(2)) { !model.isMenuUp })
+            #expect(await waitUntil(timeout: .seconds(6)) { !model.controlsVisible })
+            model.showControls()
+            model.menuOpened(true)
+            model.menusClosed()
+            #expect(await waitUntil(timeout: .seconds(2)) { !model.isMenuUp })
+            #expect(await waitUntil(timeout: .seconds(6)) { !model.controlsVisible })
+        }
+
         /// The card comes over the ending in place of Skip Ending; closed, it stays here.
         @Test func upNextCard() async throws {
             let rig = try await Rig()

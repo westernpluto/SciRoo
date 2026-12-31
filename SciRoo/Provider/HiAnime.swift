@@ -11,7 +11,7 @@ nonisolated enum ProviderError: LocalizedError, Equatable, Sendable {
         switch self {
         case .cloudflare: "Blocked by Cloudflare. Verify in the browser, or try again later or on another network."
         case .http(let code): "Request failed (HTTP \(code))."
-        case .network(let msg): "Connection error: \(msg)."
+        case .network(let msg): "Connection error: \(msg.hasSuffix(".") || msg.hasSuffix("…") ? msg : msg + ".")"
         case .noSources(let mode): mode == .sub ? "No source has this episode subbed." : "No source has this episode dubbed."
         case .badResponse(let what): "Unexpected response from \(what). The site may have changed."
         case .notReleased: "This episode isn't available yet."

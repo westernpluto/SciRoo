@@ -29,7 +29,7 @@ struct PlayerControlsView: View {
         }
         .overlay {
             // iOS hands the touch that closes a menu on to what's under it: here it goes no further
-            if model.isMenuUp { Color.clear.contentShape(.rect).onTapGesture {}.ignoresSafeArea().accessibilityHidden(true) }
+            if model.isMenuUp { Color.clear.contentShape(.rect).onTapGesture { model.menusClosed() }.ignoresSafeArea().accessibilityHidden(true) }
         }
         .onChange(of: zIndex, initial: true) { _, newValue in
             model.setControlsOverlaid(newValue != 0)
@@ -45,42 +45,35 @@ private struct OverlayControls: View {
     let model: PlayerModel
     let close: () -> Void
     @State private var frame = ScreenFrame()
+    /// Where the buttons along the top go (kept here: they come and go).
+    @State private var bar = EdgeInsets(top: 24, leading: 24, bottom: 0, trailing: 24)
 
     private var isShown: Bool { model.controlsVisible && !model.isLocked }
 
     var body: some View {
         ZStack {
             PictureTouches(model: model)
-            CenterControls(model: model, width: frame.size.width)
-                .modifier(ComesAndGoes(isShown: isShown && !model.isFailed, scale: 0.95))
-            TopControls(model: model, close: close)
-                .modifier(ComesAndGoes(isShown: isShown || model.isFailed, from: -8))
-            BottomControls(model: model, insets: frame.insets)
-                .modifier(ComesAndGoes(isShown: isShown && !model.isFailed, from: 8))
+            if isShown, !model.isFailed {
+                CenterControls(model: model, width: frame.size.width)
+                    .transition(.opacity.combined(with: .scale(scale: 0.95)))
+                BottomControls(model: model, insets: frame.insets)
+                    .transition(.opacity.combined(with: .offset(y: 8)))
+            }
+            if isShown || model.isFailed {
+                TopControls(model: model, insets: bar, close: close)
+                    .transition(.opacity.combined(with: .offset(y: -8)))
+            }
             ContextualActions(model: model, frame: frame, isRaised: isShown)
-            PlayerMessages(model: model, isLowered: isShown)
+            PlayerMessages(model: model, top: frame.insets.top, isLowered: isShown)
             if model.isLocked { UnlockPrompt(model: model, insets: frame.insets) }
             PlayerFailure(model: model)
         }
-        .onGeometryChange(for: ScreenFrame.self) { ScreenFrame($0) } action: { frame = $0 }
+        // the whole screen, once and for all of them: each part doing it for itself was laid out
+        // afresh as it left, and drifted as it faded
+        .background { TopBarRegion { bar = $0 }.allowsHitTesting(false) } // (it's the whole screen's size)
+        .ignoresSafeArea()
+        .background { Color.clear.onGeometryChange(for: ScreenFrame.self) { ScreenFrame($0) } action: { frame = $0 } }
         .onDisappear { model.isLocked = false } // folded: the panel has no lock
-    }
-}
-
-/// Controls stay where they are and are only seen or not: put in and taken out, they'd be laid
-/// out afresh each time and drift as they faded.
-private struct ComesAndGoes: ViewModifier {
-    let isShown: Bool
-    var from: CGFloat = 0
-    var scale: CGFloat = 1
-
-    func body(content: Content) -> some View {
-        content
-            .scaleEffect(isShown ? 1 : scale)
-            .offset(y: isShown ? 0 : from)
-            .opacity(isShown ? 1 : 0)
-            .allowsHitTesting(isShown)
-            .accessibilityHidden(!isShown)
     }
 }
 
@@ -102,8 +95,8 @@ nonisolated struct ScreenFrame: Equatable, Sendable {
 /// Close, then AirPlay and Picture in Picture together, level with the clock where it leaves room.
 private struct TopControls: View {
     let model: PlayerModel
+    let insets: EdgeInsets
     let close: () -> Void
-    @State private var insets = EdgeInsets(top: 24, leading: 24, bottom: 0, trailing: 24)
 
     var body: some View {
         HStack(spacing: PlayerMetrics.gap) {
@@ -114,8 +107,6 @@ private struct TopControls: View {
         .opacity(model.isScrubbing ? 0 : 1)
         .padding(insets)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background { TopBarRegion { insets = $0 }.allowsHitTesting(false) } // (it's the whole screen's size)
-        .ignoresSafeArea()
         .animation(.easeInOut(duration: 0.15), value: model.isScrubbing)
     }
 }
@@ -136,9 +127,18 @@ private struct TopBarRegion: UIViewRepresentable {
     final class Reader: UIView {
         var onChange: (@MainActor (EdgeInsets) -> Void)?
         private var last: EdgeInsets?
+        /// The size it was measured at with the clock showing.
+        private var measured: CGSize?
 
         override func layoutSubviews() {
             super.layoutSubviews()
+            // the clock hides along with the controls, and without it the place would be another:
+            // they'd jump there on their way out
+            if window?.windowScene?.statusBarManager?.isStatusBarHidden == true {
+                if measured == bounds.size { return }
+            } else {
+                measured = bounds.size
+            }
             let region = edgeInsets(for: .bar(onEdge: UIRectEdge.top, extent: PlayerMetrics.button))
             let insets = EdgeInsets(top: max(region.top, 20), leading: max(region.left, PlayerMetrics.margin), bottom: 0,
                                     trailing: max(region.right, PlayerMetrics.margin))
@@ -168,7 +168,6 @@ private struct BottomControls: View {
         .padding(.trailing, insets.trailing)
         .padding(.bottom, insets.bottom)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        .ignoresSafeArea()
         .animation(.easeInOut(duration: 0.15), value: model.isScrubbing)
     }
 }
@@ -182,7 +181,6 @@ private struct CenterControls: View {
         TransportControls(model: model, size: width >= 600 ? .large : .regular)
             .opacity(model.isScrubbing ? 0 : 1)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .ignoresSafeArea()
             .animation(.easeInOut(duration: 0.15), value: model.isScrubbing)
     }
 }
@@ -211,7 +209,6 @@ private struct ContextualActions: View {
         .padding(.top, frame.insets.top)
         .padding(.bottom, isRaised ? model.coveredBottom + PlayerMetrics.gap : frame.insets.bottom)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: goesOnTop ? .topTrailing : .bottomTrailing)
-        .ignoresSafeArea()
         .animation(.smooth(duration: 0.35), value: model.activeSkip)
         .animation(.smooth(duration: 0.35), value: model.showsUpNext)
     }
@@ -220,6 +217,7 @@ private struct ContextualActions: View {
 /// A word on what just happened, or that it's playing at twice the speed.
 private struct PlayerMessages: View {
     let model: PlayerModel
+    let top: CGFloat
     /// Under the buttons along the top.
     let isLowered: Bool
 
@@ -232,7 +230,7 @@ private struct PlayerMessages: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.top, isLowered ? PlayerMetrics.button + PlayerMetrics.gap : PlayerMetrics.gap)
+        .padding(.top, top + (isLowered ? PlayerMetrics.button + PlayerMetrics.gap : 0))
         .padding(.horizontal, PlayerMetrics.margin)
         .allowsHitTesting(false)
         .animation(.smooth(duration: 0.3), value: model.toast)
@@ -275,7 +273,6 @@ private struct UnlockPrompt: View {
         }
         .padding(.bottom, insets.bottom)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        .ignoresSafeArea()
         .animation(.smooth(duration: 0.25), value: model.showsUnlock)
     }
 }
@@ -288,7 +285,6 @@ private struct PlayerFailure: View {
             PlayerErrorCard(model: model, error: error)
                 .padding(PlayerMetrics.margin)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .ignoresSafeArea()
                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
         }
     }
@@ -712,7 +708,7 @@ private struct PlayerErrorCard: View {
     var body: some View {
         VStack(spacing: 16) {
             VStack(spacing: 8) {
-                Image(systemName: error == .cloudflare ? "checkmark.shield" : "play.slash")
+                Image(systemName: error == .cloudflare ? "checkmark.shield" : "exclamationmark.triangle")
                     .font(.system(size: 34, weight: .medium))
                     .foregroundStyle(.white.opacity(0.9))
                     .padding(.bottom, 4)

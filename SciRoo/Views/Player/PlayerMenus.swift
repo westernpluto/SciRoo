@@ -220,11 +220,14 @@ struct AirPlayButton: View {
     @State private var picker = Picker()
 
     var body: some View {
-        Button { picker.open() } label: {
+        Button {
+            model.holdControls() // iOS's list hangs from this button
+            picker.open()
+        } label: {
             Label("AirPlay", systemImage: "airplay.video")
                 .foregroundStyle(model.isAirPlaying ? AnyShapeStyle(.tint) : AnyShapeStyle(.white))
         }
-        .background { PickerHost(picker: picker, onOpen: { model.menuOpened($0) }).opacity(0.02).allowsHitTesting(false).accessibilityHidden(true) }
+        .background { PickerHost(picker: picker).opacity(0.02).allowsHitTesting(false).accessibilityHidden(true) }
     }
 
     @MainActor
@@ -236,25 +239,16 @@ struct AirPlayButton: View {
         }
     }
 
+    /// (it says when it opens but not always when it closes, so nothing waits on it)
     private struct PickerHost: UIViewRepresentable {
         let picker: Picker
-        let onOpen: @MainActor (Bool) -> Void
-
-        func makeCoordinator() -> Delegate { Delegate() }
 
         func makeUIView(context: Context) -> AVRoutePickerView {
             picker.view.prioritizesVideoDevices = true
             picker.view.accessibilityElementsHidden = true // the button's the one to find
-            picker.view.delegate = context.coordinator
             return picker.view
         }
 
-        func updateUIView(_ view: AVRoutePickerView, context: Context) { context.coordinator.onOpen = onOpen }
-    }
-
-    final class Delegate: NSObject, AVRoutePickerViewDelegate {
-        var onOpen: (@MainActor (Bool) -> Void)?
-        func routePickerViewWillBeginPresentingRoutes(_ routePickerView: AVRoutePickerView) { onOpen?(true) }
-        func routePickerViewDidEndPresentingRoutes(_ routePickerView: AVRoutePickerView) { onOpen?(false) }
+        func updateUIView(_ view: AVRoutePickerView, context: Context) {}
     }
 }

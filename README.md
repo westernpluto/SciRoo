@@ -91,6 +91,10 @@ The source lists two apps:
 - **Quality** picker (adaptive, 1080p, 720p, and so on), **subtitles** with an adjustable size,
   **AniSkip** "Skip Opening/Ending" buttons with optional auto-skip, **Picture in Picture**, AirPlay,
   and lock-screen controls with the episode's still.
+- **The player looks and feels like iOS's own**: its sizes, spacing and glass, level with the clock,
+  play in the middle of the picture. Its menus are system menus made as they open (`PlayerMenus`):
+  nothing that happens to the episode redraws one, and the controls stay up under it. While an
+  episode loads, its still is where the picture will be, and dissolves into it.
 - **The time line** shows what's loaded and where the opening and ending are; drag it and the
   picture there shows above your finger, while the episode stays where it was until you let go.
 - **Touches**: double-tap a side to skip ten seconds, and each tap after it adds ten more; hold for
@@ -244,6 +248,8 @@ kept stream none), and the last two modes save real pages from each site to `.bu
     full-size pages;
   - layout snapshots of every main screen folded, unfolded and unfolded in landscape (plus
     dark mode and large text), since the simulator can't unfold;
+  - every state of the player on a real episode, a picture of each (`test8PlayerGallery`), and its
+    menus open for a while as it plays (`test7MenusStayOpenWhileItPlays`)
   - a UI tour (Home → a show from Home → Browse → a listing → Schedule → Search → a show → playback → Library → Settings)
     with a screenshot per step, launch-to-feed time measured by the app, and flinging Home and a
     1,100-episode grid.

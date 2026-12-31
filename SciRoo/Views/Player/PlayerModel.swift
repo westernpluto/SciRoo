@@ -1511,6 +1511,12 @@ final class PlayerModel {
         }
     }
 
+    /// A touch reached the player with a menu supposedly up: whatever was open has gone.
+    func menusClosed() {
+        openMenus = 0
+        menuOpened(false)
+    }
+
     func lock() {
         isLocked = true
         controlsVisible = false
@@ -1533,11 +1539,14 @@ final class PlayerModel {
         }
     }
 
-    private func scheduleAutoHide() {
+    /// The controls up for longer than usual, whether or not we hear that they're done with.
+    func holdControls() { scheduleAutoHide(after: 20) }
+
+    private func scheduleAutoHide(after seconds: Double = 4) {
         hideTask?.cancel()
         guard controlsOverlaid, controlsVisible, openMenus == 0, !UITesting.holdsControls else { return }
         hideTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(4))
+            try? await Task.sleep(for: .seconds(seconds))
             guard let self, !Task.isCancelled, self.isPlaying, !self.isScrubbing, self.controlsOverlaid, self.openMenus == 0 else { return }
             self.controlsVisible = false
         }

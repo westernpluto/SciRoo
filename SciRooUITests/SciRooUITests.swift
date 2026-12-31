@@ -493,7 +493,7 @@ final class SciRooUITests: XCTestCase {
         if unlock.waitForExistence(timeout: 3) { unlock.tap(); pause(0.8) } else { tour.problem("No way to unlock") }
 
         controls()
-        jump(to: 0.985)
+        jump(to: 0.97)
         tour.shot("player 12 up next")
         jump(to: 0.4)
         tour.finish()

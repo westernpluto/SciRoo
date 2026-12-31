@@ -227,7 +227,7 @@ struct SeekBurst: Equatable {
     var seconds: Int
 }
 
-/// Over the side tapped: a soft light from that edge, arrows, and the seconds adding up.
+/// Over the side tapped: a soft shade from that edge, arrows, and the seconds adding up.
 struct SeekBurstView: View {
     let burst: SeekBurst
     let width: CGFloat
@@ -248,7 +248,7 @@ struct SeekBurstView: View {
         .background {
             // the edge of a big circle, as a ripple from the side would be
             Ellipse()
-                .fill(.white.opacity(0.14))
+                .fill(.black.opacity(0.34)) // (dark: the words are white, and so is many a scene)
                 .frame(width: width * 2)
                 .scaleEffect(y: 1.35)
                 .offset(x: burst.isForward ? width / 2 : -width / 2)
