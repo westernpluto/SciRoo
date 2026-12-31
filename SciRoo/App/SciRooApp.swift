@@ -32,6 +32,8 @@ struct SciRooApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { history.saveNow() }
+            // iOS closes a suspended app's sockets: the phone's own server is up before it's needed
+            if phase == .active { Task { await LocalStreamServer.shared.checkUp() } }
         }
 
         // iPhone Duo can show two windows side by side on the inner display

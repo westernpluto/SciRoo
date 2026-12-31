@@ -19,7 +19,12 @@ nonisolated final class LocalStreamServer: @unchecked Sendable {
     /// Which listener is current (one that fails is replaced on the next request).
     private var generation = 0
     private var port: UInt16?
+    /// The port it last had: started again, it asks for the same, so addresses already handed to
+    /// a player still work.
+    private var lastPort: UInt16?
     private var waiting: [CheckedContinuation<UInt16?, Never>] = []
+    /// One look at a time, however many ask (the app and its player both do).
+    private var checking: Task<Bool, Never>?
     /// The headers each passed-on stream's host wants, by token (one per set of headers).
     private var tokens: [String: String] = [:]
     private var tokenHeaders: [String: [String: String]] = [:]
@@ -82,9 +87,52 @@ nonisolated final class LocalStreamServer: @unchecked Sendable {
         }
     }
 
+    /// Goes up each time it's started again: what was opened on an earlier run has lost it.
+    var run: Int { lock.withLock { generation } }
+
+    /// Whether an address is this server's (as it is now, or as it was).
+    func serves(_ url: URL) -> Bool {
+        guard url.host() == "127.0.0.1", let asked = url.port else { return false }
+        return lock.withLock { [port, lastPort].contains(UInt16(asked)) }
+    }
+
+    /// After the app's been away: whether it still answers (iOS closes a suspended app's
+    /// sockets, without always saying so). When it doesn't, it's started again; false: whatever
+    /// was playing from it has to be opened again.
+    @discardableResult
+    func checkUp() async -> Bool {
+        let check = lock.withLock { () -> Task<Bool, Never> in
+            if let checking { return checking }
+            let task = Task { await self.look() }
+            checking = task
+            return task
+        }
+        let answers = await check.value
+        lock.withLock { if checking == check { checking = nil } }
+        return answers
+    }
+
+    private func look() async -> Bool {
+        guard lock.withLock({ lastPort != nil }) else { return true } // never needed so far
+        if let port = readyPort, let url = URL(string: "http://127.0.0.1:\(port)/ping") {
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 1)
+            request.setValue("close", forHTTPHeaderField: "Connection")
+            if let answer = try? await URLSession.shared.data(for: request), (answer.1 as? HTTPURLResponse)?.statusCode == 200 { return true }
+        }
+        let dead = lock.withLock { () -> NWListener? in
+            defer { listener = nil; port = nil; generation += 1 }
+            return listener
+        }
+        dead?.cancel()
+        try? await Task.sleep(for: .milliseconds(50)) // its port's free again
+        _ = await start()
+        return false
+    }
+
     private func listen() {
         let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        let last = lock.withLock { lastPort }
+        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: last.flatMap(NWEndpoint.Port.init(rawValue:)) ?? .any)
         parameters.allowLocalEndpointReuse = true
         guard let listener = try? NWListener(using: parameters) else {
             finishStarting(nil)
@@ -110,13 +158,19 @@ nonisolated final class LocalStreamServer: @unchecked Sendable {
             finishStarting(lock.withLock { generation == current ? listener?.port?.rawValue : nil })
         case .failed, .cancelled:
             // started again on the next request (iOS may close it while SciRoo's in the background)
+            // (one that's been replaced has nothing to say about the one that's starting)
+            guard lock.withLock({ generation == current }) else { return }
             let failed = lock.withLock { () -> NWListener? in
-                guard generation == current else { return nil }
                 defer { listener = nil; port = nil }
                 return listener
             }
             failed?.cancel()
-            finishStarting(nil)
+            // the port it had before is someone else's now: any other
+            let retries = failed != nil && lock.withLock { () -> Bool in
+                defer { lastPort = nil }
+                return lastPort != nil && isStarting
+            }
+            if retries { listen() } else { finishStarting(nil) }
         default:
             break
         }
@@ -124,13 +178,20 @@ nonisolated final class LocalStreamServer: @unchecked Sendable {
 
     private func finishStarting(_ port: UInt16?) {
         let continuations = lock.withLock {
-            if let port { self.port = port }
+            if let port { (self.port, lastPort) = (port, port) }
             isStarting = false
             defer { waiting = [] }
             return waiting
         }
         for continuation in continuations { continuation.resume(returning: port) }
     }
+
+    #if DEBUG
+    /// Its socket closed under it, as iOS does to a suspended app, without a word.
+    func closeForTesting() {
+        lock.withLock { listener }?.newConnectionHandler = { $0.cancel() }
+    }
+    #endif
 
     // MARK: Requests
 
@@ -160,6 +221,7 @@ nonisolated final class LocalStreamServer: @unchecked Sendable {
         guard let request = LocalHTTP.request(head) else { return reply(connection, status: 400) }
         guard request.method == "GET" || request.method == "HEAD" else { return reply(connection, status: 405) }
         guard let path = LocalHTTP.safePath(request.path) else { return reply(connection, status: 404) }
+        if path == "ping" { return reply(connection, status: 200) }
         if path.hasPrefix("p/") { return passOn(request, path: path, on: connection) }
         let file = DownloadPaths.folder.appending(path: path)
         // transport stream segments: as AVPlayer should have them, whenever they were saved

@@ -2,6 +2,7 @@ import AVFoundation
 import AVKit
 import Combine
 import MediaPlayer
+import Network
 import Observation
 
 /// Owns the AVPlayer for one player screen: resolves streams, tracks progress for history,
@@ -12,7 +13,8 @@ final class PlayerModel {
         case idle, loading, playing, failed(ProviderError)
     }
 
-    let player = AVPlayer()
+    /// (Made again if iOS's media services restart: the old one never plays after that.)
+    private(set) var player = AVPlayer()
 
     private(set) var request: PlayerRequest
     private(set) var index: Int
@@ -88,6 +90,7 @@ final class PlayerModel {
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var itemObservers: Set<AnyCancellable> = []
     @ObservationIgnored private var playerObservers: Set<AnyCancellable> = []
+    @ObservationIgnored private var controlObservers: Set<AnyCancellable> = []
     @ObservationIgnored private var pendingSeek: Double?
     @ObservationIgnored private var lastSavedTime: Double = 0
     /// The saved place this episode resumed at. Nothing earlier is saved over it unless you went
@@ -103,7 +106,24 @@ final class PlayerModel {
 
     /// Where you are in the episode: where it's about to resume (a seek still waiting for the
     /// stream to start), else where it's playing. What switching server, source or audio keeps.
-    private var whereYouAre: Double { pendingSeek ?? currentTime }
+    private var whereYouAre: Double { pendingSeek ?? jump?.target ?? currentTime }
+    /// A jump that hasn't landed: until it does, the player still says where it was before, which
+    /// isn't your place any more (a server that stops there would have lost it).
+    @ObservationIgnored private var jump: (target: Double, number: Int)?
+    @ObservationIgnored private var jumps = 0
+
+    /// Every jump goes through here.
+    private func jump(to target: Double, before: CMTime, after: CMTime, landed: (@MainActor (Bool) -> Void)? = nil) {
+        jumps += 1
+        let number = jumps
+        jump = (target, number)
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: before, toleranceAfter: after) { [weak self] finished in
+            Task { @MainActor in
+                if let self, self.jump?.number == number { self.jump = nil }
+                landed?(finished)
+            }
+        }
+    }
     @ObservationIgnored private var started = false
     /// The next episode's stream was asked for ahead of time (near the end of this one).
     @ObservationIgnored private var prefetchedNext = false
@@ -111,6 +131,28 @@ final class PlayerModel {
     @ObservationIgnored private var retriedFresh = false
     /// Counts streams handed to the player, so a late check knows whether it's still current.
     @ObservationIgnored private var generation = 0
+
+    // Kept playing (see "Staying alive")
+
+    /// When this stream was fetched: its links are signed, and run out.
+    @ObservationIgnored private var streamDate = Date.distantPast
+    @ObservationIgnored private var leftAt: Date?
+    /// The stream fetched afresh as you came back, to play from when you press Play (or when the
+    /// old one doesn't answer), and whether you were away so long that it's used in any case.
+    @ObservationIgnored private var standby: StreamInfo?
+    @ObservationIgnored private var standbyTask: Task<Void, Never>?
+    @ObservationIgnored private var prefersStandby = false
+    /// What's open can't play any more (iOS closed the phone's own server): opened again on Play.
+    @ObservationIgnored private var needsReopening = false
+    /// Which run of the phone's own server the stream was opened on.
+    @ObservationIgnored private var serverRun = 0
+    @ObservationIgnored private var healthTask: Task<Void, Never>?
+    /// Waiting for video: since when, where, and how much was there then.
+    @ObservationIgnored private var stuck: (since: Date, at: Double, loaded: Double)?
+    @ObservationIgnored private var steadySeconds = 0
+    @ObservationIgnored private var pathMonitor: NWPathMonitor?
+    /// No network at all: playback waits for it rather than trying one server after another.
+    private(set) var isOffline = false
     @ObservationIgnored private var startWatchdog: Task<Void, Never>?
 
     var anime: Anime { request.anime }
@@ -135,7 +177,24 @@ final class PlayerModel {
     private var showSkipButtons: Bool { defaults.object(forKey: Prefs.showSkipButtons) as? Bool ?? true }
     private var autoSkip: Bool { defaults.bool(forKey: Prefs.autoSkipIntros) }
 
-    init(request: PlayerRequest, history: HistoryStore) {
+    /// Where streams and skip times come from (the tests have their own).
+    struct Supply {
+        var stream: (_ episode: Episode, _ anime: Anime, _ mode: AudioMode, _ fresh: Bool) async throws -> StreamInfo = {
+            try await Catalog.stream(for: $0, of: $1, mode: $2, fresh: $3)
+        }
+        /// Another source's copy of an episode (switching source by hand).
+        var copy: (_ source: Source, _ episode: Episode, _ anime: Anime, _ mode: AudioMode) async throws
+            -> (info: StreamInfo, episodes: [Episode], anime: Anime) = {
+            try await Catalog.stream(on: $0, for: $1, of: $2, mode: $3)
+        }
+        var malID: (Anime) async -> Int? = { await MALLookup.malID(for: $0) }
+        var skips: (_ malID: Int, _ episode: Int) async -> [AniSkip.Interval] = { await AniSkip.intervals(malID: $0, episode: $1) }
+    }
+
+    @ObservationIgnored private let supply: Supply
+
+    init(request: PlayerRequest, history: HistoryStore, supply: Supply = Supply()) {
+        self.supply = supply
         self.request = request
         self.index = request.startIndex
         self.mode = request.mode
@@ -149,25 +208,7 @@ final class PlayerModel {
     func start() {
         guard !started else { return }
         started = true
-        player.allowsExternalPlayback = true
-
-        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] time in
-            guard let self else { return }
-            let seconds = time.seconds
-            MainActor.assumeIsolated { self.tick(seconds) }
-        }
-        // subtitles keep finer time than the controls' clock (four times a second): read from
-        // the player thirty times a second, a line comes and goes within a frame or so of its cue
-        subtitleObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
-            guard let self else { return }
-            let seconds = time.seconds
-            MainActor.assumeIsolated { self.tickSubtitles(seconds) }
-        }
-
-        player.publisher(for: \.timeControlStatus)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] status in self?.timeControlStatusChanged(status) }
-            .store(in: &playerObservers)
+        attachPlayer()
         // headphones taken out: iOS paused it, and it stays paused as if you had
         NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
             .compactMap { note in
@@ -189,28 +230,52 @@ final class PlayerModel {
             .sink { [weak self] in self?.interruptionEnded(resumes: $0) }
             .store(in: &playerObservers)
 
+        NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)
+            .sink { [weak self] _ in self?.appLeft() }
+            .store(in: &playerObservers)
+        NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)
+            .sink { [weak self] _ in self?.appReturned() }
+            .store(in: &playerObservers)
+        NotificationCenter.default.publisher(for: AVAudioSession.mediaServicesWereResetNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.mediaServicesRestarted() }
+            .store(in: &playerObservers)
+        watchNetwork()
+        healthTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self else { return }
+                self.checkHealth()
+            }
+        }
+
         configureRemoteCommands()
         load(resume: true)
     }
 
-    private func interrupted() {
-        playingBeforeInterruption = !pausedByYou && phase == .playing
-        pausedByYou = true
-    }
-
-    private func interruptionEnded(resumes: Bool) {
-        guard playingBeforeInterruption else { return }
-        playingBeforeInterruption = false
-        guard resumes else { return }
-        pausedByYou = false
-        player.play()
-    }
-
-    func teardown() {
-        saveProgress()
-        for task in [loadTask, subtitleTask, assTask, audioTask, skipTask, hideTask, toastTask, sourceTask, startWatchdog, resumeCheck] {
-            task?.cancel()
+    /// The player's clocks and state, watched.
+    private func attachPlayer() {
+        player.allowsExternalPlayback = true
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] time in
+            guard let self else { return }
+            let seconds = time.seconds
+            MainActor.assumeIsolated { self.tick(seconds) }
         }
+        // subtitles keep finer time than the controls' clock (four times a second): read from
+        // the player thirty times a second, a line comes and goes within a frame or so of its cue
+        subtitleObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
+            guard let self else { return }
+            let seconds = time.seconds
+            MainActor.assumeIsolated { self.tickSubtitles(seconds) }
+        }
+
+        player.publisher(for: \.timeControlStatus)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] status in self?.timeControlStatusChanged(status) }
+            .store(in: &controlObservers)
+    }
+
+    private func detachPlayer() {
         if let timeObserver {
             player.removeTimeObserver(timeObserver)
             self.timeObserver = nil
@@ -219,10 +284,34 @@ final class PlayerModel {
             player.removeTimeObserver(subtitleObserver)
             self.subtitleObserver = nil
         }
-        itemObservers.removeAll()
-        playerObservers.removeAll()
+        controlObservers.removeAll()
         player.pause()
         player.replaceCurrentItem(with: nil)
+    }
+
+    func interrupted() {
+        playingBeforeInterruption = !pausedByYou && phase == .playing
+        pausedByYou = true
+    }
+
+    func interruptionEnded(resumes: Bool) {
+        guard playingBeforeInterruption else { return }
+        playingBeforeInterruption = false
+        // as if you'd pressed Play: what it played from may have gone during a long call
+        if resumes { playNow() }
+    }
+
+    func teardown() {
+        saveProgress()
+        for task in [loadTask, subtitleTask, assTask, audioTask, skipTask, hideTask, toastTask, sourceTask, startWatchdog, resumeCheck,
+                     standbyTask, healthTask] {
+            task?.cancel()
+        }
+        pathMonitor?.cancel()
+        pathMonitor = nil
+        itemObservers.removeAll()
+        playerObservers.removeAll()
+        detachPlayer()
         let center = MPRemoteCommandCenter.shared()
         let commands: [MPRemoteCommand] = [center.playCommand, center.pauseCommand, center.togglePlayPauseCommand,
                         center.skipForwardCommand, center.skipBackwardCommand, center.nextTrackCommand,
@@ -233,17 +322,184 @@ final class PlayerModel {
         started = false
     }
 
+    // MARK: Staying alive
+
+    /// Away for longer than this, the stream's links are fetched again on the way back; for longer
+    /// than `longAway`, what was open isn't trusted at all.
+    private static let away: TimeInterval = 45, longAway: TimeInterval = 300
+    /// Links this old are fetched again when the stream stops answering, before trying elsewhere.
+    private static let linkAge: TimeInterval = 240
+
+    /// The app's gone to the background: your place is saved now, as iOS may end it there.
+    func appLeft(at time: Date = .now) {
+        saveProgress()
+        history.saveNow()
+        leftAt = time
+    }
+
+    /// The app's back. While it was away iOS may have closed its connections and the server on
+    /// the phone, and the links may have run out: what Play needs is made ready now, so pressing
+    /// it plays, instead of waiting on an address that doesn't answer. (Playing on in the
+    /// background, Picture in Picture say, it's left alone.)
+    func appReturned() {
+        guard let left = leftAt else { return }
+        leftAt = nil
+        let gone = Date.now.timeIntervalSince(left)
+        if case .failed(.network) = phase { return load(resume: false, startAt: place, fresh: true, isRecovery: true) }
+        if phase == .loading, gone > 10 {
+            // left while it was loading: whatever it was waiting for was cut off with the app
+            return load(resume: pendingSeek == nil, startAt: pendingSeek, fresh: gone > Self.away, isRecovery: true)
+        }
+        guard phase == .playing, player.timeControlStatus != .playing else { return }
+        prefersStandby = gone > Self.longAway
+        if let url = (player.currentItem?.asset as? AVURLAsset)?.url, LocalStreamServer.shared.serves(url) {
+            let opened = serverRun
+            Task { [weak self] in
+                await LocalStreamServer.shared.checkUp()
+                guard let self, self.serverRun == opened, LocalStreamServer.shared.run != opened else { return }
+                self.needsReopening = true
+                // it was playing on (or you've pressed Play already): now
+                if self.isPlaying { self.playNow() }
+            }
+        }
+        guard gone > Self.away, stream?.isOffline == false else { return }
+        let episode = self.episode, anime = self.anime, mode = self.mode, current = generation
+        standbyTask?.cancel()
+        standbyTask = Task { [weak self, supply] in
+            guard let info = try? await supply.stream(episode, anime, mode, true), !Task.isCancelled else { return }
+            await PreparedAssets.prepare(info)
+            guard let self, !Task.isCancelled, self.generation == current else { return }
+            self.standby = info
+            // pressed already, and the old stream's still thinking
+            if self.isPlaying, self.isBuffering { self.playNow() }
+        }
+    }
+
+    /// Plays what's open, or what was made ready in its place.
+    private func playNow() {
+        if case .failed = phase { return retry() } // from the lock screen, say
+        pausedByYou = false
+        if let ready = standby, prefersStandby || isBuffering || needsReopening {
+            swap(to: ready)
+        } else if needsReopening {
+            load(resume: false, startAt: place, isRecovery: true)
+        } else {
+            player.play()
+        }
+    }
+
+    /// The same episode from another stream, from where it is.
+    private func swap(to info: StreamInfo) {
+        let position = whereYouAre
+        saveProgress()
+        itemObservers.removeAll()
+        pendingSeek = position > 5 ? position : nil
+        phase = .loading
+        begin(info, episode: episode, switchingServer: true)
+    }
+
+    /// Where to carry on from after opening it again (nil: the start).
+    private var place: Double? { whereYouAre > 5 ? whereYouAre : nil }
+
+    /// Once a second: playback that's waiting with nothing coming in is moved on, from where it
+    /// is. With something coming in, it's only slow; with no network, it waits for that.
+    private func checkHealth() {
+        guard phase == .playing, !isScrubbing, let item = player.currentItem,
+              player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        else {
+            stuck = nil
+            steadySeconds = player.timeControlStatus == .playing ? steadySeconds + 1 : 0
+            // it's been fine for a while: trouble from here on is new trouble
+            if steadySeconds == 30 { retriedFresh = false }
+            return
+        }
+        steadySeconds = 0
+        let at = player.currentTime().seconds
+        let loaded = item.loadedTimeRanges.map { $0.timeRangeValue.end.seconds }.filter { $0 >= at }.max() ?? at
+        guard let before = stuck, abs(before.at - at) < 0.5, loaded < before.loaded + 0.5 else {
+            stuck = (.now, at, loaded)
+            return
+        }
+        guard !isOffline || stream?.isOffline == true else {
+            stuck = (.now, at, loaded)
+            return
+        }
+        let waited = Date.now.timeIntervalSince(before.since)
+        // it has what it needs and still waits: told to get on with it
+        if waited >= 1.5, loaded > at + 3 { player.playImmediately(atRate: player.defaultRate) }
+        guard waited >= (standby == nil ? 6 : 2) else { return }
+        stuck = nil
+        if standby != nil {
+            playNow()
+        } else if !recover() {
+            phase = .failed(.network("The stream stopped answering"))
+        }
+    }
+
+    private func watchNetwork() {
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { path in
+            let offline = path.status != .satisfied
+            Task { @MainActor [weak self] in self?.networkChanged(offline: offline) }
+        }
+        monitor.start(queue: DispatchQueue(label: "dev.sciroo.player.network"))
+        pathMonitor = monitor
+    }
+
+    func networkChanged(offline: Bool) {
+        guard offline != isOffline else { return }
+        isOffline = offline
+        stuck = nil
+        guard stream?.isOffline != true else { return }
+        if offline {
+            if phase == .loading || isBuffering { flash("No connection. Waiting for it…") }
+        } else if case .failed(.network) = phase {
+            load(resume: false, startAt: place, fresh: true, isRecovery: true)
+        } else if phase == .playing, isPlaying, isBuffering {
+            // its connections were on the old network
+            swapToSameStream()
+        } else if phase == .loading, stream != nil {
+            watchStartUp()
+        }
+    }
+
+    private func swapToSameStream() {
+        if let stream { swap(to: stream) }
+    }
+
+    /// iOS's media services crashed and restarted: players made before never play again.
+    private func mediaServicesRestarted() {
+        let position = place, wasPlaying = isPlaying
+        itemObservers.removeAll()
+        detachPlayer()
+        player = AVPlayer()
+        attachPlayer()
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        if wasPlaying { load(resume: false, startAt: position, isRecovery: true) } else {
+            currentTime = position ?? 0
+            needsReopening = true
+            phase = .playing
+        }
+    }
+
     // MARK: Episodes
 
     func play(at newIndex: Int) {
         guard episodes.indices.contains(newIndex) else { return }
+        // your place in the one that's playing, before "this episode" means another: saved after,
+        // it was the next one's, which then started there
+        saveProgress()
+        jump = nil
+        sourceTask?.cancel()
+        itemObservers.removeAll()
+        player.replaceCurrentItem(with: nil)
         index = newIndex
         load(resume: true)
     }
 
     func next() { play(at: index + 1) }
     func previous() { play(at: index - 1) }
-    func retry() { load(resume: true, fresh: true) }
+    func retry() { load(resume: place == nil, startAt: place, fresh: true) }
 
     /// This episode's download, if any (in this audio mode).
     var download: DownloadItem? { DownloadStore.shared.item(anime, episode, mode) }
@@ -267,10 +523,12 @@ final class PlayerModel {
         let position = whereYouAre, episode = self.episode, mode = self.mode, show = anime
         sourceTask?.cancel()
         flash("Loading from \(target.name)…")
-        sourceTask = Task { [weak self] in
+        sourceTask = Task { [weak self, supply] in
             do {
-                let result = try await Catalog.stream(on: target, for: episode, of: show, mode: mode)
-                guard let self, !Task.isCancelled, self.adopt(result, from: target, at: position) else { return }
+                let result = try await supply.copy(target, episode, show, mode)
+                // (you may have moved to another episode while it was on its way)
+                guard let self, !Task.isCancelled, self.episode.listID == episode.listID,
+                      self.adopt(result, from: target, at: position) else { return }
                 self.flash("Playing from \(target.name)")
             } catch is CancellationError {
                 // superseded
@@ -340,8 +598,13 @@ final class PlayerModel {
         subtitleTask?.cancel()
         skipTask?.cancel()
         saveProgress()
+        jump = nil
+        standbyTask?.cancel()
+        standby = nil
+        needsReopening = false
         itemObservers.removeAll()
-        player.replaceCurrentItem(with: nil)
+        // opened again in the same place, its last frame stays up until the new one's there
+        if isRecovery { player.pause() } else { player.replaceCurrentItem(with: nil) }
 
         stream = nil
         cues = []
@@ -354,8 +617,10 @@ final class PlayerModel {
         skipIntervalsDuration = -1
         skippedIntervals = []
         activeSkip = nil
-        currentTime = 0
-        duration = 0
+        if !isRecovery {
+            currentTime = 0
+            duration = 0
+        }
         lastSavedTime = 0
         prefetchedNext = false
         phase = .loading
@@ -374,10 +639,11 @@ final class PlayerModel {
         } else {
             pendingSeek = nil
         }
+        currentTime = pendingSeek ?? 0
         updateNowPlaying()
 
         offlineSkips = nil
-        loadTask = Task { [weak self] in
+        loadTask = Task { [weak self, supply] in
             // a downloaded episode plays from the download, with its saved subtitles and skip times
             if let local = await DownloadStore.shared.localStream(for: anime, episode: episode, mode: mode) {
                 guard let self, !Task.isCancelled else { return }
@@ -386,7 +652,7 @@ final class PlayerModel {
                 return
             }
             do {
-                let info = try await Catalog.stream(for: episode, of: anime, mode: mode, fresh: fresh)
+                let info = try await supply.stream(episode, anime, mode, fresh)
                 // whether it plays through the loopback (disguised segments), before it's opened;
                 // its other servers looked at meanwhile, for switching to them
                 await StreamRoute.decide(info)
@@ -403,7 +669,18 @@ final class PlayerModel {
     }
 
     private func begin(_ info: StreamInfo, episode: Episode, switchingServer: Bool = false) {
+        // the same server's stream, opened again: its subtitles are the ones already up
+        let sameSubtitles = !cues.isEmpty && stream?.server == info.server && stream?.source == info.source
+            && stream?.subtitles.map(\.label) == info.subtitles.map(\.label)
         stream = info
+        serverRun = LocalStreamServer.shared.run
+        streamDate = info.fromCache ? .now - 150 : .now
+        standbyTask?.cancel()
+        standby = nil
+        needsReopening = false
+        jump = nil
+        stuck = nil
+        steadySeconds = 0
         // a new item has its own tracks: the stream's own subtitles are chosen for it afresh
         inStreamSubtitles = nil
         // loaded ahead by the show page (or near the end of the last episode), when it was
@@ -427,7 +704,7 @@ final class PlayerModel {
         }
         history.record(anime, episode: episode, mode: mode)
         subtitleDelay = SubtitleTiming.saved(showID: anime.id, source: info.source)
-        loadSubtitles(for: info)
+        if !sameSubtitles { loadSubtitles(for: info) }
         if !switchingServer { loadSkipTimes(for: info, episode: episode) }
     }
 
@@ -505,15 +782,12 @@ final class PlayerModel {
         let item = ObjectIdentifier(current), seeks = seeksByYou
         // land on a keyframe up to 3 s early instead of decoding forward to the exact frame:
         // playback starts much sooner and you see a little of what you'd seen
-        player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
-                    toleranceBefore: CMTime(seconds: 3, preferredTimescale: 600), toleranceAfter: .zero) { [weak self] finished in
-            Task { @MainActor in
-                guard let self, !finished, tries > 1, self.seeksByYou == seeks,
-                      self.player.currentItem.map({ ObjectIdentifier($0) }) == item,
-                      self.player.currentTime().seconds < target - 5
-                else { return }
-                self.resume(at: target, tries: tries - 1)
-            }
+        jump(to: target, before: CMTime(seconds: 3, preferredTimescale: 600), after: .zero) { [weak self] finished in
+            guard let self, !finished, tries > 1, self.seeksByYou == seeks,
+                  self.player.currentItem.map({ ObjectIdentifier($0) }) == item,
+                  self.player.currentTime().seconds < target - 5
+            else { return }
+            self.resume(at: target, tries: tries - 1)
         }
         guard tries == 2 else { return }
         pausedByYou = false
@@ -542,6 +816,12 @@ final class PlayerModel {
     /// servers are tried, then (once per episode) the stream is resolved afresh, since video
     /// hosts sometimes fail a first request and answer the next. False when nothing's left.
     private func recover() -> Bool {
+        // links that have had time to run out are fetched again before trying elsewhere
+        if !retriedFresh, stream?.isOffline == false, Date.now.timeIntervalSince(streamDate) > Self.linkAge {
+            retriedFresh = true
+            load(resume: false, startAt: place, fresh: true, isRecovery: true)
+            return true
+        }
         if refetchIfStale() || switchServer() { return true }
         guard !retriedFresh, !(stream?.isOffline ?? false) else { return false }
         retriedFresh = true
@@ -551,15 +831,16 @@ final class PlayerModel {
         return true
     }
 
-    /// A stream that hasn't become ready in 20 seconds counts as failed (AVPlayer can wait on
-    /// an unresponsive host far longer), so the player moves on instead of spinning.
+    /// A stream that hasn't become ready in time counts as failed (AVPlayer can wait on an
+    /// unresponsive host far longer), so the player moves on instead of spinning: sooner when
+    /// there's another server to move on to. With no network, it waits for that.
     private func watchStartUp() {
         generation += 1
         let current = generation
         startWatchdog?.cancel()
         startWatchdog = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(20))
-            guard let self, !Task.isCancelled, self.generation == current, self.phase == .loading else { return }
+            try? await Task.sleep(for: .seconds(self?.canSwitchServer == true ? 9 : 18))
+            guard let self, !Task.isCancelled, self.generation == current, self.phase == .loading, !self.isOffline else { return }
             if !self.recover() { self.phase = .failed(.network("The stream didn't start. Try another source.")) }
         }
     }
@@ -577,13 +858,12 @@ final class PlayerModel {
     // MARK: Transport
 
     func togglePlay() {
-        if isPlaying {
+        if player.timeControlStatus != .paused {
             pausedByYou = true
             player.pause()
         } else {
             if duration > 0, currentTime >= duration - 1 { seek(to: 0) }
-            pausedByYou = false
-            player.play()
+            playNow()
         }
         showControls()
     }
@@ -598,8 +878,7 @@ final class PlayerModel {
         var target = max(seconds, 0)
         if duration > 0 { target = min(target, duration - 0.5) }
         currentTime = target
-        player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
-                    toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 0.25, preferredTimescale: 600))
+        jump(to: target, before: .zero, after: CMTime(seconds: 0.25, preferredTimescale: 600))
         updateCaption(at: target)
         updateSkip()
         updateNowPlaying()
@@ -869,7 +1148,7 @@ final class PlayerModel {
     }
 
     private func tickSubtitles(_ seconds: Double) {
-        guard seconds.isFinite, !isScrubbing, pendingSeek == nil, !cues.isEmpty else { return }
+        guard seconds.isFinite, !isScrubbing, pendingSeek == nil, jump == nil, !cues.isEmpty else { return }
         updateCaption(at: seconds)
     }
 
@@ -924,11 +1203,11 @@ final class PlayerModel {
         guard let number = episode.integerNumber else { return }
         let known = info.malID ?? anime.malID
         let show = anime
-        skipTask = Task { [weak self] in
+        skipTask = Task { [weak self, supply] in
             var malID = known
-            if malID == nil { malID = await MALLookup.malID(for: show) }
+            if malID == nil { malID = await supply.malID(show) }
             guard let malID, !Task.isCancelled else { return }
-            let intervals = await AniSkip.intervals(malID: malID, episode: number)
+            let intervals = await supply.skips(malID, number)
             guard let self, !Task.isCancelled else { return }
             if self.anime.malID == nil {
                 self.request.anime.malID = malID
@@ -960,7 +1239,7 @@ final class PlayerModel {
     // MARK: Periodic updates
 
     private func tick(_ seconds: Double) {
-        guard seconds.isFinite, !isScrubbing, pendingSeek == nil else { return }
+        guard seconds.isFinite, !isScrubbing, pendingSeek == nil, jump == nil else { return }
         currentTime = seconds
         if duration <= 0, let total = player.currentItem?.duration.seconds, total.isFinite, total > 0 {
             duration = total
@@ -976,9 +1255,9 @@ final class PlayerModel {
         guard !prefetchedNext, hasNext, duration > 0, currentTime > duration - 180 else { return }
         prefetchedNext = true
         let next = episodes[index + 1], show = anime, mode = self.mode
-        Task(priority: .utility) {
+        Task(priority: .utility) { [supply] in
             // the stream, then its playlist: autoplay starts as if it were already loading
-            guard let info = try? await Catalog.stream(for: next, of: show, mode: mode) else { return }
+            guard let info = try? await supply.stream(next, show, mode, false) else { return }
             await PreparedAssets.prepare(info)
         }
     }
@@ -999,7 +1278,7 @@ final class PlayerModel {
 
     private func saveProgress() {
         guard let item = player.currentItem, item.status == .readyToPlay else { return }
-        let position = player.currentTime().seconds
+        let position = jump?.target ?? player.currentTime().seconds
         let total = duration > 0 ? duration : item.duration.seconds
         guard position.isFinite, total.isFinite, total > 0, position > 1 else { return }
         // a clip of a few seconds isn't the episode (a site's placeholder): it isn't watched
@@ -1096,10 +1375,7 @@ final class PlayerModel {
     private func configureRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()
         center.playCommand.addTarget { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.pausedByYou = false
-                self?.player.play()
-            }
+            MainActor.assumeIsolated { self?.playNow() }
             return .success
         }
         center.pauseCommand.addTarget { [weak self] _ in

@@ -26,6 +26,7 @@ struct VideoSurface: UIViewRepresentable {
     }
 
     func updateUIView(_ view: PlayerLayerView, context: Context) {
+        if view.playerLayer.player !== model.player { view.playerLayer.player = model.player } // a new one (see PlayerModel)
         let gravity: AVLayerVideoGravity = fill ? .resizeAspectFill : .resizeAspect
         guard view.playerLayer.videoGravity != gravity else { return }
         CATransaction.begin()
