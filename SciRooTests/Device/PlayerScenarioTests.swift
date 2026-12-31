@@ -70,7 +70,7 @@ struct PlayerScenarioTests {
             guard await waitUntil(timeout: .seconds(12), { self.isPlaying("1") }) else {
                 let item = model.player.currentItem
                 throw LiveFailure("didn't start: \(model.phase), item \(item?.status.rawValue ?? -1) \(item?.error.map { "\($0)" } ?? ""), "
-                    + "\(item?.errorLog()?.events.last?.errorComment ?? ""), at \(model.currentTime) (player \(model.player.currentTime().seconds), \(model.player.timeControlStatus.rawValue) \(model.player.reasonForWaitingToPlay?.rawValue ?? "-"), keepUp \(item?.isPlaybackLikelyToKeepUp ?? false), duration \(item?.duration.seconds ?? 0), ranges \(item?.loadedTimeRanges.first.map { "\($0.timeRangeValue.start.seconds)+\($0.timeRangeValue.duration.seconds)" } ?? "none")), asked \(server.asked(for: "e1"))")
+                    + "at \(model.currentTime) (player \(model.player.currentTime().seconds), \(model.player.timeControlStatus.rawValue) \(model.player.reasonForWaitingToPlay?.rawValue ?? "-"), keepUp \(item?.isPlaybackLikelyToKeepUp ?? false), duration \(item?.duration.seconds ?? 0), ranges \(item?.loadedTimeRanges.first.map { "\($0.timeRangeValue.start.seconds)+\($0.timeRangeValue.duration.seconds)" } ?? "none")), asked \(server.asked(for: "e1"))")
             }
         }
 
@@ -610,6 +610,18 @@ extension PlayerScenarioTests {
             #expect(await waitUntil(timeout: .seconds(5)) { model.player !== old }, "\(rig.state)")
             #expect(await waitUntil(timeout: .seconds(12)) { rig.isPlaying("1", past: 36) }, "\(rig.state)")
             #expect(model.currentTime < 55)
+        }
+
+        /// A jump that never says it landed doesn't hold up the clock (or the subtitles).
+        @Test func aJumpThatNeverSaysSo() async throws {
+            let rig = try await Rig()
+            let model = rig.play()
+            defer { model.teardown() }
+            try await rig.begun()
+            model.forgetToLand(at: model.player.currentTime().seconds)
+            #expect(model.jump != nil)
+            let from = model.currentTime
+            #expect(await waitUntil(timeout: .seconds(5)) { model.jump == nil && model.currentTime > from + 0.5 }, "\(rig.state)")
         }
 
         /// Asked to skip before it's opened: it opens there.

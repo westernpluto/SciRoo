@@ -110,8 +110,23 @@ final class PlayerModel {
     private var whereYouAre: Double { pendingSeek ?? jump?.target ?? currentTime }
     /// A jump that hasn't landed: until it does, the player still says where it was before, which
     /// isn't your place any more (a server that stops there would have lost it).
-    @ObservationIgnored private var jump: (target: Double, number: Int)?
+    @ObservationIgnored private(set) var jump: (target: Double, number: Int)?
     @ObservationIgnored private var jumps = 0
+
+    /// A jump doesn't always say it's landed: playing on from there, it has.
+    func noticeLanding(at seconds: Double) {
+        guard let jump, player.timeControlStatus == .playing, seconds > jump.target - 4, seconds < jump.target + 30 else { return }
+        // (just after the jump the clock can already say so, before there's a picture: a little on)
+        if seconds > jump.target + 0.5 { self.jump = nil }
+    }
+
+    #if DEBUG
+    /// For the tests: a jump whose word never comes.
+    func forgetToLand(at seconds: Double) {
+        jumps += 1
+        jump = (seconds, jumps)
+    }
+    #endif
 
     /// Every jump goes through here.
     private func jump(to target: Double, before: CMTime, after: CMTime, landed: (@MainActor (Bool) -> Void)? = nil) {
@@ -279,6 +294,7 @@ final class PlayerModel {
             }
             .store(in: &playerObservers)
         routes.isRouteDetectionEnabled = true
+        canAirPlay = routes.multipleRoutesDetected
         wasAirPlaying = StreamRoute.airPlaying
         watchNetwork()
         healthTask = Task { [weak self] in
@@ -470,7 +486,7 @@ final class PlayerModel {
         }
         let waited = Date.now.timeIntervalSince(before.since)
         // it has what it needs and still waits: told to get on with it
-        if waited >= 1.5, loaded > at + 3 { player.playImmediately(atRate: player.defaultRate) }
+        if waited >= 1.5, loaded > at + 3 { player.playImmediately(atRate: isFast ? max(2, speed) : speed) }
         // (a TV loads the stream itself, and says little of how it's getting on)
         guard waited >= (player.isExternalPlaybackActive ? 25 : standby == nil ? 6 : 2) else { return }
         stuck = nil
@@ -483,9 +499,9 @@ final class PlayerModel {
 
     private func watchNetwork() {
         let monitor = NWPathMonitor()
-        monitor.pathUpdateHandler = { path in
+        monitor.pathUpdateHandler = { [weak self] path in
             let offline = path.status != .satisfied
-            Task { @MainActor [weak self] in self?.networkChanged(offline: offline) }
+            Task { @MainActor in self?.networkChanged(offline: offline) }
         }
         monitor.start(queue: DispatchQueue(label: "dev.sciroo.player.network"))
         pathMonitor = monitor
@@ -1399,6 +1415,7 @@ final class PlayerModel {
     // MARK: Periodic updates
 
     private func tick(_ seconds: Double) {
+        noticeLanding(at: seconds)
         guard seconds.isFinite, !isScrubbing, pendingSeek == nil, jump == nil else { return }
         currentTime = seconds
         if duration <= 0, let total = player.currentItem?.duration.seconds, total.isFinite, total > 0 {
