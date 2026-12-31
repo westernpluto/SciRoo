@@ -194,7 +194,7 @@ scripts/ship.sh screenshots          # the app folded, light and dark
 scripts/ship.sh e2e                  # end to end against the live sites (about 35 minutes)
 ```
 
-It takes about a minute and a quarter: the core tests, the tests on an iPhone Duo simulator (one of
+It takes about two and a half minutes: the core tests, the tests on an iPhone Duo simulator (one of
 its own, "SciRoo Tests", shut down afterwards) and the Release archive run side by side. If any of
 them fails, nothing is pushed or published. Logs are in `build/logs`. It needs Xcode 27.1 or later
 with its iOS simulator, and [`gh`](https://cli.github.com) signed in.
