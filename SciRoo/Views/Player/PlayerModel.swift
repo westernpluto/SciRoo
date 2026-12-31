@@ -57,10 +57,20 @@ final class PlayerModel {
     var videoFill = false
     /// The episodes are up, and the picture has moved over for them (see `EpisodesLayout`).
     private(set) var showsEpisodes = false
+    /// The list is there, if out of sight: made ahead of time (`readyEpisodes`), so that opening it
+    /// only has to move it. Making it takes several frames, and the slide in began with a stop.
+    private(set) var hasEpisodeList = false
+    /// It's in, or on its way: a moment after `showsEpisodes` (see `openEpisodes`).
+    private(set) var episodesAreIn = false
+    /// It's on its way out: what goes on the picture waits for it to be gone.
+    private(set) var episodesAreLeaving = false
+    /// The controls the list was opened from: out of sight at once, but there until it's in (taking
+    /// them apart takes a few frames too).
+    private(set) var controlsLinger = false
     /// Where they and the picture go on this screen.
     var episodesLayout: EpisodesLayout?
     /// The picture fills the screen (not while it shares it).
-    var fillsScreen: Bool { videoFill && !showsEpisodes }
+    var fillsScreen: Bool { videoFill && !episodesAreIn }
     var isPictureInPictureActive = false {
         didSet { if isPictureInPictureActive != oldValue { trackSubtitles() } }
     }
@@ -192,6 +202,9 @@ final class PlayerModel {
     /// One is, or was a moment ago: the touch that closes it does nothing else.
     private(set) var isMenuUp = false
     @ObservationIgnored private var menuTask: Task<Void, Never>?
+    @ObservationIgnored private var listTask: Task<Void, Never>?
+    @ObservationIgnored private var lingerTask: Task<Void, Never>?
+    @ObservationIgnored private var leaveTask: Task<Void, Never>?
     /// Nothing of the episode to show yet: its still stands in for it.
     private(set) var awaitsPicture = true
     /// The picture above the scrubber while you drag it.
@@ -235,7 +248,9 @@ final class PlayerModel {
     var hasSubtitles: Bool { !subtitleTracks.isEmpty || inStreamSubtitles != nil }
     /// The app draws them, so it can show them earlier or later (the stream's own keep its time).
     var canTimeSubtitles: Bool { inStreamSubtitles == nil }
-    var displayTime: Double { isScrubbing ? scrubTime : currentTime }
+    /// What the time line shows (it stands still while the controls are only there out of sight).
+    var displayTime: Double { isScrubbing ? scrubTime : controlsLinger ? lingerTime : currentTime }
+    @ObservationIgnored private var lingerTime = 0.0
     var qualityLabel: String {
         guard quality > 0 else { return "Auto" }
         return variants.first(where: { $0.height <= quality })?.label ?? "\(quality)p"
@@ -380,7 +395,7 @@ final class PlayerModel {
     func teardown(keepingPicture: Bool = false) {
         saveProgress()
         for task in [loadTask, subtitleTask, assTask, audioTask, skipTask, hideTask, toastTask, sourceTask, startWatchdog, resumeCheck,
-                     standbyTask, healthTask, sleepTask, artworkTask, unlockTask, menuTask, previewTask, trackTask] {
+                     standbyTask, healthTask, sleepTask, artworkTask, unlockTask, menuTask, listTask, lingerTask, leaveTask, previewTask, trackTask] {
             task?.cancel()
         }
         preview.close()
@@ -1551,6 +1566,10 @@ final class PlayerModel {
     func setControlsOverlaid(_ overlaid: Bool) {
         controlsOverlaid = overlaid
         showsEpisodes = false // (folded: the panel has them)
+        leaveTask?.cancel()
+        episodesAreLeaving = false
+        endLinger()
+        dropEpisodeList()
         showControls(autoHide: overlaid)
     }
 
@@ -1560,12 +1579,59 @@ final class PlayerModel {
         controlsVisible = false
     }
 
-    /// The episodes in place of the controls.
+    /// The episodes in place of the controls: those and the clock go first, and a few frames later
+    /// the picture and the list move, all at once and with nothing else to do. (iOS lays the whole
+    /// screen out again as its clock goes, which takes longer than a frame has: with everything in
+    /// one go, the slide began with a stop.)
     func openEpisodes() {
-        guard controlsOverlaid else { return }
+        guard controlsOverlaid, !showsEpisodes else { return }
         hideTask?.cancel()
+        menuTask?.cancel()
+        listTask?.cancel()
+        lingerTask?.cancel()
+        leaveTask?.cancel()
+        episodesAreLeaving = false
         showsEpisodes = true
+        if controlsVisible {
+            lingerTime = currentTime
+            controlsLinger = true
+        }
         controlsVisible = false
+        let isReady = hasEpisodeList
+        hasEpisodeList = true
+        listTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(isReady ? 0.07 : 0.12)) // (sooner than it was made ready: it's made now)
+            if let self, !Task.isCancelled, self.showsEpisodes { self.episodesAreIn = true }
+        }
+        lingerTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.7))
+            if !Task.isCancelled { self?.endLinger() }
+        }
+    }
+
+    private func endLinger() {
+        lingerTask?.cancel()
+        if controlsLinger { controlsLinger = false }
+    }
+
+    /// The list made while the controls are up and nothing's moving, before you ask for it.
+    private func readyEpisodes() {
+        guard controlsOverlaid, !hasEpisodeList else { return }
+        listTask?.cancel()
+        listTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.8))
+            guard let self, !Task.isCancelled, self.controlsOverlaid, !self.isScrubbing else { return }
+            self.hasEpisodeList = true
+        }
+    }
+
+    /// Out of sight and laid out for another screen: made afresh, not moved about with it.
+    func dropEpisodeList() {
+        guard !showsEpisodes else { return }
+        listTask?.cancel()
+        episodesAreIn = false
+        hasEpisodeList = false
+        if controlsVisible { readyEpisodes() }
     }
 
     /// Back to the picture: with the controls the list was opened from, or straight to the
@@ -1573,12 +1639,29 @@ final class PlayerModel {
     func closeEpisodes(showingControls: Bool = true) {
         guard showsEpisodes else { return }
         showsEpisodes = false
-        guard showingControls else { return }
-        // the picture first, then the controls on it (and the clock, where the list's title was)
+        episodesAreIn = false
+        episodesAreLeaving = true
         menuTask?.cancel()
-        menuTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(0.3))
-            if !Task.isCancelled { self?.showControls() }
+        leaveTask?.cancel()
+        // the picture first, then the controls on it (and the clock, where the list's title was):
+        // made mid-way, they held the slide up
+        leaveTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.45))
+            guard let self, !Task.isCancelled else { return }
+            self.episodesAreLeaving = false
+            if showingControls { self.showControls() }
+        }
+    }
+
+    /// Picked from the list: that episode, and the list goes a few frames after it has begun to load
+    /// (letting go of one and asking for another takes longer than a frame has too).
+    func pickEpisode(at offset: Int) {
+        guard offset != index else { return closeEpisodes(showingControls: false) }
+        play(at: offset)
+        listTask?.cancel()
+        listTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.07))
+            if !Task.isCancelled { self?.closeEpisodes(showingControls: false) }
         }
     }
 
@@ -1593,7 +1676,9 @@ final class PlayerModel {
     func showControls(autoHide: Bool = true) {
         guard !showsEpisodes else { return } // (the next episode starting under the list, say)
         if !controlsVisible { controlsVisible = true }
+        if controlsLinger { controlsLinger = false } // (they never went)
         readyPreview()
+        readyEpisodes()
         if autoHide { scheduleAutoHide() } else { hideTask?.cancel() }
     }
 

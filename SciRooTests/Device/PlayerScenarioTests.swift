@@ -41,7 +41,7 @@ struct PlayerScenarioTests {
         }
 
         var supplyInUse = PlayerModel.Supply()
-        private let startIndex: Int
+        var startIndex: Int
 
         @discardableResult
         func play() -> PlayerModel {
@@ -700,8 +700,9 @@ extension PlayerScenarioTests {
             try await rig.begun()
             model.videoFill = true
             model.openEpisodes()
-            #expect(model.showsEpisodes && !model.controlsVisible && !model.fillsScreen)
+            #expect(model.showsEpisodes && !model.controlsVisible)
             #expect(model.isPlaying)
+            #expect(await waitUntil(timeout: .seconds(1)) { model.episodesAreIn && !model.fillsScreen })
             model.showControls()
             #expect(!model.controlsVisible)
             model.closeEpisodes()
@@ -710,9 +711,9 @@ extension PlayerScenarioTests {
             model.openEpisodes()
             model.seek(to: 60)
             _ = await waitUntil(timeout: .seconds(4)) { abs(model.player.currentTime().seconds - 60) < 2 }
-            model.play(at: 1)
-            #expect(!model.controlsVisible) // still under the list
-            model.closeEpisodes(showingControls: false)
+            model.pickEpisode(at: 1)
+            #expect(model.index == 1 && !model.controlsVisible) // still under the list, which goes in a moment
+            #expect(await waitUntil(timeout: .seconds(1)) { !model.showsEpisodes && !model.episodesAreIn })
             #expect(await waitUntil(timeout: .seconds(10)) { model.index == 1 && model.player.currentTime().seconds > 0.2 && model.player.timeControlStatus == .playing })
             #expect(model.player.currentTime().seconds < 20)
             model.openEpisodes()
@@ -720,6 +721,16 @@ extension PlayerScenarioTests {
             #expect(!model.showsEpisodes && model.controlsVisible)
             model.openEpisodes() // (the panel has them already)
             #expect(!model.showsEpisodes)
+            model.setControlsOverlaid(true)
+            // made ready while the controls are up, not kept by another arrangement, and closed before it's in: it never comes
+            #expect(!model.hasEpisodeList)
+            #expect(await waitUntil(timeout: .seconds(3)) { model.hasEpisodeList })
+            #expect(!model.episodesAreIn)
+            model.openEpisodes()
+            #expect(model.controlsLinger)
+            model.closeEpisodes(showingControls: false)
+            try await Task.sleep(for: .seconds(0.9))
+            #expect(!model.showsEpisodes && !model.episodesAreIn && !model.controlsLinger)
         }
 
         /// Closed: your place is saved and it stops at once; its picture stays for as long as the

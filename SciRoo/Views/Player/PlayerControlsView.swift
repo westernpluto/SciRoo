@@ -51,25 +51,29 @@ private struct OverlayControls: View {
     @State private var barAlone: EdgeInsets?
 
     private var isShown: Bool { model.controlsVisible && !model.isLocked }
+    private var isThere: Bool { isShown || model.controlsLinger }
 
     var body: some View {
         ZStack {
             PictureTouches(model: model)
             EpisodesOverlay(model: model, safe: frame.safe)
-            if isShown, !model.isFailed {
-                CenterControls(model: model, screen: frame.size)
-                    .transition(.opacity.combined(with: .scale(scale: 0.95)))
-                BottomControls(model: model, insets: frame.insets)
-                    .transition(.opacity.combined(with: .offset(y: 8)))
+            ZStack {
+                if isThere, !model.isFailed {
+                    CenterControls(model: model, screen: frame.size)
+                        .transition(.opacity.combined(with: .scale(scale: 0.95)))
+                    BottomControls(model: model, insets: frame.insets)
+                        .transition(.opacity.combined(with: .offset(y: 8)))
+                }
+                if isThere || (model.isFailed && !model.showsEpisodes) {
+                    TopControls(model: model, insets: bar, close: close)
+                        .transition(.opacity.combined(with: .offset(y: -8)))
+                }
+                ContextualActions(model: model, frame: frame, isRaised: isThere)
             }
-            if isShown || (model.isFailed && !model.showsEpisodes) {
-                TopControls(model: model, insets: bar, close: close)
-                    .transition(.opacity.combined(with: .offset(y: -8)))
-            }
-            ContextualActions(model: model, frame: frame, isRaised: isShown)
+            .modifier(MakesWayForEpisodes(model: model))
             PlayerMessages(model: model, top: frame.insets.top, isLowered: isShown)
             if model.isLocked { UnlockPrompt(model: model, insets: frame.insets) }
-            if !model.showsEpisodes { PlayerFailure(model: model) }
+            PlayerFailure(model: model)
         }
         // the whole screen, once and for all of them: each part doing it for itself was laid out
         // afresh as it left, and drifted as it faded
@@ -79,7 +83,24 @@ private struct OverlayControls: View {
         .onChange(of: EpisodesLayout.make(screen: frame.size, safe: frame.safe, bar: barAlone ?? bar, video: model.videoSize), initial: true) { _, layout in
             model.episodesLayout = layout
         }
+        .onChange(of: frame.size) { model.dropEpisodeList() }
         .onDisappear { model.isLocked = false } // folded: the panel has no lock
+    }
+}
+
+/// Out of the list's way at once, all of it together: each piece of glass blurs what moves behind
+/// it, every frame.
+private struct MakesWayForEpisodes: ViewModifier {
+    let model: PlayerModel
+
+    func body(content: Content) -> some View {
+        let isAside = model.showsEpisodes || model.controlsLinger
+        content
+            .transaction(value: model.controlsLinger) { if !model.controlsVisible { $0.animation = nil } } // (gone once they aren't seen)
+            .opacity(isAside ? 0 : 1)
+            .animation(.easeOut(duration: 0.14), value: isAside)
+            .allowsHitTesting(!isAside)
+            .accessibilityHidden(isAside)
     }
 }
 
@@ -217,12 +238,11 @@ private struct ContextualActions: View {
     private var goesOnTop: Bool { isRaised && frame.size.height < 480 && model.upNext != nil }
 
     var body: some View {
+        let hasRoom = !(model.isScrubbing || model.isLocked || model.isFailed || (model.showsEpisodes && !model.controlsLinger) || model.episodesAreLeaving)
         Group {
-            if model.isScrubbing || model.isLocked || model.isFailed || model.showsEpisodes {
-                EmptyView()
-            } else if let next = model.upNext {
+            if hasRoom, let next = model.upNext {
                 UpNextCard(model: model, episode: next)
-            } else if let skip = model.activeSkip {
+            } else if hasRoom, let skip = model.activeSkip {
                 SkipButton(label: skip.label) { model.performSkip() }
             }
         }
@@ -303,7 +323,7 @@ private struct PlayerFailure: View {
     let model: PlayerModel
 
     var body: some View {
-        if case .failed(let error) = model.phase {
+        if case .failed(let error) = model.phase, !model.showsEpisodes {
             PlayerErrorCard(model: model, error: error)
                 .padding(PlayerMetrics.margin)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -462,7 +482,7 @@ private struct PanelEpisodes: View {
                     EpisodeJump(stops: EpisodeJump.stops(model.episodes)) { jump = $0 }
                 }
                 .padding(.horizontal, PlayerMetrics.margin)
-                EpisodeList(model: model, axis: isWide ? .horizontal : .vertical, margin: PlayerMetrics.margin, bottom: 40, jump: $jump)
+                EpisodeList(model: model, axis: isWide ? .horizontal : .vertical, margin: PlayerMetrics.margin, bottom: 40, jump: $jump) { if $0 != model.index { model.play(at: $0) } }
             }
             .padding(.horizontal, -PlayerMetrics.margin) // (it has its own)
         }

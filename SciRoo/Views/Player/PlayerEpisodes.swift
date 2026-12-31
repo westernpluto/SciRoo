@@ -54,12 +54,14 @@ struct MakesRoomForEpisodes: ViewModifier {
     func body(content: Content) -> some View {
         let known = model.videoSize.width > 0 ? model.videoSize : CGSize(width: 16, height: 9)
         let picture = SubtitleOverlay.pictureRect(video: known, in: frame.size, fill: false)
-        let place = model.showsEpisodes ? model.episodesLayout : nil
-        let scale = place.map { picture.width > 0 ? $0.picture.width / picture.width : 1 } ?? 1
+        let layout = model.episodesLayout
+        let place = model.episodesAreIn ? layout : nil
+        let there = layout.map { picture.width > 0 ? $0.picture.width / picture.width : 1 } ?? 1
+        let scale = place == nil ? 1 : there
         content
             .overlay {
-                CornersOff(picture: picture, radius: (place?.corner ?? 0) / scale)
-                    .fill(.black, style: FillStyle(eoFill: true))
+                CornersOff(picture: picture, radius: (layout?.corner ?? 0) / there)
+                    .opacity(place == nil ? 0 : 1)
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
             }
@@ -88,22 +90,37 @@ struct MakesRoomForEpisodes: ViewModifier {
         }
     }
 
-    /// What rounding the picture's corners takes away, to paint in the black it's on (rounding a
-    /// playing video itself costs a second pass over every frame).
-    nonisolated private struct CornersOff: Shape {
-        var picture: CGRect
-        var radius: CGFloat
+    /// What rounding the picture's corners takes away, painted in the black it's on (rounding a
+    /// playing video itself costs a second pass over every frame): four small pieces that stay as
+    /// they are and are only seen or not, so there's no shape to work out on the way.
+    private struct CornersOff: View {
+        let picture: CGRect
+        let radius: CGFloat
 
-        var animatableData: CGFloat {
-            get { radius }
-            set { radius = newValue }
+        var body: some View {
+            if radius > 0.5 {
+                let side = (radius * 1.6).rounded(.up)
+                ZStack {
+                    ForEach(0..<4) { corner in
+                        let isRight = corner == 1 || corner == 2, isLow = corner > 1
+                        CornerPiece(radius: radius)
+                            .fill(.black)
+                            .frame(width: side, height: side)
+                            .rotationEffect(.degrees(Double(corner) * 90))
+                            .position(x: isRight ? picture.maxX - side / 2 + 1 : picture.minX + side / 2 - 1,
+                                      y: isLow ? picture.maxY - side / 2 + 1 : picture.minY + side / 2 - 1)
+                    }
+                }
+            }
         }
+    }
+
+    /// A square less the round corner at its top left (a point in, so no line of the picture's left).
+    nonisolated private struct CornerPiece: Shape {
+        let radius: CGFloat
 
         func path(in rect: CGRect) -> Path {
-            guard radius > 0.5 else { return Path() }
-            var path = Path(picture.insetBy(dx: -1, dy: -1))
-            path.addRoundedRect(in: picture, cornerSize: CGSize(width: radius, height: radius), style: .continuous)
-            return path
+            Path(rect).subtracting(Path(roundedRect: CGRect(x: 1, y: 1, width: rect.width * 4, height: rect.height * 4), cornerRadius: radius, style: .continuous))
         }
     }
 }
@@ -113,55 +130,135 @@ struct MakesRoomForEpisodes: ViewModifier {
 struct EpisodesOverlay: View {
     let model: PlayerModel
     let safe: EdgeInsets
-    @State private var jump: Int?
 
     var body: some View {
         ZStack {
-            if model.showsEpisodes, let layout = model.episodesLayout {
-                let arrival = AnyTransition.move(edge: layout.isBeside ? .trailing : .bottom).combined(with: .opacity)
-                Color.clear
-                    .contentShape(.rect)
-                    .onTapGesture { model.closeEpisodes() }
-                    .gesture(swipe(layout))
-                    .accessibilityHidden(true)
-                HStack(spacing: PlayerMetrics.gap) {
-                    EpisodesTitle(model: model)
-                    EpisodeJump(stops: EpisodeJump.stops(model.episodes)) { jump = $0 }
-                    Button { model.closeEpisodes() } label: {
-                        Label("Close Episodes", systemImage: layout.isBeside ? "chevron.right" : "chevron.down")
-                            .labelStyle(ToolLabelStyle())
-                            .glassEffect(.regular.interactive(), in: .circle)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("player.episodes.close")
-                }
-                .contentShape(.rect)
-                .gesture(swipe(layout))
-                .frame(width: layout.header.width, height: layout.header.height)
-                .position(x: layout.header.midX, y: layout.header.midY)
-                .transition(layout.isBeside ? arrival : .opacity)
-                .zIndex(1) // (the list comes up under it)
-                EpisodeList(model: model, axis: .vertical, margin: 20, bottom: safe.bottom + 12, jump: $jump) { model.closeEpisodes(showingControls: false) }
-                    .frame(width: layout.list.width, height: layout.list.height)
-                    .clipped() // (a list reaches on up under the clock when that comes back)
-                    .background(alignment: .bottomLeading) {
-                        // all the way up beside the picture, and to the edge of the screen
-                        EpisodeGlow(model: model, isBeside: layout.isBeside)
-                            .frame(width: layout.list.width + (layout.isBeside ? safe.trailing : 0),
-                                   height: layout.list.height + (layout.isBeside ? layout.list.minY : 0))
-                    }
-                    .position(x: layout.list.midX, y: layout.list.midY)
-                    .transition(arrival)
+            BackToPicture(model: model)
+            if model.hasEpisodeList, let layout = model.episodesLayout {
+                EpisodesPanel(model: model, layout: layout, bottom: safe.bottom, trailing: safe.trailing)
+                    .transition(.identity) // (it's made and taken away out of sight)
             }
         }
         .accessibilityAction(.escape) { model.closeEpisodes() }
         .onChange(of: model.isFailed) { _, failed in if failed { model.closeEpisodes() } } // (it says what went wrong)
     }
+}
 
-    private func swipe(_ layout: EpisodesLayout) -> some Gesture {
+/// A tap beside the list. (Always there, and only sometimes to be touched: added as the list
+/// opens, it alone took as long as a frame has.)
+private struct BackToPicture: View {
+    let model: PlayerModel
+
+    var body: some View {
+        Color.clear
+            .contentShape(.rect)
+            .onTapGesture { model.closeEpisodes() }
+            .gesture(ThrowAway(model: model))
+            .allowsHitTesting(model.showsEpisodes)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A swipe the way the list came from.
+private struct ThrowAway: Gesture {
+    let model: PlayerModel
+
+    var body: some Gesture {
         DragGesture(minimumDistance: 12).onEnded { value in
-            let thrown = layout.isBeside ? value.predictedEndTranslation.width : value.predictedEndTranslation.height
+            let thrown = model.episodesLayout?.isBeside == true ? value.predictedEndTranslation.width : value.predictedEndTranslation.height
             if thrown > 100 { model.closeEpisodes() }
+        }
+    }
+}
+
+/// The list with its title and buttons, off the edge of the screen until it's wanted. It comes and
+/// goes as it is: one thing that moves, with nothing in it made, laid out or blurred on the way
+/// (its buttons aren't glass for that reason, and there's only black behind them).
+private struct EpisodesPanel: View {
+    let model: PlayerModel
+    let layout: EpisodesLayout
+    let bottom: CGFloat
+    let trailing: CGFloat
+    @State private var jump: Int?
+
+    var body: some View {
+        ZStack {
+            EpisodeList(model: model, axis: .vertical, margin: 20, bottom: bottom + 12, jump: $jump) { model.pickEpisode(at: $0) }
+                .frame(width: layout.list.width, height: layout.list.height)
+                .clipped() // (a list reaches on up under the clock when that comes back)
+                .background(alignment: .bottomLeading) {
+                    // all the way up beside the picture, and to the edge of the screen
+                    EpisodeGlow(model: model, isBeside: layout.isBeside)
+                        .frame(width: layout.list.width + (layout.isBeside ? trailing : 0),
+                               height: layout.list.height + (layout.isBeside ? layout.list.minY : 0))
+                }
+                .position(x: layout.list.midX, y: layout.list.midY)
+                .modifier(OffScreen(model: model, by: away))
+            header
+                .frame(width: layout.header.width, height: layout.header.height)
+                .position(x: layout.header.midX, y: layout.header.midY)
+                .modifier(OffScreen(model: model, by: layout.isBeside ? away : .zero, fades: !layout.isBeside))
+        }
+        .modifier(WithinReach(model: model))
+    }
+
+    /// How far off it waits.
+    private var away: CGSize {
+        layout.isBeside ? CGSize(width: layout.list.width + trailing, height: 0) : CGSize(width: 0, height: layout.list.height)
+    }
+
+    private var header: some View {
+        HStack(spacing: PlayerMetrics.gap) {
+            EpisodesTitle(model: model)
+            EpisodeJump(stops: EpisodeJump.stops(model.episodes), isGlass: false) { jump = $0 }
+            Button { model.closeEpisodes() } label: {
+                Label("Close Episodes", systemImage: layout.isBeside ? "chevron.right" : "chevron.down")
+                    .labelStyle(ToolLabelStyle())
+                    .background(.white.opacity(0.14), in: .circle)
+            }
+            .buttonStyle(PressedStyle())
+            .accessibilityIdentifier("player.episodes.close")
+        }
+        .contentShape(.rect)
+        .gesture(ThrowAway(model: model))
+    }
+
+    /// Only as it's drawn (see `MakesRoomForEpisodes`): a list that knows it's moved works out its
+    /// edges again at every step. A view of its own, so opening redraws this and not the list.
+    private struct OffScreen: ViewModifier {
+        let model: PlayerModel
+        let by: CGSize
+        var fades = false
+
+        func body(content: Content) -> some View {
+            let isIn = model.episodesAreIn
+            content
+                .modifier(Shifted(by: isIn ? .zero : by).ignoredByLayout())
+                .opacity(fades && !isIn ? 0 : 1)
+        }
+    }
+
+    nonisolated private struct Shifted: GeometryEffect {
+        var by: CGSize
+
+        var animatableData: CGSize.AnimatableData {
+            get { by.animatableData }
+            set { by.animatableData = newValue }
+        }
+
+        func effectValue(size: CGSize) -> ProjectionTransform {
+            ProjectionTransform(CGAffineTransform(translationX: by.width, y: by.height))
+        }
+    }
+
+    /// Out of sight, it isn't there: not to touch, nor for VoiceOver.
+    private struct WithinReach: ViewModifier {
+        let model: PlayerModel
+
+        func body(content: Content) -> some View {
+            content
+                .allowsHitTesting(model.showsEpisodes)
+                .accessibilityHidden(!model.showsEpisodes)
         }
     }
 }
@@ -217,7 +314,7 @@ struct EpisodeList: View {
     /// An episode (its place in the list) to go to.
     @Binding var jump: Int?
     /// Picked: another one, or the one that's playing.
-    var onPick: () -> Void = {}
+    let onPick: (Int) -> Void
     @State private var width: CGFloat = 400
 
     var body: some View {
@@ -226,8 +323,7 @@ struct EpisodeList: View {
                 // lazy: a long runner has over a thousand of these
                 let episodes = ForEach(Array(model.episodes.enumerated()), id: \.element.listID) { offset, episode in
                     Button {
-                        if offset != model.index { model.play(at: offset) }
-                        onPick()
+                        onPick(offset)
                     } label: {
                         if axis == .vertical {
                             PlayerEpisodeRow(model: model, episode: episode, isCurrent: offset == model.index, isRoomy: width >= 400)
@@ -256,10 +352,7 @@ struct EpisodeList: View {
                     LinearGradient(colors: [.black.opacity(0), .black], startPoint: .top, endPoint: .bottom).frame(height: 36).allowsHitTesting(false)
                 }
             }
-            .onAppear { reader.scrollTo(model.episode.listID, anchor: anchor) }
-            .onChange(of: model.index) { _, _ in
-                withAnimation { reader.scrollTo(model.episode.listID, anchor: anchor) }
-            }
+            .background { KeepsPlace(model: model) { reader.scrollTo(model.episode.listID, anchor: anchor) } }
             .onChange(of: jump) { _, offset in
                 guard let offset, model.episodes.indices.contains(offset) else { return }
                 jump = nil
@@ -273,6 +366,37 @@ struct EpisodeList: View {
     private var anchor: UnitPoint { axis == .vertical ? .top : .leading }
 }
 
+/// A list at the episode that's playing: from the start, as another begins, and again once the
+/// list is out of sight (never while it's on its way there).
+private struct KeepsPlace: View {
+    let model: PlayerModel
+    let go: () -> Void
+    /// The episode it's at.
+    @State private var place: Int?
+
+    private var isSeen: Bool { model.episodesAreIn || !model.controlsOverlaid }
+
+    var body: some View {
+        Color.clear
+            .onAppear { go(); place = model.index }
+            .onChange(of: model.index) { _, index in
+                guard isSeen else { return }
+                withAnimation { go() }
+                place = index
+            }
+            .onChange(of: isSeen) { _, seen in
+                if seen, place != model.index { go(); place = model.index }
+            }
+            .task(id: isSeen ? nil : model.index) {
+                guard !isSeen else { return }
+                try? await Task.sleep(for: .seconds(0.7))
+                guard !Task.isCancelled, !isSeen else { return }
+                go()
+                place = model.index
+            }
+    }
+}
+
 /// "Go to 601–700": for shows with more episodes than anyone wants to scroll through.
 struct EpisodeJump: View {
     struct Stop: Identifiable {
@@ -281,6 +405,7 @@ struct EpisodeJump: View {
     }
 
     let stops: [Stop]
+    var isGlass = true
     let go: (Int) -> Void
 
     /// Every 25, 50 or 100 episodes; none for a season or two.
@@ -308,10 +433,23 @@ struct EpisodeJump: View {
                 .padding(.horizontal, 16)
                 .frame(height: PlayerMetrics.button)
                 .contentShape(.capsule)
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .modifier(ButtonGround(isGlass: isGlass))
             }
             .menuOrder(.fixed)
             .accessibilityLabel("Go to Episode")
+        }
+    }
+}
+
+/// Glass, or on black a plain light shape (glass that isn't seen is still there to draw).
+private struct ButtonGround: ViewModifier {
+    let isGlass: Bool
+
+    func body(content: Content) -> some View {
+        if isGlass {
+            content.glassEffect(.regular.interactive(), in: .capsule)
+        } else {
+            content.background(.white.opacity(0.14), in: .capsule)
         }
     }
 }
@@ -452,10 +590,7 @@ private struct MarkedStill: View {
             .overlay {
                 if isCurrent {
                     Color.black.opacity(0.25)
-                    Image(systemName: "waveform")
-                        .font(.system(size: 17, weight: .bold))
-                        .foregroundStyle(.white)
-                        .symbolEffect(.variableColor.iterative, isActive: model.isPlaying)
+                    NowPlayingBars(model: model)
                         .frame(width: 38, height: 38)
                         .background(.black.opacity(0.6), in: .circle)
                 } else if progress?.isFinished == true {
@@ -470,5 +605,65 @@ private struct MarkedStill: View {
             .overlay {
                 RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.1), lineWidth: 1)
             }
+    }
+}
+
+/// The bars that move on the episode that's playing (still while it's paused, and out of sight).
+private struct NowPlayingBars: View {
+    let model: PlayerModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Bars(isMoving: model.isPlaying && !reduceMotion && (model.episodesAreIn || !model.controlsOverlaid))
+            .accessibilityHidden(true)
+    }
+
+    /// Core Animation moves them, once told: a symbol's own effect is drawn again by the app for
+    /// every frame, over a playing video.
+    private struct Bars: UIViewRepresentable {
+        let isMoving: Bool
+
+        func makeUIView(context: Context) -> BarsView { BarsView() }
+        func updateUIView(_ view: BarsView, context: Context) { view.isMoving = isMoving }
+    }
+
+    private final class BarsView: UIView {
+        private static let rest: [CGFloat] = [0.42, 0.85, 0.6, 0.34]
+        private let bars = BarsView.rest.map { _ in CALayer() }
+        var isMoving = false { didSet { if isMoving != oldValue { move() } } }
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            for (bar, rest) in zip(bars, Self.rest) {
+                bar.backgroundColor = UIColor.white.cgColor
+                bar.bounds = CGRect(x: 0, y: 0, width: 3, height: 18)
+                bar.cornerRadius = 1.5
+                bar.transform = CATransform3DMakeScale(1, rest, 1)
+                layer.addSublayer(bar)
+            }
+        }
+
+        required init?(coder: NSCoder) { fatalError("not used from a storyboard") }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            for (index, bar) in bars.enumerated() {
+                bar.position = CGPoint(x: bounds.midX + (CGFloat(index) - 1.5) * 5.5, y: bounds.midY)
+            }
+        }
+
+        private func move() {
+            for (index, bar) in bars.enumerated() {
+                guard isMoving else { bar.removeAnimation(forKey: "playing"); continue }
+                let rest = Self.rest[index], dance = CAKeyframeAnimation(keyPath: "transform.scale.y")
+                dance.values = [rest, 0.95 - rest * 0.3, 0.3 + rest * 0.3, 1, rest]
+                dance.duration = 1.1 + Double(index % 3) * 0.17
+                dance.calculationMode = .cubic
+                dance.repeatCount = .infinity
+                dance.isRemovedOnCompletion = false // (it goes on after you've been elsewhere)
+                bar.add(dance, forKey: "playing")
+            }
+        }
     }
 }

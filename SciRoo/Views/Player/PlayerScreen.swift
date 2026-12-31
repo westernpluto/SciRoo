@@ -117,22 +117,41 @@ struct PlayerArrangement: View {
     let model: PlayerModel
     let close: () -> Void
 
-    private var immersive: Bool { model.controlsOverlaid && !model.controlsVisible }
-
     var body: some View {
         ArrangementView {
-            PlayerControlsView(model: model, close: close)
+            Color.clear.overlay { PlayerControlsView(model: model, close: close) }
         } secondary: {
-            VideoStageView(model: model)
+            Color.clear.overlay { VideoStageView(model: model) }
         }
         .arrangementViewStyle(.overlay)
-        .statusBarHidden(immersive)
-        .persistentSystemOverlays(immersive ? .hidden : .automatic)
-        .animation(EpisodesLayout.motion, value: model.showsEpisodes) // (first: the controls go at its pace)
-        .animation(.easeInOut(duration: 0.25), value: model.controlsVisible)
-        .animation(.easeInOut(duration: 0.25), value: model.isLocked)
-        .animation(.easeInOut(duration: 0.25), value: model.isFailed)
-        .animation(.smooth, value: model.controlsOverlaid)
+        .modifier(ClockHides(model: model))
+        .modifier(PlayerMotion(model: model))
+    }
+
+    /// (these are what changes as controls and lists come and go, apart from the arrangement: made
+    /// again, that tells everything in it to look at itself afresh, down to each line of text)
+    private struct PlayerMotion: ViewModifier {
+        let model: PlayerModel
+
+        func body(content: Content) -> some View {
+            content
+                .animation(EpisodesLayout.motion, value: model.episodesAreIn)
+                .animation(.easeInOut(duration: 0.25), value: model.controlsVisible)
+                .animation(.easeInOut(duration: 0.25), value: model.isLocked)
+                .animation(.easeInOut(duration: 0.25), value: model.isFailed)
+                .animation(.smooth, value: model.controlsOverlaid)
+        }
+    }
+
+    private struct ClockHides: ViewModifier {
+        let model: PlayerModel
+
+        func body(content: Content) -> some View {
+            let immersive = model.controlsOverlaid && !model.controlsVisible
+            content
+                .statusBarHidden(immersive)
+                .persistentSystemOverlays(immersive ? .hidden : .automatic)
+        }
     }
 }
 

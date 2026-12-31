@@ -85,6 +85,20 @@ struct MotionTests {
             return found
         }
 
+        /// The main thread's time in each of the frames after something's done, in milliseconds.
+        func costs(frames: Int, after change: () -> Void) async -> [Double] {
+            await frame()
+            var last = MotionTests.mainThreadSeconds(), costs: [Double] = []
+            change()
+            for _ in 0..<frames {
+                await frame()
+                let now = MotionTests.mainThreadSeconds()
+                costs.append((now - last) * 1000)
+                last = now
+            }
+            return costs
+        }
+
         /// One frame drawn.
         func frame() async {
             await withCheckedContinuation { continuation in
@@ -214,6 +228,46 @@ struct MotionTests {
         #expect(effects.blurs == 0, "Something's blurred live behind a list that scrolls over a playing video")
         #expect(effects.masks == 0, "The list is drawn twice to fade its edges")
         #expect(cost < 8, "Each frame of scrolling takes \(cost) ms of the main thread")
+    }
+
+    /// The list coming in over a playing episode and going again: what each frame of that costs.
+    @Test(arguments: [CGSize(width: 951, height: 669), CGSize(width: 466, height: 678)])
+    func episodeListSlidesLightly(size: CGSize) async throws {
+        let rig = try await PlayerScenarioTests.Rig()
+        let pictures = try await TestStreams.start()
+        rig.anime = Anime(id: "slide", title: "Slide", source: .miruro, malID: 1)
+        rig.episodes = (1...300).map {
+            Episode(id: "\($0)", number: "\($0)", source: .miruro, title: "An episode's name, number \($0)", thumbnail: pictures.picture($0, from: "a"),
+                    overview: "What it's about, at some length, so that it takes two lines of its row in the list.", runtime: 24)
+        }
+        rig.startIndex = 200
+        let model = rig.play()
+        defer { model.teardown() }
+        for _ in 0..<100 where !(model.isPlaying && model.currentTime > 0.5) { try await Task.sleep(for: .seconds(0.1)) }
+        try #require(model.isPlaying && model.currentTime > 0.5)
+        let stage = try Stage(PlayerArrangement(model: model, close: {}).toolbarVerticalBehavior(.disabled).environment(rig.history).preferredColorScheme(.dark), size: size)
+        defer { stage.close() }
+        try await Task.sleep(for: .seconds(0.8))
+        var worst: [Bool: [Double]] = [:]
+        for round in 0..<4 {
+            model.showControls(autoHide: false)
+            try await Task.sleep(for: .seconds(1.1)) // (as long as it takes to reach for the button)
+            model.openEpisodes()
+            #expect(model.hasEpisodeList, "The list wasn't made before it was asked for")
+            for _ in 0..<60 where !model.episodesAreIn { await stage.frame() }
+            for isOpening in [true, false] {
+                let costs = await stage.costs(frames: 30) { if !isOpening { model.closeEpisodes(showingControls: false) } }
+                worst[isOpening, default: []].append(costs.max() ?? 0)
+                print("MOTION slide \(Int(size.width)) \(round) \(isOpening ? "in " : "out"): mean \(String(format: "%.1f", costs.reduce(0, +) / 30)) worst \(String(format: "%.1f", costs.max() ?? 0)) ms |",
+                      costs.map { String(format: "%.0f", $0) }.joined(separator: " "))
+                try await Task.sleep(for: .seconds(0.6))
+            }
+        }
+        // (the middle of the four: one that something else on the Mac held up doesn't count)
+        for (isOpening, frames) in worst {
+            #expect(frames.sorted()[1] < 12, "The list \(isOpening ? "opens" : "closes") with a stop: a frame of it took \(frames) ms")
+        }
+        #expect(stage.effects().blurs == 0)
     }
 
     /// The main thread's own processor time (these tests run on it).

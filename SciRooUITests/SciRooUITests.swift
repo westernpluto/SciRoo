@@ -524,7 +524,7 @@ final class SciRooUITests: XCTestCase {
                 for _ in 0..<4 {
                     let button = app.buttons["player.episodes.open"].firstMatch
                     if button.exists { button.tap() } else { video.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.22)).tap() }
-                    if closeList.waitForExistence(timeout: 1.5) { Thread.sleep(forTimeInterval: 0.8); return true }
+                    if closeList.waitToBeTapped(1.5) { Thread.sleep(forTimeInterval: 0.8); return true }
                 }
                 tour.problem("The episodes didn't open")
                 return false
@@ -554,7 +554,7 @@ final class SciRooUITests: XCTestCase {
             if XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: third, object: video)], timeout: 60) != .completed {
                 tour.problem("Episode 3 didn't play: \(video.label), \(video.value ?? "")")
             }
-            if closeList.exists { tour.problem("The list stayed after picking") }
+            if closeList.isHittable { tour.problem("The list stayed after picking") }
             guard open() else { return }
             tour.shot("episodes \(show), at 3")
             tour.finish()
@@ -591,16 +591,16 @@ final class SciRooUITests: XCTestCase {
             let screen = app.frame
             if !screen.contains(close.frame) || !screen.contains(episodes.frame) { tour.problem("Controls off the screen: \(episodes.frame) in \(screen)") }
             tour.shot("turned \(index) controls")
-            for _ in 0..<3 where !closeList.exists { // (the controls may hide just before the tap)
+            for _ in 0..<3 where !closeList.isHittable { // (the controls may hide just before the tap)
                 if up(episodes), episodes.isHittable { episodes.tap() }
-                _ = closeList.waitForExistence(timeout: 2)
+                _ = closeList.waitToBeTapped(2)
             }
-            guard closeList.exists else { return tour.problem("The episodes didn't open, turned") }
+            guard closeList.isHittable else { return tour.problem("The episodes didn't open, turned") }
             Thread.sleep(forTimeInterval: 0.8)
             tour.shot("turned \(index) episodes")
             device.orientation = .portrait
             Thread.sleep(forTimeInterval: 1.5)
-            guard closeList.waitForExistence(timeout: 6) else { return tour.problem("Turned with the episodes up: they went") }
+            guard closeList.waitToBeTapped(6) else { return tour.problem("Turned with the episodes up: they went") }
             tour.shot("turned \(index) episodes, back upright")
             closeList.tap()
             guard up(close) else { return tour.problem("Turned back: no controls") }
@@ -687,9 +687,9 @@ final class SciRooUITests: XCTestCase {
             }
             mark("controls"); up(app.buttons["player.episodes.open"].firstMatch); pause(0.6)
             mark("list opens")
-            for _ in 0..<4 where !app.buttons["Close Episodes"].exists { // (the controls may hide just before the tap)
+            for _ in 0..<4 where !app.buttons["Close Episodes"].firstMatch.isHittable { // (the controls may hide just before the tap)
                 up(app.buttons["player.episodes.open"].firstMatch); app.buttons["player.episodes.open"].firstMatch.tap()
-                _ = app.buttons["Close Episodes"].waitForExistence(timeout: 1.5)
+                _ = app.buttons["Close Episodes"].firstMatch.waitToBeTapped(1.5)
             }
             pause(1.2)
             for index in 1...3 { mark("list down \(index)"); drag(app, from: 0.85, to: 0.45, x: 0.8, fast: index == 3); pause(0.8) }
@@ -972,4 +972,17 @@ struct Tour {
     let parts = first.split(separator: ":").compactMap { Int($0) }
     guard !parts.isEmpty else { return nil }
     return parts.reduce(0) { $0 * 60 + $1 }
+}
+
+extension XCUIElement {
+    /// There, and to be touched. (The player's list is made before it's asked for: until then it's
+    /// there, off the screen.)
+    @MainActor func waitToBeTapped(_ timeout: TimeInterval) -> Bool {
+        let end = Date.now.addingTimeInterval(timeout)
+        while Date.now < end {
+            if exists, isHittable { return true }
+            usleep(100_000)
+        }
+        return false
+    }
 }
