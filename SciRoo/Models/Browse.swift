@@ -75,6 +75,11 @@ nonisolated struct BrowseCategory: Identifiable, Hashable, Codable, Sendable {
     ].map(genre) + ["Isekai", "Shounen", "Seinen", "School", "Martial Arts", "Iyashikei"].map(tag)
 }
 
+/// A show standing for a list or genre on its tile.
+nonisolated struct CategoryArt: Codable, Hashable, Sendable {
+    var cover: URL
+}
+
 /// One page of a list.
 nonisolated struct CategoryPage: Sendable {
     var items: [BrowseItem]

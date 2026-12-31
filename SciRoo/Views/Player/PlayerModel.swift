@@ -55,6 +55,12 @@ final class PlayerModel {
     var isScrubbing = false
     var scrubTime: Double = 0
     var videoFill = false
+    /// The episodes are up, and the picture has moved over for them (see `EpisodesLayout`).
+    private(set) var showsEpisodes = false
+    /// Where they and the picture go on this screen.
+    var episodesLayout: EpisodesLayout?
+    /// The picture fills the screen (not while it shares it).
+    var fillsScreen: Bool { videoFill && !showsEpisodes }
     var isPictureInPictureActive = false
     /// A source the player tried to switch to that wants Cloudflare's check first; the screen
     /// shows the check and switches once it's done.
@@ -1473,6 +1479,7 @@ final class PlayerModel {
 
     func setControlsOverlaid(_ overlaid: Bool) {
         controlsOverlaid = overlaid
+        showsEpisodes = false // (folded: the panel has them)
         showControls(autoHide: overlaid)
     }
 
@@ -1480,6 +1487,22 @@ final class PlayerModel {
         guard controlsVisible, controlsOverlaid else { return }
         hideTask?.cancel()
         controlsVisible = false
+    }
+
+    /// The episodes in place of the controls.
+    func openEpisodes() {
+        guard controlsOverlaid else { return }
+        hideTask?.cancel()
+        showsEpisodes = true
+        controlsVisible = false
+    }
+
+    /// Back to the picture: with the controls the list was opened from, or straight to the
+    /// episode that was picked.
+    func closeEpisodes(showingControls: Bool = true) {
+        guard showsEpisodes else { return }
+        showsEpisodes = false
+        if showingControls { showControls() }
     }
 
     func toggleControls() {
@@ -1491,6 +1514,7 @@ final class PlayerModel {
     }
 
     func showControls(autoHide: Bool = true) {
+        guard !showsEpisodes else { return } // (the next episode starting under the list, say)
         if !controlsVisible { controlsVisible = true }
         if autoHide { scheduleAutoHide() } else { hideTask?.cancel() }
     }

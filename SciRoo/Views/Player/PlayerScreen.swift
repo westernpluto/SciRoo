@@ -128,6 +128,7 @@ struct PlayerArrangement: View {
         .arrangementViewStyle(.overlay)
         .statusBarHidden(immersive)
         .persistentSystemOverlays(immersive ? .hidden : .automatic)
+        .animation(EpisodesLayout.motion, value: model.showsEpisodes) // (first: the controls go at its pace)
         .animation(.easeInOut(duration: 0.25), value: model.controlsVisible)
         .animation(.easeInOut(duration: 0.25), value: model.isLocked)
         .animation(.easeInOut(duration: 0.25), value: model.isFailed)
@@ -151,15 +152,18 @@ struct VideoStageView: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            VideoSurface(model: model, fill: model.videoFill)
-                .ignoresSafeArea()
-                .accessibilityLabel("Video, \(model.anime.title), episode \(model.episode.number)")
-                .accessibilityValue(status)
-                .accessibilityIdentifier("player.video")
-            StandInStill(model: model)
-            PictureShade(model: model)
-            PlayerSubtitles(model: model)
-            WaitingSpinner(model: model)
+            ZStack {
+                VideoSurface(model: model, fill: model.fillsScreen)
+                    .ignoresSafeArea()
+                    .accessibilityLabel("Video, \(model.anime.title), episode \(model.episode.number)")
+                    .accessibilityValue(status)
+                    .accessibilityIdentifier("player.video")
+                StandInStill(model: model)
+                PictureShade(model: model)
+                PlayerSubtitles(model: model)
+                WaitingSpinner(model: model)
+            }
+            .modifier(MakesRoomForEpisodes(model: model))
         }
         .contentShape(.rect)
         .gesture(MagnifyGesture().onEnded { value in
@@ -249,15 +253,17 @@ private struct PlayerSubtitles: View {
     /// How far up the picture's own bottom is covered by the controls.
     private var lift: CGFloat {
         guard isCovered else { return 0 }
-        let picture = SubtitleOverlay.pictureRect(video: model.videoSize, in: screen.size, fill: model.videoFill)
-        return max(model.coveredBottom + 4 - max(screen.size.height - picture.maxY, 0), 0)
+        let picture = SubtitleOverlay.pictureRect(video: model.videoSize, in: screen.size, fill: model.fillsScreen)
+        // (less the margin the file keeps at the bottom itself: on a phone on its side that much more
+        // would put the line behind the buttons in the middle)
+        return max(model.coveredBottom + 4 - max(screen.size.height - picture.maxY, 0) - picture.height * 0.06, 0)
     }
 
     var body: some View {
         Group {
             if let ass = model.assRenderer {
                 // (the file's own margins already keep dialogue off the edge)
-                ASSSubtitleView(renderer: ass, videoSize: model.videoSize, fill: model.videoFill,
+                ASSSubtitleView(renderer: ass, videoSize: model.videoSize, fill: model.fillsScreen,
                                 visible: model.subtitlesEnabled, textScale: scale, bottomInset: lift,
                                 time: { [weak model] in model?.subtitleTime() ?? 0 })
                     .ignoresSafeArea()
@@ -268,8 +274,8 @@ private struct PlayerSubtitles: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onGeometryChange(for: Screen.self) { proxy in
-            let safe = proxy.safeAreaInsets
-            return Screen(size: CGSize(width: proxy.size.width + safe.leading + safe.trailing, height: proxy.size.height + safe.top + safe.bottom),
+            let safe = proxy.settledSafeArea, inside = proxy.settledSize
+            return Screen(size: CGSize(width: (inside.width + safe.leading + safe.trailing).settled, height: (inside.height + safe.top + safe.bottom).settled),
                           top: safe.top, bottom: safe.bottom)
         } action: { screen = $0 }
         .allowsHitTesting(false)
@@ -286,7 +292,7 @@ private struct SubtitleLayer: View {
 
     var body: some View {
         SubtitleOverlay(cues: model.activeCues, clock: model.subtitleClock, videoSize: model.videoSize,
-                        fill: model.videoFill, scale: scale, bottomInset: bottomInset, topInset: topInset)
+                        fill: model.fillsScreen, scale: scale, bottomInset: bottomInset, topInset: topInset)
     }
 }
 

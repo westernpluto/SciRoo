@@ -462,7 +462,7 @@ final class SciRooUITests: XCTestCase {
 
         app.buttons["Episodes"].firstMatch.tap(); pause(1.5)
         tour.shot("player 08 episodes")
-        app.buttons["Close"].firstMatch.tap(); pause(1)
+        app.buttons["Close Episodes"].firstMatch.tap(); pause(1)
         if !video.exists { return tour.problem("Closing the episodes closed the player") }
 
         // held down the line, so the picture there has time to come
@@ -499,7 +499,119 @@ final class SciRooUITests: XCTestCase {
         tour.finish()
     }
 
+    /// The episodes, from the player: the picture makes room and plays on; back to it by the
+    /// button and by the picture; another episode picked; and a long runner's far end.
     @MainActor
+    func test9EpisodesInThePlayer() throws {
+        for (show, count) in [("One Piece", 1000), ("Frieren", 28)] {
+            let tour = Tour(app: launchApp(searching: show), test: self)
+            let app = tour.app
+            guard tour.openPoster(NSPredicate(format: "identifier == 'poster' AND label CONTAINS[c] %@", show), name: show) else { return }
+            let play = tour.element("detail.play")
+            guard play.waitForExistence(timeout: 60) else { return tour.problem("No Play button") }
+            Thread.sleep(forTimeInterval: 1.5)
+            play.tap()
+            let video = tour.element("player.video")
+            guard video.waitForExistence(timeout: 15) else { return tour.problem("The player didn't open") }
+            tour.waitForValue(of: video, toStartWith: "Playing", timeout: 75, step: "\(show) plays")
+            let closeList = app.buttons["Close Episodes"].firstMatch
+            /// The controls up, then the list.
+            func open() -> Bool {
+                for _ in 0..<4 {
+                    let button = app.buttons["Episodes"].firstMatch
+                    if button.exists { button.tap() } else { video.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.22)).tap() }
+                    if closeList.waitForExistence(timeout: 1.5) { Thread.sleep(forTimeInterval: 0.8); return true }
+                }
+                tour.problem("The episodes didn't open")
+                return false
+            }
+            guard open() else { return }
+            tour.shot("episodes \(show)")
+            if !(video.value as? String ?? "").hasPrefix("Playing") { tour.problem("It stopped for the list: \(video.value ?? "")") }
+            if app.buttons["Playback Options"].exists { tour.problem("The controls are still up under the list") }
+
+            if count > 40 {
+                app.buttons["Go to Episode"].firstMatch.tap()
+                Thread.sleep(forTimeInterval: 0.8)
+                tour.shot("episodes \(show), go to")
+                app.buttons.matching(NSPredicate(format: "label BEGINSWITH '901'")).firstMatch.tap()
+                Thread.sleep(forTimeInterval: 1.5)
+                tour.shot("episodes \(show), 901")
+                if !app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Episode 901'")).firstMatch.isHittable { tour.problem("Go to 901 didn't") }
+                closeList.tap()
+                tour.element("player.close").tap()
+                continue
+            }
+            closeList.tap()
+            if !app.buttons["Playback Options"].firstMatch.waitForExistence(timeout: 2) { tour.problem("No controls after closing the list") }
+            guard open() else { return }
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Episode 3,'")).firstMatch.tap()
+            let third = NSPredicate(format: "label CONTAINS 'episode 3' AND value BEGINSWITH 'Playing'")
+            if XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: third, object: video)], timeout: 60) != .completed {
+                tour.problem("Episode 3 didn't play: \(video.label), \(video.value ?? "")")
+            }
+            if closeList.exists { tour.problem("The list stayed after picking") }
+            guard open() else { return }
+            tour.shot("episodes \(show), at 3")
+            tour.finish()
+        }
+    }
+
+    /// The phone turned at any moment: as the player opens, with the controls up, with the
+    /// episodes up. It goes on, laid out for the way it's held.
+    @MainActor
+    func test10TurningThePhone() throws {
+        let tour = Tour(app: launchApp(searching: "Frieren"), test: self)
+        let app = tour.app, device = XCUIDevice.shared
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait } // (however it ends)
+        guard tour.openPoster(NSPredicate(format: "identifier == 'poster' AND label CONTAINS[c] 'Frieren'"), name: "Frieren") else { return }
+        let play = tour.element("detail.play"), video = tour.element("player.video"), close = tour.element("player.close")
+        for (index, way) in [UIDeviceOrientation.landscapeLeft, .landscapeRight, .landscapeLeft].enumerated() {
+            guard play.waitForExistence(timeout: 60) else { return tour.problem("No Play button") }
+            Thread.sleep(forTimeInterval: 1.5)
+            play.tap()
+            // at once; as it slides up; once it's there
+            Thread.sleep(forTimeInterval: [0, 0.35, 2][index])
+            device.orientation = way
+            guard video.waitForExistence(timeout: 15) else { return tour.problem("Turned as it opened (\(index)): no player") }
+            tour.waitForValue(of: video, toStartWith: "Playing", timeout: 75, step: "Turned as it opened (\(index)): it plays")
+            let closeList = app.buttons["Close Episodes"].firstMatch, episodes = app.buttons["Episodes"].firstMatch
+            func up(_ button: XCUIElement) -> Bool {
+                for _ in 0..<4 where !button.exists {
+                    video.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.3)).tap()
+                    _ = button.waitForExistence(timeout: 1.5)
+                }
+                return button.exists
+            }
+            guard up(episodes) else { return tour.problem("Turned as it opened (\(index)): no controls") }
+            let screen = app.frame
+            if !screen.contains(close.frame) || !screen.contains(episodes.frame) { tour.problem("Controls off the screen: \(episodes.frame) in \(screen)") }
+            tour.shot("turned \(index) controls")
+            for _ in 0..<3 where !closeList.exists { // (the controls may hide just before the tap)
+                if up(episodes), episodes.isHittable { episodes.tap() }
+                _ = closeList.waitForExistence(timeout: 2)
+            }
+            guard closeList.exists else { return tour.problem("The episodes didn't open, turned") }
+            Thread.sleep(forTimeInterval: 0.8)
+            tour.shot("turned \(index) episodes")
+            device.orientation = .portrait
+            Thread.sleep(forTimeInterval: 1.5)
+            guard closeList.waitForExistence(timeout: 6) else { return tour.problem("Turned with the episodes up: they went") }
+            tour.shot("turned \(index) episodes, back upright")
+            closeList.tap()
+            guard up(close) else { return tour.problem("Turned back: no controls") }
+            device.orientation = way
+            Thread.sleep(forTimeInterval: 1)
+            device.orientation = .portrait
+            Thread.sleep(forTimeInterval: 1)
+            tour.waitForValue(of: video, toStartWith: "Playing", timeout: 10, step: "Turned there and back with the controls up")
+            guard up(close) else { return tour.problem("Turned there and back: no controls") }
+            close.tap()
+        }
+        tour.finish()
+    }
+
+        @MainActor
     private func launchApp(searching query: String? = nil, holdingControls: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += ["-uiTesting", "YES"]
@@ -528,9 +640,13 @@ struct Tour {
 
     func shot(_ name: String) {
         dismissChallengeIfShown()
-        let screenshot = app.screenshot()
+        // (turned, the app's own comes out cropped)
+        let isTurned = XCUIDevice.shared.orientation.isLandscape
+        let screenshot = isTurned ? XCUIScreen.main.screenshot() : app.screenshot()
         if let folder = ProcessInfo.processInfo.environment["SCIROO_SHOTS"] {
-            try? screenshot.pngRepresentation.write(to: URL(filePath: folder).appending(path: name.replacingOccurrences(of: " ", with: "-") + ".png"))
+            let image = screenshot.image
+            let upright = isTurned ? UIGraphicsImageRenderer(size: image.size).pngData { _ in image.draw(at: .zero) } : screenshot.pngRepresentation
+            try? upright.write(to: URL(filePath: folder).appending(path: name.replacingOccurrences(of: " ", with: "-") + ".png"))
         }
         let attachment = XCTAttachment(screenshot: screenshot)
         attachment.name = name

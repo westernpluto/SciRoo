@@ -38,6 +38,37 @@ final class BrowseStore {
         }
     }
 
+    // MARK: The tiles' art
+
+    /// A show for each of Browse's tiles, by the list's path.
+    private(set) var art: [String: CategoryArt] = [:]
+    @ObservationIgnored private var artLoading = false
+    @ObservationIgnored private var artLoadedAt: Date?
+
+    nonisolated private struct SavedArt: Codable {
+        var date: Date
+        var art: [String: CategoryArt]
+    }
+
+    nonisolated static let savedArtURL = AppFolders.caches.appending(path: "browse-art.json")
+
+    /// The saved covers at once, and new ones when those are a day old (lists change slowly).
+    /// Without them a tile is its colour and name.
+    func loadArt(from file: URL = savedArtURL) async {
+        guard !artLoading, artLoadedAt.map({ Date.now.timeIntervalSince($0) > 86_400 }) ?? true else { return }
+        artLoading = true
+        defer { artLoading = false }
+        if art.isEmpty, let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(SavedArt.self, from: data) {
+            art = saved.art
+            artLoadedAt = saved.date
+            if Date.now.timeIntervalSince(saved.date) < 86_400 { return }
+        }
+        guard let fresh = try? await Discover.art() else { return }
+        art = fresh
+        artLoadedAt = .now
+        if let data = try? JSONEncoder().encode(SavedArt(date: .now, art: fresh)) { try? data.write(to: file, options: .atomic) }
+    }
+
     // MARK: Saved feed
 
     nonisolated private struct Saved: Codable {

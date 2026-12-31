@@ -63,7 +63,9 @@ nonisolated enum Discover {
               let lists = root["data"] as? [String: Any]
         else { return nil }
         func media(_ alias: String) -> [[String: Any]] {
-            (lists[alias] as? [String: Any])?["media"] as? [[String: Any]] ?? []
+            let shows = (lists[alias] as? [String: Any])?["media"] as? [[String: Any]] ?? []
+            // one that's only been announced can trend: there's nothing to watch yet
+            return alias == "trending" ? shows.filter { $0["status"] as? String != "NOT_YET_RELEASED" } : shows
         }
         func items(_ alias: String) -> [BrowseItem] {
             media(alias).compactMap(AnimeSchedule.listing).map(\.item)
@@ -100,6 +102,49 @@ nonisolated enum Discover {
         return feed
     }
 
+    // MARK: The tiles
+
+    /// A show for each of Browse's lists and genres, by the list's path, in one request (which
+    /// gives way to a show page's when AniList is short of them).
+    @concurrent
+    static func art(now: Date = .now) async throws -> [String: CategoryArt] {
+        let categories = BrowseCategory.discover + BrowseCategory.genres
+        let art = parseArt(try await ShowInfoProvider.query(artQuery(categories, now: now), waits: false), for: categories)
+        guard !art.isEmpty else { throw ProviderError.badResponse("AniList's covers") }
+        return art
+    }
+
+    /// The first few of every list, each under its number.
+    static func artQuery(_ categories: [BrowseCategory], now: Date) -> String {
+        let lists = categories.enumerated().map { index, category in
+            let request = listQuery(category, kind: .all, now: now)
+            // the one list's filters, with the genre or tag written in (one request, one name each)
+            var filters = request.filters
+            for (name, value) in request.variables { filters = filters.replacingOccurrences(of: "$" + name, with: "\"\(value)\"") }
+            return "l\(index): Page(perPage: 6) { media(type: ANIME, isAdult: false, \(filters)) { id coverImage { large } } }"
+        }
+        return "query { \(lists.joined(separator: " ")) }"
+    }
+
+    /// Each list's best-known show that isn't on another's tile already.
+    static func parseArt(_ data: Data, for categories: [BrowseCategory]) -> [String: CategoryArt] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let lists = root["data"] as? [String: Any]
+        else { return [:] }
+        var used = Set<Int>(), art: [String: CategoryArt] = [:]
+        for (index, category) in categories.enumerated() {
+            let shows = ((lists["l\(index)"] as? [String: Any])?["media"] as? [[String: Any]] ?? []).compactMap { show -> (id: Int, cover: URL)? in
+                guard let id = show["id"] as? Int,
+                      let cover = ((show["coverImage"] as? [String: Any])?["large"] as? String).flatMap(URL.init(string:)) else { return nil }
+                return (id, cover)
+            }
+            guard let show = shows.first(where: { !used.contains($0.id) }) ?? shows.first else { continue }
+            used.insert(show.id)
+            art[category.path] = CategoryArt(cover: show.cover)
+        }
+        return art
+    }
+
     // MARK: A list
 
     /// One page of a list (30 shows), narrowed to a kind of show; kept ten minutes unless `fresh`.
@@ -117,7 +162,7 @@ nonisolated enum Discover {
     }
 
     /// The list's query (a page of it, `$page`), and the genre or tag it names, as a variable.
-    static func listQuery(_ category: BrowseCategory, kind: Kind, now: Date) -> (query: String, variables: [String: String]) {
+    static func listQuery(_ category: BrowseCategory, kind: Kind, now: Date) -> (query: String, variables: [String: String], filters: String) {
         let (season, year) = AnimeSchedule.Season.of(now)
         var filters: [String]
         var variables: [String: String] = [:]
@@ -145,7 +190,7 @@ nonisolated enum Discover {
         if !category.isMovies, let filter = kind.filter { filters.append(filter) }
         let declared = variables.isEmpty ? "$page: Int" : "$page: Int, $name: String"
         let query = "query (\(declared)) { Page(page: $page, perPage: \(pageSize)) { pageInfo { hasNextPage } media(type: ANIME, isAdult: false, \(filters.joined(separator: ", "))) { \(AnimeSchedule.fields) } } }"
-        return (query, variables)
+        return (query, variables, filters.joined(separator: ", "))
     }
 
     private static let pages = TimedCache<CategoryPage>(lifetime: 600, limit: 60)

@@ -120,3 +120,36 @@ struct PressedStyle: ButtonStyle {
             .animation(.spring(duration: 0.25, bounce: 0.1), value: configuration.isPressed)
     }
 }
+
+/// How far you got, along the foot of a picture.
+struct ProgressLine: View {
+    let fraction: Double
+
+    var body: some View {
+        GeometryReader { proxy in
+            Capsule().fill(.white.opacity(0.35))
+                .overlay(alignment: .leading) {
+                    Capsule().fill(.tint).frame(width: max(proxy.size.width * min(fraction, 1), 4))
+                }
+        }
+        .frame(height: 4)
+        .shadow(color: .black.opacity(0.35), radius: 3)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Measurements to keep in state. The same layout can measure 62 points one time and
+/// 61.999999999999886 the next (the sides of a turned iPhone): kept as they come, each is news, the
+/// view lays itself out again, and so on for ever. To the hundredth, they're the same.
+nonisolated extension CGFloat {
+    var settled: CGFloat { (self * 100).rounded() / 100 }
+}
+
+nonisolated extension GeometryProxy {
+    var settledSize: CGSize { CGSize(width: size.width.settled, height: size.height.settled) }
+    var settledSafeArea: EdgeInsets { safeAreaInsets.settled }
+}
+
+nonisolated extension EdgeInsets {
+    var settled: EdgeInsets { EdgeInsets(top: top.settled, leading: leading.settled, bottom: bottom.settled, trailing: trailing.settled) }
+}

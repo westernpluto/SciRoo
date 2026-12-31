@@ -44,10 +44,24 @@ struct PosterImage: View {
             }
         }
         .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .modifier(ArtEdge(cornerRadius: cornerRadius))
+        .onGeometryChange(for: CGFloat.self) { $0.size.width.settled } action: { width = $0 }
         .accessibilityHidden(true)
         .task(id: anime.title) {
             if url == nil, seriesCovers { SeriesPosterStore.shared.request(anime) }
+        }
+    }
+}
+
+/// The finest of lines around a picture: one as light (or as dark) as the page still has edges.
+struct ArtEdge: ViewModifier {
+    let cornerRadius: CGFloat
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(.primary.opacity(0.1), lineWidth: 0.7)
+                .allowsHitTesting(false)
         }
     }
 }
@@ -131,76 +145,6 @@ struct PosterCard: View {
         .accessibilityValue(caption ?? "")
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("poster")
-    }
-}
-
-/// The big banner: art, then title and one line of detail on a scrim deep enough to read on
-/// any image.
-struct SpotlightCard: View {
-    let spotlight: SpotlightItem
-    var showsSynopsis = false
-
-    @AppStorage(Prefs.seriesCovers) private var seriesCovers = true
-
-    /// The series' TheTVDB background (database art), else the site's banner; neither while
-    /// the background is being looked up (one picture, not the banner and then the background).
-    private var art: URL? {
-        guard seriesCovers else { return spotlight.banner }
-        return SeriesPosterStore.shared.fanart(for: spotlight.item.anime) ?? (waiting ? nil : spotlight.banner)
-    }
-
-    private var waiting: Bool {
-        seriesCovers && SeriesPosterStore.shared.fanart(for: spotlight.item.anime) == nil
-            && SeriesPosterStore.shared.isWaiting(for: spotlight.item.anime)
-    }
-
-    var body: some View {
-        Group {
-            if waiting {
-                RoundedRectangle(cornerRadius: 20, style: .continuous).fill(.fill.tertiary)
-            } else {
-                PosterImage(anime: spotlight.item.anime, url: art, cornerRadius: 20)
-            }
-        }
-            .task(id: spotlight.item.anime.title) {
-                if seriesCovers { SeriesPosterStore.shared.request(spotlight.item.anime) }
-            }
-            .overlay {
-                // dark from about the middle down, then nearly opaque behind the text
-                LinearGradient(stops: [.init(color: .clear, location: 0.3),
-                                       .init(color: .black.opacity(0.55), location: 0.6),
-                                       .init(color: .black.opacity(0.88), location: 1)],
-                               startPoint: .top, endPoint: .bottom)
-                    .clipShape(.rect(cornerRadius: 20, style: .continuous))
-            }
-            .overlay(alignment: .bottomLeading) {
-                VStack(alignment: .leading, spacing: 5) {
-                    // the series, not the season ("Black Clover", not "… Season 2")
-                    Text(SeriesFolding.seriesTitle(spotlight.item.anime.title))
-                        .font(.title2.bold())
-                        .lineLimit(2)
-                    Text([spotlight.item.caption, spotlight.aired].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(.subheadline)
-                        .opacity(0.85)
-                        .lineLimit(1)
-                    if showsSynopsis, let synopsis = spotlight.synopsis {
-                        Text(synopsis)
-                            .font(.subheadline)
-                            .opacity(0.85)
-                            .lineLimit(2)
-                            .padding(.top, 2)
-                    }
-                }
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.6), radius: 6, y: 1)
-                .padding(18)
-                .frame(maxWidth: 560, alignment: .leading)
-            }
-            .contentShape(.rect(cornerRadius: 20))
-            .hoverEffect()
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier("spotlight")
     }
 }
 

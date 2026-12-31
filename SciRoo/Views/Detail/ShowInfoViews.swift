@@ -98,8 +98,8 @@ struct SynopsisText: View {
                 .animation(.smooth, value: expanded)
                 .background(alignment: .top) {
                     ZStack(alignment: .top) {
-                        words.lineLimit(4).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shortHeight = $0 }
-                        words.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                        words.lineLimit(4).onGeometryChange(for: CGFloat.self) { $0.size.height.settled } action: { shortHeight = $0 }
+                        words.onGeometryChange(for: CGFloat.self) { $0.size.height.settled } action: { fullHeight = $0 }
                     }
                     .hidden()
                     .accessibilityHidden(true)
@@ -193,6 +193,7 @@ struct FranchiseCard: View {
             }
             .frame(width: 96, height: 136)
             .clipShape(.rect(cornerRadius: 12, style: .continuous))
+            .modifier(ArtEdge(cornerRadius: 12))
             .overlay {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(isCurrent ? Color.accentColor : .clear, lineWidth: 3)
@@ -321,15 +322,7 @@ struct EpisodePreview: View {
             .aspectRatio(16 / 9, contentMode: .fit)
             .overlay(alignment: .bottom) {
                 if let progress, progress.fraction > 0.02, !progress.isFinished {
-                    GeometryReader { proxy in
-                        Capsule().fill(.white.opacity(0.35))
-                            .overlay(alignment: .leading) {
-                                Capsule().fill(.tint).frame(width: max(proxy.size.width * progress.fraction, 6))
-                            }
-                    }
-                    .frame(height: 4)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
+                    ProgressLine(fraction: progress.fraction).padding(12)
                 }
             }
             .clipShape(.rect(cornerRadius: 14, style: .continuous))

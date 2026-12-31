@@ -5,6 +5,8 @@ import SwiftUI
 /// so they line up with the grid's own padding.
 nonisolated struct FoldGeometry: Equatable, Sendable {
     var contentWidth: CGFloat = 0
+    /// Of what shows of the view at once.
+    var height: CGFloat = 0
     /// The device has a division region (active or not): prefer an even column count so the
     /// grid splits cleanly whenever the display folds.
     var deviceHasFold = false
@@ -13,15 +15,15 @@ nonisolated struct FoldGeometry: Equatable, Sendable {
     var foldMaxX: CGFloat?
 
     static func read(_ proxy: GeometryProxy) -> FoldGeometry {
-        let leading = proxy.safeAreaInsets.leading
-        let width = max(proxy.size.width - leading - proxy.safeAreaInsets.trailing, 0)
+        let leading = proxy.settledSafeArea.leading
+        let width = max(proxy.settledSize.width - leading - proxy.settledSafeArea.trailing, 0).settled
         let divisions = proxy.reservedRegions(kind: .division, options: .includeInactive)
-        var geometry = FoldGeometry(contentWidth: width, deviceHasFold: !divisions.isEmpty)
+        var geometry = FoldGeometry(contentWidth: width, height: proxy.settledSize.height, deviceHasFold: !divisions.isEmpty)
         // A horizontal fold (laptop pose) is left alone: continuous scrolling content
         // shouldn't displace, per the iPhone Duo HIG.
         if let fold = divisions.first(where: { $0.isActive && $0.frame.height > $0.frame.width }) {
-            let minX = fold.frame.minX - leading
-            let maxX = fold.frame.maxX - leading
+            let minX = (fold.frame.minX - leading).settled
+            let maxX = (fold.frame.maxX - leading).settled
             if minX > 0, maxX < width {
                 geometry.foldMinX = minX
                 geometry.foldMaxX = maxX
@@ -143,10 +145,11 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
     private let overlap: CGFloat = 96
 
     /// The hero's height: tall on the narrow outer display (so it shows below the navigation
-    /// bar), about 16:9 unfolded, never more than 460.
+    /// bar), about 16:9 unfolded, never more than 460, nor so much of a phone on its side that the
+    /// title's off the screen.
     private var heroHeight: CGFloat {
         let width = geometry.contentWidth > 0 ? geometry.contentWidth : 390
-        return min(max(width * 0.68, 300), 460)
+        return min(max(width * 0.68, 300), 460, geometry.height > 0 ? max(geometry.height * 0.7, rise + 16 + overlap) : 460)
     }
 
     /// Episodes the guide describes (a still or a description) are cards: unfolded always, with
@@ -401,7 +404,8 @@ struct EpisodeCard: View {
     private var isFinished: Bool { progress?.isFinished ?? false }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        let lines = EpisodeLines(episode, progress: progress, isCurrent: false)
+        VStack(alignment: .leading, spacing: 8) {
             RemoteImage(url: episode.thumbnail ?? fallbackArt) {
                 Rectangle().fill(.fill.tertiary)
             } failure: {
@@ -423,15 +427,7 @@ struct EpisodeCard: View {
             }
             .overlay(alignment: .bottom) {
                 if let progress, progress.fraction > 0.02, !isFinished {
-                    GeometryReader { proxy in
-                        Capsule().fill(.white.opacity(0.35))
-                            .overlay(alignment: .leading) {
-                                Capsule().fill(.tint).frame(width: max(proxy.size.width * progress.fraction, 4))
-                            }
-                    }
-                    .frame(height: 3)
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 7)
+                    ProgressLine(fraction: progress.fraction).padding(8)
                 }
             }
             .overlay(alignment: .topTrailing) {
@@ -446,22 +442,24 @@ struct EpisodeCard: View {
             .overlay(alignment: .topLeading) {
                 EpisodeDownloadBadge(download: download, onArt: true)
             }
-            .clipShape(.rect(cornerRadius: 10, style: .continuous))
+            .clipShape(.rect(cornerRadius: 12, style: .continuous))
+            .modifier(ArtEdge(cornerRadius: 12))
             .overlay {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(isLastWatched ? Color.accentColor : .clear, lineWidth: 2.5)
             }
 
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(episode.number)
-                    .font(.caption.weight(.heavy).monospacedDigit())
-                    .foregroundStyle(isLastWatched ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                Text(episode.title ?? "Episode \(episode.number)")
-                    .font(.caption.weight(.semibold))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(lines.title)
+                    .font(.footnote.weight(.semibold))
                     .foregroundStyle(isFinished ? .secondary : .primary)
-                    .lineLimit(2, reservesSpace: !showsOverview)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                if let meta = lines.meta {
+                    Text(meta).font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             if showsOverview, let overview = episode.overview {
                 Text(overview)
                     .font(.caption)

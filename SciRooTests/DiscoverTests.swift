@@ -128,4 +128,45 @@ struct DiscoverTests {
         let season = AnimeSchedule.Listing(anilistID: 2, title: "Frieren", format: "TV", episodes: 28)
         #expect(season.item.caption == "TV · 28 eps")
     }
+
+    /// Browse's tiles: every list and genre in one request, each with a show of its own.
+    @Test func tileArt() throws {
+        let query = Discover.artQuery([.trending, .genre("Slice of Life"), .tag("Isekai")], now: Self.december)
+        #expect(query.contains("l0: Page(perPage: 6) { media(type: ANIME, isAdult: false, sort: TRENDING_DESC)"))
+        #expect(query.contains("genre: \"Slice of Life\""))
+        #expect(query.contains("tag: \"Isekai\""))
+        #expect(!query.contains("$")) // nothing left to fill in
+
+        func show(_ id: Int) -> String { #"{"id": \#(id), "coverImage": {"large": "https://img.anili.st/\#(id).jpg"}}"# }
+        let answer = #"{"data": {"l0": {"media": [\#(show(1)), \#(show(2))]}, "l1": {"media": [\#(show(1)), \#(show(3))]}, "l2": {"media": [\#(show(3))]}, "l3": {"media": []}}}"#
+        let art = Discover.parseArt(Data(answer.utf8), for: [.trending, .popular, .genre("Drama"), .genre("Music")])
+        #expect(art["trending"]?.cover.lastPathComponent == "1.jpg")
+        #expect(art["popular"]?.cover.lastPathComponent == "3.jpg") // not the one that's on a tile already
+        #expect(art["genre/Drama"]?.cover.lastPathComponent == "3.jpg") // unless it's all there is
+        #expect(art["genre/Music"] == nil)
+        #expect(Discover.parseArt(Data("no".utf8), for: [.trending]).isEmpty)
+    }
+
+    /// The tiles' covers are saved: a day-old set shows at once and isn't asked for again.
+    @Test func savedTileArt() async throws {
+        let file = URL.temporaryDirectory.appending(path: "tile-art-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let saved = #"{"date": \#(Date.now.timeIntervalSinceReferenceDate - 3600), "art": {"trending": {"cover": "https://img.anili.st/7.jpg"}}}"#
+        try Data(saved.utf8).write(to: file)
+        let store = await BrowseStore()
+        await store.loadArt(from: file)
+        #expect(await store.art["trending"]?.cover.lastPathComponent == "7.jpg")
+    }
+
+    /// A show that's only been announced can lead AniList's trending list: Home leaves it out.
+    @Test func announcedShowsDontTrendOnHome() throws {
+        func show(_ id: Int, _ status: String) -> String {
+            #"{"id": \#(id), "status": "\#(status)", "format": "TV", "title": {"romaji": "Show \#(id)"}, "bannerImage": "https://img.anili.st/b\#(id).jpg"}"#
+        }
+        let answer = #"{"data": {"trending": {"media": [\#(show(1, "NOT_YET_RELEASED")), \#(show(2, "RELEASING"))]}, "next": {"media": [\#(show(1, "NOT_YET_RELEASED"))]}}}"#
+        let feed = try #require(Discover.parseHome(Data(answer.utf8), now: Self.december))
+        #expect(feed.spotlight.map(\.item.anime.title) == ["Show 2"])
+        #expect(feed.sections.first?.items.map(\.anime.title) == ["Show 2"])
+        #expect(feed.sections.last?.items.map(\.anime.title) == ["Show 1"]) // it's still among what's coming
+    }
 }

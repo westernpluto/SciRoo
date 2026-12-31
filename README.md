@@ -25,12 +25,15 @@ The source lists two apps:
   other taking over when it doesn't answer or doesn't have the show. A show from one source is
   found on the other only when needed (one search, remembered). Any show with a MAL id can also
   play through the player hianime embeds, which is keyed by MAL id and episode number.
-- **Home**: a spotlight carousel and Continue Watching, then a few lists from AniList (the anime
-  database, not a streaming site): Trending Now, Popular This Season, the Top 10 airing and what's
-  coming next season, and a line of genres. The sites are only used to find and play a show: one
-  from a list is found on them when it's opened.
+- **Home**: what's trending across the top of the screen, its art dissolving into the page and from
+  one show into the next (`HomeHero`); Continue Watching with the very episode's still, how much is
+  left, and the next one once that's seen; then a few lists from AniList (the anime database, not a
+  streaming site): Trending Now, Popular This Season, the Top 10 airing and what's coming next
+  season, and a line of genres. The sites are only used to find and play a show: one from a list is
+  found on them when it's opened.
 - **Browse**: AniList's lists (Trending, This Season, Next Season, All-Time Popular, Top Rated,
-  Movies) and its genres as poster grids that keep loading as you scroll, each narrowed to TV or
+  Movies) and its genres, each a coloured tile with a show from it (all their covers come in one
+  request a day), opening poster grids that keep loading as you scroll, each narrowed to TV or
   movies from the toolbar.
 - **Downloads** for watching offline: long-press an episode (or ⋯ → Download Next 5, or the
   player's ⚙ menu). They run one at a time, in the order asked for; Library → Downloads lists
@@ -101,7 +104,10 @@ The source lists two apps:
   2×; pinch to fill the screen; lock the controls against stray touches. **Speed** from 0.5× to 2×
   carries over to the next episode, and a **sleep timer** pauses after a while or at the end of one.
 - **Up next**: a card with the next episode comes over the ending. Tap it to go on, or close it to
-  stay. The player lists every episode with its still, title and how far you got.
+  stay.
+- **Episodes, from the player**: the picture makes room and plays on, subtitles and all, with the
+  list under it (beside it on a wide screen; `EpisodesLayout`): stills, titles, how long or how much
+  is left, from the one that's playing. A long show gets "Go to 901–1000". Tap the picture to go back.
 - **It keeps playing** (`PlayerModel`, "Staying alive"): coming back to the app after a while, the
   stream's links are fetched again before you press Play and the phone's own server is checked; a
   stream that stops answering is moved on from in seconds, from the same place; with no network it
@@ -142,8 +148,8 @@ The source lists two apps:
   every 8 seconds.
 
 Layouts use the width they get instead of splitting it: each tab is one navigation stack, and
-unfolded the same screens get bigger art, more grid columns, a spotlight with its synopsis, a
-two-column Top 10 and a wider show header. The fold only matters when the phone is half open
+unfolded the same screens get bigger art, more grid columns, a hero with its synopsis and a wider
+show header. The fold only matters when the phone is half open
 like a book: then grids keep the hinge in a gutter and headers stay on one side.
 
 ## Built for iPhone Duo
@@ -249,7 +255,9 @@ kept stream none), and the last two modes save real pages from each site to `.bu
   - layout snapshots of every main screen folded, unfolded and unfolded in landscape (plus
     dark mode and large text), since the simulator can't unfold;
   - every state of the player on a real episode, a picture of each (`test8PlayerGallery`), and its
-    menus open for a while as it plays (`test7MenusStayOpenWhileItPlays`)
+    menus open for a while as it plays (`test7MenusStayOpenWhileItPlays`), and its episode list on a
+    season and on a thousand episodes (`test9EpisodesInThePlayer`), and the phone turned at any moment
+    (`test10TurningThePhone`: on a regular iPhone too, whose sides measure differently)
   - a UI tour (Home → a show from Home → Browse → a listing → Schedule → Search → a show → playback → Library → Settings)
     with a screenshot per step, launch-to-feed time measured by the app, and flinging Home and a
     1,100-episode grid.

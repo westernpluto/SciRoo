@@ -163,11 +163,12 @@ struct CategoryGridView: View {
 /// Every genre.
 struct GenreListView: View {
     @Environment(BrowseStore.self) private var store
+    @Environment(\.isWideLayout) private var isWide
 
     var body: some View {
         ScrollView {
-            GenreChips(genres: store.genres)
-                .padding(20)
+            CategoryTiles(categories: store.genres, height: 84, across: isWide ? 4 : 2)
+                .padding(.vertical, 12)
         }
         .navigationTitle("Genres")
         .navigationBarTitleDisplayMode(.inline)

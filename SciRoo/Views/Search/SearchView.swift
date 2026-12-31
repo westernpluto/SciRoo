@@ -20,6 +20,7 @@ nonisolated struct SourceFailure: Identifiable, Sendable {
 struct SearchView: View {
     @Environment(HistoryStore.self) private var history
     @Environment(BrowseStore.self) private var store
+    @Environment(\.isWideLayout) private var isWide
     @State private var query = ""
     @State private var submittedQuery = ""
     @State private var outcomes: [Source: SourceOutcome] = [:]
@@ -133,7 +134,9 @@ struct SearchView: View {
     /// Before you've typed: what you searched for lately, what everyone's watching, and the genres.
     private var idle: some View {
         let layout = FoldGridLayout.make(for: geometry, minCellWidth: 104, spacing: 14, margin: 20, maxColumns: 8)
-        let trending = store.home?.sections.first { $0.category == .trending }?.items ?? []
+        // (each series once, as on Home)
+        let trending = SeriesFolding.fold(store.home?.sections.first { $0.category == .trending }?.items ?? [],
+                                          series: SeriesPosterStore.shared.seriesKey(for:))
         return ScrollView {
             VStack(alignment: .leading, spacing: 32) {
                 if !recents.isEmpty { recentSearches }
@@ -156,8 +159,7 @@ struct SearchView: View {
                 }
                 VStack(alignment: .leading, spacing: 12) {
                     SectionTitle(title: "Genres")
-                    GenreChips(genres: store.genres)
-                        .padding(.horizontal, 20)
+                    CategoryTiles(categories: store.genres, height: 84, across: isWide ? 4 : 2)
                 }
             }
             .padding(.vertical, 8)

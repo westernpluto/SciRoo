@@ -26,7 +26,8 @@ struct PlayerLookTests {
         let titles = ["The Journey’s End", "It Didn’t Have to Be Magic…", "Killing Magic", "The Land Where Souls Rest", "Phantoms of the Dead"]
         rig.anime = Anime(id: "look", title: "Frieren: Beyond Journey’s End", source: .miruro, malID: 1)
         rig.episodes = try (1...5).map {
-            Episode(id: "\($0)", number: "\($0)", source: .miruro, title: titles[$0 - 1], thumbnail: try Self.still($0))
+            Episode(id: "\($0)", number: "\($0)", source: .miruro, title: titles[$0 - 1], thumbnail: try Self.still($0),
+                    overview: "After the party of heroes defeats the Demon King, they go back to their separate, quiet lives.", runtime: 24)
         }
         rig.supplyInUse.skips = { _, _ in [AniSkip.Interval(kind: .opening, start: 20, end: 45), AniSkip.Interval(kind: .ending, start: 125, end: 150)] }
         rig.history.updateProgress(for: rig.anime, episode: rig.episodes[1], position: 60, duration: 150)
@@ -71,8 +72,9 @@ struct PlayerLookTests {
             model.seek(to: 70)
             await Snapshots.render(PlayerControlsView(model: model, close: {}).toolbarVerticalBehavior(.disabled).environment(rig.history).preferredColorScheme(.dark),
                                    size: Snapshots.Size(name: size.name, size: half), name: "player-panel", style: .dark, settle: .milliseconds(700))
-            await Snapshots.render(PlayerEpisodesSheet(model: model).environment(rig.history),
-                                   size: size, name: "player-episodes", style: .dark, settle: .milliseconds(700))
+            afterShown { model.openEpisodes() }
+            await shoot("episodes", settle: .seconds(1.2))
+            model.closeEpisodes()
         }
         #expect(Snapshots.written > 0)
     }

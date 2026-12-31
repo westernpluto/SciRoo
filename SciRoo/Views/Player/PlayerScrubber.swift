@@ -64,7 +64,7 @@ struct PlayerScrubber: View {
             .frame(maxWidth: .infinity)
             .frame(height: PlayerMetrics.button)
             .contentShape(.rect)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = max($0, 1) }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width.settled } action: { width = max($0, 1) }
             // gliding between its four looks a second; right under your finger, and where a jump goes
             .animation(isActive ? nil : .linear(duration: 0.25), value: model.displayTime)
             .overlay(alignment: .bottomLeading) {

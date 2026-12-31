@@ -123,13 +123,14 @@ struct ShowPage: View {
         return index
     }
 
-    private var primaryTitle: String {
+    /// "Resume Episode 5", or "Resume 5" where there's no room for that.
+    private func primaryTitle(short: Bool) -> String {
         guard let index = primaryIndex else { return "Play" }
         let episode = episodes[index]
         if history.progress(for: anime, episode: episode)?.isResumable == true {
-            return isFeature ? "Resume" : "Resume \(episode.number)"
+            return isFeature ? "Resume" : short ? "Resume \(episode.number)" : "Resume Episode \(episode.number)"
         }
-        return episodes.count == 1 ? "Play" : "Play \(episode.number)"
+        return episodes.count == 1 ? "Play" : short ? "Play \(episode.number)" : "Play Episode \(episode.number)"
     }
 
     var body: some View {
@@ -411,10 +412,12 @@ struct ShowPage: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 12) {
                     Button(action: playPrimary) {
-                        Label(primaryTitle, systemImage: "play.fill")
+                        ViewThatFits(in: .horizontal) {
+                            Label(primaryTitle(short: false), systemImage: "play.fill").fixedSize()
+                            Label(primaryTitle(short: true), systemImage: "play.fill").fixedSize() // (the audio choice gives way first)
+                        }
                             .font(.headline)
                             .lineLimit(1)
-                            .fixedSize() // (the audio choice gives way first)
                             .frame(maxWidth: isWide ? nil : .infinity)
                             .padding(.horizontal, isWide ? 12 : 0)
                     }
@@ -557,7 +560,7 @@ struct ShowPage: View {
         // vertical bar on the outer display; everything else is in the overflow menu.
         ToolbarItem(placement: .topBarPinnedTrailing) {
             Button(action: playPrimary) {
-                Label(primaryTitle, systemImage: "play.fill")
+                Label(primaryTitle(short: true), systemImage: "play.fill")
             }
             .disabled(primaryIndex == nil)
         }

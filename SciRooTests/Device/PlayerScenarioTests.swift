@@ -686,6 +686,37 @@ extension PlayerScenarioTests {
             #expect(await waitUntil(timeout: .seconds(6)) { !model.controlsVisible })
         }
 
+        /// The episodes take the controls' place while it plays on: nothing brings the controls up
+        /// under them, a pick starts from its own beginning, and folding puts the list away.
+        @Test func episodesTakeTheControlsPlace() async throws {
+            let rig = try await Rig()
+            let model = rig.play()
+            defer { model.teardown() }
+            model.setControlsOverlaid(true)
+            try await rig.begun()
+            model.videoFill = true
+            model.openEpisodes()
+            #expect(model.showsEpisodes && !model.controlsVisible && !model.fillsScreen)
+            #expect(model.isPlaying)
+            model.showControls()
+            #expect(!model.controlsVisible)
+            model.closeEpisodes()
+            #expect(model.controlsVisible && !model.showsEpisodes && model.fillsScreen)
+            model.openEpisodes()
+            model.seek(to: 60)
+            _ = await waitUntil(timeout: .seconds(4)) { abs(model.player.currentTime().seconds - 60) < 2 }
+            model.play(at: 1)
+            #expect(!model.controlsVisible) // still under the list
+            model.closeEpisodes(showingControls: false)
+            #expect(await waitUntil(timeout: .seconds(10)) { model.index == 1 && model.player.currentTime().seconds > 0.2 && model.player.timeControlStatus == .playing })
+            #expect(model.player.currentTime().seconds < 20)
+            model.openEpisodes()
+            model.setControlsOverlaid(false)
+            #expect(!model.showsEpisodes && model.controlsVisible)
+            model.openEpisodes() // (the panel has them already)
+            #expect(!model.showsEpisodes)
+        }
+
         /// The card comes over the ending in place of Skip Ending; closed, it stays here.
         @Test func upNextCard() async throws {
             let rig = try await Rig()

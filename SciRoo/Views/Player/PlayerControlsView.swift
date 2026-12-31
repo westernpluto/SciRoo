@@ -47,32 +47,38 @@ private struct OverlayControls: View {
     @State private var frame = ScreenFrame()
     /// Where the buttons along the top go (kept here: they come and go).
     @State private var bar = EdgeInsets(top: 24, leading: 24, bottom: 0, trailing: 24)
+    /// The same with the clock hidden.
+    @State private var barAlone: EdgeInsets?
 
     private var isShown: Bool { model.controlsVisible && !model.isLocked }
 
     var body: some View {
         ZStack {
             PictureTouches(model: model)
+            EpisodesOverlay(model: model, safe: frame.safe)
             if isShown, !model.isFailed {
-                CenterControls(model: model, width: frame.size.width)
+                CenterControls(model: model, screen: frame.size)
                     .transition(.opacity.combined(with: .scale(scale: 0.95)))
                 BottomControls(model: model, insets: frame.insets)
                     .transition(.opacity.combined(with: .offset(y: 8)))
             }
-            if isShown || model.isFailed {
+            if isShown || (model.isFailed && !model.showsEpisodes) {
                 TopControls(model: model, insets: bar, close: close)
                     .transition(.opacity.combined(with: .offset(y: -8)))
             }
             ContextualActions(model: model, frame: frame, isRaised: isShown)
             PlayerMessages(model: model, top: frame.insets.top, isLowered: isShown)
             if model.isLocked { UnlockPrompt(model: model, insets: frame.insets) }
-            PlayerFailure(model: model)
+            if !model.showsEpisodes { PlayerFailure(model: model) }
         }
         // the whole screen, once and for all of them: each part doing it for itself was laid out
         // afresh as it left, and drifted as it faded
-        .background { TopBarRegion { bar = $0 }.allowsHitTesting(false) } // (it's the whole screen's size)
+        .background { TopBarRegion(alone: { barAlone = $0 }) { bar = $0 }.allowsHitTesting(false) } // (it's the whole screen's size)
         .ignoresSafeArea()
         .background { Color.clear.onGeometryChange(for: ScreenFrame.self) { ScreenFrame($0) } action: { frame = $0 } }
+        .onChange(of: EpisodesLayout.make(screen: frame.size, safe: frame.safe, bar: barAlone ?? bar, video: model.videoSize), initial: true) { _, layout in
+            model.episodesLayout = layout
+        }
         .onDisappear { model.isLocked = false } // folded: the panel has no lock
     }
 }
@@ -81,12 +87,15 @@ private struct OverlayControls: View {
 nonisolated struct ScreenFrame: Equatable, Sendable {
     var size = CGSize(width: 466, height: 678)
     var insets = EdgeInsets(top: 24, leading: 24, bottom: 40, trailing: 24)
+    /// What the system keeps for itself along the edges.
+    var safe = EdgeInsets()
 
     init() {}
 
     init(_ proxy: GeometryProxy) {
-        let safe = proxy.safeAreaInsets
-        size = CGSize(width: proxy.size.width + safe.leading + safe.trailing, height: proxy.size.height + safe.top + safe.bottom)
+        safe = proxy.settledSafeArea
+        let inside = proxy.settledSize
+        size = CGSize(width: (inside.width + safe.leading + safe.trailing).settled, height: (inside.height + safe.top + safe.bottom).settled)
         insets = EdgeInsets(top: max(safe.top + 8, 24), leading: safe.leading > 0 ? safe.leading + 8 : 24,
                             bottom: safe.bottom > 0 ? safe.bottom + 6 : 24, trailing: safe.trailing > 0 ? safe.trailing + 8 : 24)
     }
@@ -112,8 +121,10 @@ private struct TopControls: View {
 }
 
 /// Where iOS would put a bar along the top: beside the clock and the camera when they're off to
-/// one side (iPhone Duo), under them when they're in the middle.
+/// one side (iPhone Duo), under them when they're in the middle. With the clock hidden there may
+/// be more room: that's `alone`.
 private struct TopBarRegion: UIViewRepresentable {
+    var alone: @MainActor (EdgeInsets) -> Void = { _ in }
     let onChange: @MainActor (EdgeInsets) -> Void
 
     func makeUIView(context: Context) -> Reader {
@@ -122,30 +133,40 @@ private struct TopBarRegion: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: Reader, context: Context) { view.onChange = onChange }
+    func updateUIView(_ view: Reader, context: Context) {
+        view.onChange = onChange
+        view.alone = alone
+    }
 
     final class Reader: UIView {
         var onChange: (@MainActor (EdgeInsets) -> Void)?
+        var alone: (@MainActor (EdgeInsets) -> Void)?
         private var last: EdgeInsets?
-        /// The size it was measured at with the clock showing.
-        private var measured: CGSize?
+        private var lastAlone: EdgeInsets?
 
         override func layoutSubviews() {
             super.layoutSubviews()
-            // the clock hides along with the controls, and without it the place would be another:
-            // they'd jump there on their way out
-            if window?.windowScene?.statusBarManager?.isStatusBarHidden == true {
-                if measured == bounds.size { return }
-            } else {
-                measured = bounds.size
-            }
             let region = edgeInsets(for: .bar(onEdge: UIRectEdge.top, extent: PlayerMetrics.button))
             let insets = EdgeInsets(top: max(region.top, 20), leading: max(region.left, PlayerMetrics.margin), bottom: 0,
-                                    trailing: max(region.right, PlayerMetrics.margin))
-            guard insets != last else { return }
+                                    trailing: max(region.right, PlayerMetrics.margin)).settled
+            // the clock hides along with the controls, and without it the place is another: they'd
+            // jump there on their way out
+            let isAlone = window?.windowScene?.statusBarManager?.isStatusBarHidden == true
+            if isAlone, insets != lastAlone {
+                lastAlone = insets
+                Task { self.alone?(insets) } // (not while laying out)
+            }
+            guard !isAlone || measured != bounds.size, insets != last else {
+                if !isAlone { measured = bounds.size }
+                return
+            }
+            if !isAlone { measured = bounds.size }
             last = insets
-            Task { self.onChange?(insets) } // (not while laying out)
+            Task { self.onChange?(insets) }
         }
+
+        /// The size it was measured at with the clock showing.
+        private var measured: CGSize?
     }
 }
 
@@ -163,7 +184,7 @@ private struct BottomControls: View {
             .opacity(model.isScrubbing ? 0 : 1)
             PlayerTimeBar(model: model)
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { model.coveredBottom = $0 + insets.bottom }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height.settled } action: { model.coveredBottom = $0 + insets.bottom }
         .padding(.leading, insets.leading)
         .padding(.trailing, insets.trailing)
         .padding(.bottom, insets.bottom)
@@ -175,10 +196,11 @@ private struct BottomControls: View {
 /// Play in the exact middle of the picture, with ten seconds and an episode either way.
 private struct CenterControls: View {
     let model: PlayerModel
-    let width: CGFloat
+    let screen: CGSize
 
     var body: some View {
-        TransportControls(model: model, size: width >= 600 ? .large : .regular)
+        // (a phone on its side has a line of subtitles to fit between these and the title)
+        TransportControls(model: model, size: screen.height < 480 ? .low : screen.width >= 600 ? .large : .regular)
             .opacity(model.isScrubbing ? 0 : 1)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(.easeInOut(duration: 0.15), value: model.isScrubbing)
@@ -196,7 +218,7 @@ private struct ContextualActions: View {
 
     var body: some View {
         Group {
-            if model.isScrubbing || model.isLocked || model.isFailed {
+            if model.isScrubbing || model.isLocked || model.isFailed || model.showsEpisodes {
                 EmptyView()
             } else if let next = model.upNext {
                 UpNextCard(model: model, episode: next)
@@ -401,7 +423,7 @@ private struct PanelControls: View {
         }
         .ignoresSafeArea()
         .background { TopBarRegion { bar = $0 }.allowsHitTesting(false).ignoresSafeArea() }
-        .background(.black)
+        .background { EpisodeGlow(model: model, isBeside: true).ignoresSafeArea() }
     }
 }
 
@@ -429,42 +451,20 @@ private struct PanelNotices: View {
 private struct PanelEpisodes: View {
     let model: PlayerModel
     let isWide: Bool
+    @State private var jump: Int?
 
     var body: some View {
         if model.episodes.count > 1 {
-            VStack(alignment: .leading, spacing: PlayerMetrics.gap) {
-                Text("Episodes").font(.headline)
-                ScrollViewReader { reader in
-                    ScrollView(isWide ? .horizontal : .vertical) {
-                        // lazy: a long runner has over a thousand of these
-                        let episodes = ForEach(Array(model.episodes.enumerated()), id: \.element.listID) { offset, episode in
-                            Button {
-                                if offset != model.index { model.play(at: offset) }
-                            } label: {
-                                if isWide {
-                                    PlayerEpisodeCard(model: model, episode: episode, isCurrent: offset == model.index)
-                                } else {
-                                    PlayerEpisodeRow(model: model, episode: episode, isCurrent: offset == model.index)
-                                }
-                            }
-                            .buttonStyle(PressedStyle())
-                        }
-                        if isWide {
-                            LazyHStack(alignment: .top, spacing: 14) { episodes }
-                        } else {
-                            LazyVStack(alignment: .leading, spacing: 4) { episodes }
-                        }
-                    }
-                    .contentMargins(.bottom, isWide ? 0 : 40, for: .scrollContent)
-                    .scrollIndicators(.hidden)
-                    .scrollClipDisabled(isWide)
-                    .padding(.horizontal, isWide ? 0 : -8) // (a row's own edge: its picture's on the margin)
-                    .onAppear { reader.scrollTo(model.episode.listID, anchor: .center) }
-                    .onChange(of: model.index) { _, _ in
-                        withAnimation { reader.scrollTo(model.episode.listID, anchor: .center) }
-                    }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: PlayerMetrics.gap) {
+                    Text("Episodes").font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    EpisodeJump(stops: EpisodeJump.stops(model.episodes)) { jump = $0 }
                 }
+                .padding(.horizontal, PlayerMetrics.margin)
+                EpisodeList(model: model, axis: isWide ? .horizontal : .vertical, margin: PlayerMetrics.margin, bottom: 40, jump: $jump)
             }
+            .padding(.horizontal, -PlayerMetrics.margin) // (it has its own)
         }
     }
 }
@@ -507,12 +507,11 @@ private struct ScreenButtons: View {
 /// The episodes, the subtitles, and everything else.
 private struct PlayerTools: View {
     let model: PlayerModel
-    @State private var showsEpisodes = false
 
     var body: some View {
         HStack(spacing: 0) {
             if model.episodes.count > 1, model.controlsOverlaid { // (the folded panel lists them)
-                Button { showsEpisodes = true } label: { Label("Episodes", systemImage: "rectangle.stack") }
+                Button { model.openEpisodes() } label: { Label("Episodes", systemImage: "rectangle.stack") }
                     .labelStyle(ToolLabelStyle())
                     .buttonStyle(ToolButtonStyle())
             }
@@ -523,8 +522,6 @@ private struct PlayerTools: View {
         }
         .padding(.horizontal, 2)
         .glassEffect(in: .capsule)
-        .sheet(isPresented: $showsEpisodes) { PlayerEpisodesSheet(model: model) }
-        .onChange(of: showsEpisodes) { _, shows in model.menuOpened(shows) }
     }
 }
 
@@ -579,6 +576,7 @@ private struct TransportControls: View {
         let play: CGFloat, skip: CGFloat, step: CGFloat, gap: CGFloat
         static let regular = Size(play: 84, skip: 58, step: 44, gap: 18)
         static let large = Size(play: 92, skip: 64, step: 50, gap: 38)
+        static let low = Size(play: 72, skip: 52, step: 44, gap: 38)
     }
 
     let model: PlayerModel

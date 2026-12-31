@@ -111,7 +111,7 @@ struct RemoteImage<Placeholder: View, Failure: View>: View {
                     placeholder()
                 }
             }
-            .onGeometryChange(for: CGFloat.self) { max($0.size.width, $0.size.height) } action: { side = $0 }
+            .onGeometryChange(for: CGFloat.self) { max($0.size.width, $0.size.height).settled } action: { side = $0 }
             .task(id: LoadKey(url: url, pixels: side > 0 ? pixels : 0)) {
                 guard let url, side > 0 else { return }
                 if let hit = ImagePipeline.shared.cached(url, pixels: pixels) {
