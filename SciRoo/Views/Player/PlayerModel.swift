@@ -471,7 +471,8 @@ final class PlayerModel {
         let waited = Date.now.timeIntervalSince(before.since)
         // it has what it needs and still waits: told to get on with it
         if waited >= 1.5, loaded > at + 3 { player.playImmediately(atRate: player.defaultRate) }
-        guard waited >= (standby == nil ? 6 : 2) else { return }
+        // (a TV loads the stream itself, and says little of how it's getting on)
+        guard waited >= (player.isExternalPlaybackActive ? 25 : standby == nil ? 6 : 2) else { return }
         stuck = nil
         if standby != nil {
             playNow()
@@ -883,13 +884,18 @@ final class PlayerModel {
 
     /// A stream that hasn't become ready in time counts as failed (AVPlayer can wait on an
     /// unresponsive host far longer), so the player moves on instead of spinning: sooner when
-    /// there's another server to move on to. With no network, it waits for that.
+    /// there's another server to move on to and this one hasn't said a word (one that has is
+    /// only slow, as another would be). With no network, it waits for that.
     private func watchStartUp() {
         generation += 1
-        let current = generation
+        let current = generation, asset = player.currentItem?.asset
         startWatchdog?.cancel()
         startWatchdog = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(self?.canSwitchServer == true ? 9 : 18))
+            var hasAnswered = false
+            let listening = Task { if let asset, (try? await asset.load(.isPlayable)) != nil { hasAnswered = true } }
+            defer { listening.cancel() }
+            try? await Task.sleep(for: .seconds(9))
+            if hasAnswered || self?.canSwitchServer != true { try? await Task.sleep(for: .seconds(11)) }
             guard let self, !Task.isCancelled, self.generation == current, self.phase == .loading, !self.isOffline else { return }
             if !self.recover() { self.phase = .failed(.network("The stream didn't start. Try another source.")) }
         }

@@ -212,6 +212,13 @@ struct ContinueCard: View {
     let entry: HistoryEntry
     let progress: EpisodeProgress?
 
+    /// "14 min left", or that it's been seen to the end.
+    private var remaining: String? {
+        guard let progress, progress.fraction > 0.02 else { return nil }
+        if progress.isFinished { return "Watched" }
+        return "\(max(Int(((progress.duration - progress.position) / 60).rounded()), 1)) min left"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             PosterImage(anime: entry.anime, cornerRadius: 12)
@@ -231,8 +238,9 @@ struct ContinueCard: View {
             Text(entry.anime.title)
                 .font(.footnote.weight(.medium))
                 .lineLimit(2, reservesSpace: true)
-            Text("Episode \(entry.lastEpisode)")
+            Text(["Episode \(entry.lastEpisode)", remaining].compactMap { $0 }.joined(separator: " · "))
                 .font(.caption2)
+                .lineLimit(1)
                 .foregroundStyle(.secondary)
         }
         .contentShape(.rect)

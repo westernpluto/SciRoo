@@ -56,10 +56,14 @@ struct PlayerLookTests {
             await shoot("skip")
             model.seek(to: 130)
             await shoot("upnext-controls")
-            model.toggleControls()
-            await shoot("upnext")
-            model.isLocked = true
-            await shoot("locked")
+            // (each picture's a new screen, which shows the controls: hidden once it's up)
+            func afterShown(_ change: @escaping () -> Void) {
+                Task { try? await Task.sleep(for: .milliseconds(250)); change() }
+            }
+            afterShown { model.toggleControls() }
+            await shoot("upnext", settle: .seconds(1))
+            afterShown { model.isLocked = true }
+            await shoot("locked", settle: .seconds(1))
             model.isLocked = false
             // the panel beside or below the video, when partly folded: half the screen
             let half = size.size.width > size.size.height ? CGSize(width: size.size.width / 2, height: size.size.height)

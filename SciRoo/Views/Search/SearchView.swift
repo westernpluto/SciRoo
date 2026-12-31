@@ -19,6 +19,7 @@ nonisolated struct SourceFailure: Identifiable, Sendable {
 /// failing says so in a line above the results instead of holding them up.
 struct SearchView: View {
     @Environment(HistoryStore.self) private var history
+    @Environment(BrowseStore.self) private var store
     @State private var query = ""
     @State private var submittedQuery = ""
     @State private var outcomes: [Source: SourceOutcome] = [:]
@@ -129,31 +130,76 @@ struct SearchView: View {
         }
     }
 
-    @ViewBuilder
+    /// Before you've typed: what you searched for lately, what everyone's watching, and the genres.
     private var idle: some View {
-        if recents.isEmpty {
-            ContentUnavailableView("Search Anime", systemImage: "magnifyingglass",
-                                   description: Text("Every source at once: \(Source.allCases.map(\.name).formatted())."))
-        } else {
-            List {
-                Section("Recent") {
-                    ForEach(recents, id: \.self) { recent in
-                        Button {
-                            query = recent
-                            submit(recent)
-                        } label: {
-                            Label(recent, systemImage: "clock.arrow.circlepath")
+        let layout = FoldGridLayout.make(for: geometry, minCellWidth: 104, spacing: 14, margin: 20, maxColumns: 8)
+        let trending = store.home?.sections.first { $0.category == .trending }?.items ?? []
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 32) {
+                if !recents.isEmpty { recentSearches }
+                if !trending.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        SectionTitle(title: "Trending", destination: .category(.trending))
+                        LazyVGrid(columns: layout.columns, alignment: .leading, spacing: 20) {
+                            // whole rows
+                            ForEach(trending.prefix(max(6 / layout.columns.count, 1) * layout.columns.count)) { item in
+                                NavigationLink(value: BrowseRoute.anime(item.anime)) {
+                                    PosterCard(anime: item.anime, title: item.seriesTitle ?? item.anime.title, caption: nil)
+                                }
+                                .buttonStyle(.plain)
+                                .contextMenu { OpenInNewWindowButton(anime: item.anime) }
+                            }
                         }
-                        .foregroundStyle(.primary)
+                        .padding(.leading, layout.leadingInset)
+                        .padding(.trailing, layout.trailingInset)
                     }
-                    .onDelete { offsets in
-                        var list = recents
-                        list.remove(atOffsets: offsets)
-                        recentStorage = list.joined(separator: "\n")
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    SectionTitle(title: "Genres")
+                    GenreChips(genres: store.genres)
+                        .padding(.horizontal, 20)
+                }
+            }
+            .padding(.vertical, 8)
+        }
+        .onGeometryChange(for: FoldGeometry.self) { FoldGeometry.read($0) } action: { geometry = $0 }
+        .task { await store.loadHome() } // (kept from Home, as a rule)
+    }
+
+    private var recentSearches: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                SectionTitle(title: "Recent")
+                Spacer()
+                Button("Clear") { withAnimation { recentStorage = "" } }
+                    .font(.subheadline)
+                    .padding(.trailing, 20)
+                    .accessibilityLabel("Clear recent searches")
+            }
+            FlowLayout(spacing: 8) {
+                ForEach(recents, id: \.self) { recent in
+                    Button {
+                        query = recent
+                        submit(recent)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary).accessibilityHidden(true)
+                            Text(recent).lineLimit(1)
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.fill.tertiary, in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button("Remove", systemImage: "minus.circle", role: .destructive) {
+                            withAnimation { recentStorage = recents.filter { $0 != recent }.joined(separator: "\n") }
+                        }
                     }
                 }
             }
-            .scrollContentBackground(.hidden)
+            .padding(.horizontal, 20)
         }
     }
 

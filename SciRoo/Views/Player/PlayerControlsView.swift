@@ -33,6 +33,7 @@ private struct OverlayControls: View {
     @State private var showsUnlock = false
     @State private var showsEpisodes = false
     @GestureState private var isHeld = false
+    @State private var size = CGSize(width: 466, height: 678)
 
     var body: some View {
         ZStack {
@@ -85,7 +86,7 @@ private struct OverlayControls: View {
                 }
                 Spacer()
             }
-            .padding(.top, model.controlsVisible && !model.isLocked ? 64 : 12)
+            .padding(.top, model.controlsVisible && !model.isLocked ? PlayerTopBar.height(inWidth: size.width) : 12)
             .allowsHitTesting(false)
             .animation(.smooth, value: model.toast)
             .animation(.smooth, value: model.isFast)
@@ -93,7 +94,8 @@ private struct OverlayControls: View {
             if !model.isScrubbing, !model.isLocked {
                 Group {
                     if let next = model.upNext {
-                        UpNextCard(model: model, episode: next)
+                        // a phone on its side: beside the buttons in the middle, not over them
+                        UpNextCard(model: model, episode: next, isSmall: model.controlsVisible && size.height < 480)
                     } else if let skip = model.activeSkip {
                         SkipButton(interval: skip) { model.performSkip() }
                     }
@@ -123,6 +125,7 @@ private struct OverlayControls: View {
                     .padding(24)
             }
         }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .animation(.smooth, value: model.activeSkip)
         .animation(.smooth, value: model.showsUpNext)
         .animation(.easeOut(duration: 0.2), value: burst == nil)
@@ -310,35 +313,44 @@ private struct UpNextList: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Episodes")
                 .font(.headline)
-            ScrollViewReader { reader in
-                ScrollView(horizontal ? .horizontal : .vertical) {
-                    // lazy: a long runner has over a thousand of these
-                    if horizontal {
-                        LazyHStack(spacing: 8) { chips }
-                    } else {
-                        LazyVStack(alignment: .leading, spacing: 10) { chips }
+            if horizontal {
+                // stills when there's the height for them
+                ViewThatFits(in: .vertical) {
+                    list(spacing: 12) { offset, episode in
+                        PlayerEpisodeCard(model: model, episode: episode, isCurrent: offset == model.index)
                     }
+                    list(spacing: 8) { offset, episode in EpisodeChip(episode: episode, isCurrent: offset == model.index) }
                 }
-                .scrollIndicators(.hidden)
-                .onAppear { reader.scrollTo(model.episode.listID, anchor: .center) }
-                .onChange(of: model.index) { _, _ in
-                    withAnimation { reader.scrollTo(model.episode.listID, anchor: .center) }
+            } else {
+                list(spacing: 10) { offset, episode in
+                    PlayerEpisodeRow(model: model, episode: episode, isCurrent: offset == model.index)
                 }
             }
         }
     }
 
-    private var chips: some View {
-        ForEach(Array(model.episodes.enumerated()), id: \.element.listID) { offset, episode in
-            if horizontal {
-                EpisodeChip(episode: episode, isCurrent: offset == model.index) { model.play(at: offset) }
-            } else {
-                Button {
-                    if offset != model.index { model.play(at: offset) }
-                } label: {
-                    PlayerEpisodeRow(model: model, episode: episode, isCurrent: offset == model.index)
+    private func list(spacing: CGFloat, @ViewBuilder label: @escaping (Int, Episode) -> some View) -> some View {
+        ScrollViewReader { reader in
+            ScrollView(horizontal ? .horizontal : .vertical) {
+                // lazy: a long runner has over a thousand of these
+                let episodes = ForEach(Array(model.episodes.enumerated()), id: \.element.listID) { offset, episode in
+                    Button {
+                        if offset != model.index { model.play(at: offset) }
+                    } label: {
+                        label(offset, episode)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
+                if horizontal {
+                    LazyHStack(alignment: .top, spacing: spacing) { episodes }
+                } else {
+                    LazyVStack(alignment: .leading, spacing: spacing) { episodes }
+                }
+            }
+            .scrollIndicators(.hidden)
+            .onAppear { reader.scrollTo(model.episode.listID, anchor: .center) }
+            .onChange(of: model.index) { _, _ in
+                withAnimation { reader.scrollTo(model.episode.listID, anchor: .center) }
             }
         }
     }
@@ -347,33 +359,33 @@ private struct UpNextList: View {
 private struct EpisodeChip: View {
     let episode: Episode
     let isCurrent: Bool
-    let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: isCurrent ? "play.fill" : "play")
-                    .font(.caption)
-                    .foregroundStyle(isCurrent ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                Text("Episode \(episode.number)")
-                    .font(.subheadline.weight(isCurrent ? .semibold : .regular))
-                    .monospacedDigit()
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(isCurrent ? AnyShapeStyle(.tint.opacity(0.18)) : AnyShapeStyle(.fill.tertiary),
-                        in: .rect(cornerRadius: 10))
+        HStack(spacing: 8) {
+            Image(systemName: isCurrent ? "play.fill" : "play")
+                .font(.caption)
+                .foregroundStyle(isCurrent ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+            Text("Episode \(episode.number)")
+                .font(.subheadline.weight(isCurrent ? .semibold : .regular))
+                .monospacedDigit()
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(isCurrent ? AnyShapeStyle(.tint.opacity(0.18)) : AnyShapeStyle(.fill.tertiary),
+                    in: .rect(cornerRadius: 10))
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
     }
 }
 
 // MARK: - Shared pieces
 
-private struct PlayerTopBar: View {
+struct PlayerTopBar: View {
     let model: PlayerModel
     let close: () -> Void
+
+    /// The room it takes, for what has to clear it (messages, subtitles along the top).
+    static func height(inWidth width: CGFloat) -> CGFloat { width < 552 ? 112 : 64 }
+
     /// Too narrow for the title between the buttons: it goes under them.
     @State private var isNarrow = true
 
@@ -408,7 +420,7 @@ private struct PlayerTopBar: View {
                 .lineLimit(1)
             Text(["Episode \(model.episode.number)", model.mode.label, model.episode.title].compactMap { $0 }.joined(separator: " · "))
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.white.opacity(0.78))
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

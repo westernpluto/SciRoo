@@ -310,6 +310,21 @@ extension PlayerScenarioTests {
             #expect(model.stream?.server == "weak", "\(ranges)")
         }
 
+        /// The same from the start: it answers, slowly, so it isn't dropped for another as slow.
+        @Test func slowToStartIsNotDead() async throws {
+            let rig = try await Rig()
+            let server = rig.server
+            rig.give = { _, _, _ in server.info("weak", fallbacks: [server.info("other")]) }
+            server.set(.trickles(11), for: "weak")
+            let model = rig.play()
+            defer { model.teardown() }
+            try await Task.sleep(for: .seconds(10.5))
+            #expect(model.stream?.server == "weak", "\(rig.state)")
+            server.set(.ok, for: "weak")
+            #expect(await waitUntil(timeout: .seconds(12)) { rig.isPlaying("1") }, "\(rig.state)")
+            #expect(model.stream?.server == "weak")
+        }
+
         /// Every server refuses: it says so soon, rather than going round them.
         @Test func allRefusingSaysSoSoon() async throws {
             let rig = try await Rig()

@@ -140,6 +140,7 @@ struct VideoStageView: View {
     let model: PlayerModel
     @AppStorage(Prefs.subtitleScale) private var subtitleScale = 1.0
     @State private var safeTop: CGFloat = 0
+    @State private var width: CGFloat = 466
 
     /// What the player is doing, for VoiceOver (and the UI tests).
     private var status: String {
@@ -155,7 +156,7 @@ struct VideoStageView: View {
     /// Subtitles move up while overlay controls cover the bottom of the picture.
     private var captionLift: CGFloat { controlsCoverPicture ? 96 : 14 }
     /// And down from the title and buttons over its top.
-    private var captionDrop: CGFloat { controlsCoverPicture ? safeTop + 68 : 0 }
+    private var captionDrop: CGFloat { controlsCoverPicture ? safeTop + PlayerTopBar.height(inWidth: width) + 4 : 0 }
 
     var body: some View {
         ZStack {
@@ -185,6 +186,7 @@ struct VideoStageView: View {
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { safeTop = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .overlay {
             // on the picture, as the subtitles describe: an ASS file as SciRoo's ASS renderer draws it
             // (everything it says), WebVTT and SRT by the app's own overlay (see SubtitleOverlay)

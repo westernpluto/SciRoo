@@ -89,8 +89,19 @@ The source lists two apps:
   phone draws the same frames with SciRoo's renderer and fails if they part (ink within two
   pixels of libass's, colours close); the end-to-end run saves each pair side by side.
 - **Quality** picker (adaptive, 1080p, 720p, and so on), **subtitles** with an adjustable size,
-  **AniSkip** "Skip Opening/Ending" buttons with optional auto-skip, autoplay of the next episode,
-  **Picture in Picture**, and lock-screen controls.
+  **AniSkip** "Skip Opening/Ending" buttons with optional auto-skip, **Picture in Picture**, AirPlay,
+  and lock-screen controls with the episode's still.
+- **The time line** shows what's loaded and where the opening and ending are; drag it and the
+  picture there shows above your finger, while the episode stays where it was until you let go.
+- **Touches**: double-tap a side to skip ten seconds, and each tap after it adds ten more; hold for
+  2×; pinch to fill the screen; lock the controls against stray touches. **Speed** from 0.5× to 2×
+  carries over to the next episode, and a **sleep timer** pauses after a while or at the end of one.
+- **Up next**: a card with the next episode comes over the ending. Tap it to go on, or close it to
+  stay. The player lists every episode with its still, title and how far you got.
+- **It keeps playing** (`PlayerModel`, "Staying alive"): coming back to the app after a while, the
+  stream's links are fetched again before you press Play and the phone's own server is checked; a
+  stream that stops answering is moved on from in seconds, from the same place; with no network it
+  waits for one; and a call, a change of network or iOS restarting its media services carries on.
 - **Cloudflare**: desktop ani-cli setups use [curl-impersonate](https://github.com/lexiforest/curl-impersonate)
   so that Cloudflare sees a real browser's TLS and HTTP/2 fingerprint. On iOS, `URLSession` runs on
   Safari's own network stack, which is exactly what curl-impersonate's `safari270_ios` target copies,
@@ -210,8 +221,12 @@ kept stream none), and the last two modes save real pages from each site to `.bu
 **On the iPhone Duo simulator**, two layers:
 
 - **Unit tests** (`SciRooTests`, scheme `SciRoo`): parsers against saved pages, combining and
-  caching, the hedged fallback's timing, history, downloads planning. Offline and quick;
+  caching, the hedged fallback's timing, history, downloads planning. Offline;
   `scripts/ship.sh` runs them every time.
+- **Every playback situation** (`PlayerScenarioTests`, run with them): the real player on a stream
+  served by the test itself (`TestStreams`), which refuses, hangs, dies partway or trickles when
+  told to. Skipping, resuming, leaving and coming back, expired links, calls, lost networks,
+  switching server, audio and source, speed, the sleep timer and the rest.
 - **End to end** (scheme `SciRooE2E`), against the live sites, when asked for with
   `scripts/ship.sh e2e` (about 35 minutes):
   - every source on its own: search, episode list, sub and dub streams, subtitles, and proof

@@ -6,6 +6,8 @@ import SwiftUI
 struct UpNextCard: View {
     let model: PlayerModel
     let episode: Episode
+    /// Without the still.
+    var isSmall = false
 
     private var heading: String {
         guard let seconds = model.upNextCountdown else { return "Up Next" }
@@ -16,26 +18,30 @@ struct UpNextCard: View {
         HStack(spacing: 12) {
             Button { model.next() } label: {
                 HStack(spacing: 12) {
-                    EpisodeStill(episode: episode, fallback: model.anime.poster)
-                        .frame(width: 104, height: 58)
-                        .overlay {
-                            Image(systemName: "play.fill")
-                                .font(.title3)
-                                .shadow(color: .black.opacity(0.6), radius: 4)
-                        }
-                        .clipShape(.rect(cornerRadius: 10))
+                    if isSmall {
+                        Image(systemName: "play.fill").font(.title3).padding(.leading, 8)
+                    } else {
+                        EpisodeStill(episode: episode, fallback: model.anime.poster)
+                            .frame(width: 104, height: 58)
+                            .overlay {
+                                Image(systemName: "play.fill")
+                                    .font(.title3)
+                                    .shadow(color: .black.opacity(0.6), radius: 4)
+                            }
+                            .clipShape(.rect(cornerRadius: 10))
+                    }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(heading)
                             .font(.caption.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.white.opacity(0.8))
                             .contentTransition(.numericText(countsDown: true))
                         Text("Episode \(episode.number)")
                             .font(.subheadline.weight(.semibold))
                         if let title = episode.title {
-                            Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            Text(title).font(.caption).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
                         }
                     }
-                    .frame(maxWidth: 170, alignment: .leading)
+                    .frame(maxWidth: isSmall ? 118 : 170, alignment: .leading)
                     .fixedSize(horizontal: true, vertical: false)
                 }
                 .contentShape(.rect)
@@ -85,26 +91,8 @@ struct PlayerEpisodeRow: View {
     var body: some View {
         let progress = history.progress(for: model.anime, episode: episode)
         HStack(spacing: 12) {
-            EpisodeStill(episode: episode, fallback: model.anime.poster)
+            MarkedStill(model: model, episode: episode, isCurrent: isCurrent, progress: progress)
                 .frame(width: 112, height: 63)
-                .overlay {
-                    if isCurrent {
-                        Color.black.opacity(0.45)
-                        Image(systemName: "waveform")
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .symbolEffect(.variableColor.iterative, isActive: model.isPlaying)
-                    }
-                }
-                .overlay(alignment: .bottomLeading) {
-                    if let progress, progress.fraction > 0.02 {
-                        GeometryReader { proxy in
-                            Rectangle().fill(.tint)
-                                .frame(width: proxy.size.width * (progress.isFinished ? 1 : progress.fraction), height: 3)
-                                .frame(maxHeight: .infinity, alignment: .bottom)
-                        }
-                    }
-                }
                 .clipShape(.rect(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 2) {
                 Text("Episode \(episode.number)")
@@ -116,9 +104,14 @@ struct PlayerEpisodeRow: View {
                 }
                 if let progress, !progress.isFinished, progress.fraction > 0.02 {
                     Text("\(TimeFormat.string(max(progress.duration - progress.position, 0))) left")
-                        .font(.caption2.monospacedDigit()).foregroundStyle(.tertiary)
+                        .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
                 } else if progress?.isFinished == true {
-                    Label("Watched", systemImage: "checkmark").font(.caption2).foregroundStyle(.tertiary)
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark")
+                        Text("Watched")
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 0)
@@ -126,6 +119,62 @@ struct PlayerEpisodeRow: View {
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
+    }
+}
+
+/// The same as a card, for a row of them.
+struct PlayerEpisodeCard: View {
+    let model: PlayerModel
+    let episode: Episode
+    let isCurrent: Bool
+    @Environment(HistoryStore.self) private var history
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            MarkedStill(model: model, episode: episode, isCurrent: isCurrent,
+                        progress: history.progress(for: model.anime, episode: episode))
+                .frame(width: 152, height: 85)
+                .clipShape(.rect(cornerRadius: 10))
+            Text("Episode \(episode.number)")
+                .font(.subheadline.weight(isCurrent ? .semibold : .medium))
+                .foregroundStyle(isCurrent ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                .monospacedDigit()
+            Text(episode.title ?? " ").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .frame(width: 152)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isCurrent ? .isSelected : [])
+    }
+}
+
+/// An episode's still with how far you got along its foot, and a mark on the one that's playing.
+private struct MarkedStill: View {
+    let model: PlayerModel
+    let episode: Episode
+    let isCurrent: Bool
+    let progress: EpisodeProgress?
+
+    var body: some View {
+        EpisodeStill(episode: episode, fallback: model.anime.poster)
+            .overlay {
+                if isCurrent {
+                    Color.black.opacity(0.45)
+                    Image(systemName: "waveform")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .symbolEffect(.variableColor.iterative, isActive: model.isPlaying)
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if let progress, progress.fraction > 0.02 {
+                    GeometryReader { proxy in
+                        Rectangle().fill(.tint)
+                            .frame(width: proxy.size.width * (progress.isFinished ? 1 : progress.fraction), height: 3)
+                            .frame(maxHeight: .infinity, alignment: .bottom)
+                    }
+                }
+            }
     }
 }
 
