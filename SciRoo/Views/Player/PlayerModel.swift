@@ -49,7 +49,7 @@ final class PlayerModel {
     private(set) var quality: Int
     private(set) var subtitlesEnabled: Bool
     private(set) var toast: String?
-    private(set) var controlsVisible = true
+    private(set) var controlsVisible = true { didSet { if !controlsVisible { hiddenTime = currentTime } } }
     /// False when an overlay arrangement has split the controls away from the video (folded iPhone Duo).
     private(set) var controlsOverlaid = true
     var isScrubbing = false
@@ -248,9 +248,10 @@ final class PlayerModel {
     var hasSubtitles: Bool { !subtitleTracks.isEmpty || inStreamSubtitles != nil }
     /// The app draws them, so it can show them earlier or later (the stream's own keep its time).
     var canTimeSubtitles: Bool { inStreamSubtitles == nil }
-    /// What the time line shows (it stands still while the controls are only there out of sight).
-    var displayTime: Double { isScrubbing ? scrubTime : controlsLinger ? lingerTime : currentTime }
-    @ObservationIgnored private var lingerTime = 0.0
+    /// What the time line shows. It stands still once the controls are on their way out: a line that
+    /// went on gliding was never done, and was kept, and drawn, for as long as the controls were away.
+    var displayTime: Double { isScrubbing ? scrubTime : controlsOverlaid && !controlsVisible ? hiddenTime : currentTime }
+    @ObservationIgnored private var hiddenTime = 0.0
     var qualityLabel: String {
         guard quality > 0 else { return "Auto" }
         return variants.first(where: { $0.height <= quality })?.label ?? "\(quality)p"
@@ -1592,10 +1593,7 @@ final class PlayerModel {
         leaveTask?.cancel()
         episodesAreLeaving = false
         showsEpisodes = true
-        if controlsVisible {
-            lingerTime = currentTime
-            controlsLinger = true
-        }
+        if controlsVisible { controlsLinger = true }
         controlsVisible = false
         let isReady = hasEpisodeList
         hasEpisodeList = true

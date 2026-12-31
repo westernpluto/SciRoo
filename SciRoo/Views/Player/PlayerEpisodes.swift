@@ -194,12 +194,9 @@ private struct EpisodesPanel: View {
                 }
                 .position(x: layout.list.midX, y: layout.list.midY)
                 .modifier(OffScreen(model: model, by: away))
-            header
-                .frame(width: layout.header.width, height: layout.header.height)
-                .position(x: layout.header.midX, y: layout.header.midY)
-                .modifier(OffScreen(model: model, by: layout.isBeside ? away : .zero, fades: !layout.isBeside))
+                .modifier(WithinReach(model: model))
+            Header(model: model, layout: layout, away: away, jump: $jump)
         }
-        .modifier(WithinReach(model: model))
     }
 
     /// How far off it waits.
@@ -207,20 +204,35 @@ private struct EpisodesPanel: View {
         layout.isBeside ? CGSize(width: layout.list.width + trailing, height: 0) : CGSize(width: 0, height: layout.list.height)
     }
 
-    private var header: some View {
-        HStack(spacing: PlayerMetrics.gap) {
-            EpisodesTitle(model: model)
-            EpisodeJump(stops: EpisodeJump.stops(model.episodes), isGlass: false) { jump = $0 }
-            Button { model.closeEpisodes() } label: {
-                Label("Close Episodes", systemImage: layout.isBeside ? "chevron.right" : "chevron.down")
-                    .labelStyle(ToolLabelStyle())
-                    .background(.white.opacity(0.14), in: .circle)
+    /// The title and the buttons, there only while the list is (they're quickly made, just before it
+    /// moves): kept out of sight with it, they'd lie where the player's own Close button is.
+    private struct Header: View {
+        let model: PlayerModel
+        let layout: EpisodesLayout
+        let away: CGSize
+        @Binding var jump: Int?
+
+        var body: some View {
+            if model.showsEpisodes || model.episodesAreLeaving {
+                HStack(spacing: PlayerMetrics.gap) {
+                    EpisodesTitle(model: model)
+                    EpisodeJump(stops: EpisodeJump.stops(model.episodes), isGlass: false) { jump = $0 }
+                    Button { model.closeEpisodes() } label: {
+                        Label("Close Episodes", systemImage: layout.isBeside ? "chevron.right" : "chevron.down")
+                            .labelStyle(ToolLabelStyle())
+                            .background(.white.opacity(0.14), in: .circle)
+                    }
+                    .buttonStyle(PressedStyle())
+                    .accessibilityIdentifier("player.episodes.close")
+                }
+                .contentShape(.rect)
+                .gesture(ThrowAway(model: model))
+                .frame(width: layout.header.width, height: layout.header.height)
+                .position(x: layout.header.midX, y: layout.header.midY)
+                .modifier(OffScreen(model: model, by: layout.isBeside ? away : .zero, fades: !layout.isBeside))
+                .transition(.identity)
             }
-            .buttonStyle(PressedStyle())
-            .accessibilityIdentifier("player.episodes.close")
         }
-        .contentShape(.rect)
-        .gesture(ThrowAway(model: model))
     }
 
     /// Only as it's drawn (see `MakesRoomForEpisodes`): a list that knows it's moved works out its

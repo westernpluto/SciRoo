@@ -99,6 +99,14 @@ struct MotionTests {
             return costs
         }
 
+        /// Live glass: each piece blurs what's behind it again for every frame of the video.
+        var glass: Int {
+            func count(_ layer: CALayer) -> Int {
+                (String(describing: type(of: layer)) == "CABackdropLayer" ? 1 : 0) + (layer.sublayers ?? []).reduce(0) { $0 + count($1) }
+            }
+            return count(window.layer)
+        }
+
         /// One frame drawn.
         func frame() async {
             await withCheckedContinuation { continuation in
@@ -261,6 +269,7 @@ struct MotionTests {
                 print("MOTION slide \(Int(size.width)) \(round) \(isOpening ? "in " : "out"): mean \(String(format: "%.1f", costs.reduce(0, +) / 30)) worst \(String(format: "%.1f", costs.max() ?? 0)) ms |",
                       costs.map { String(format: "%.0f", $0) }.joined(separator: " "))
                 try await Task.sleep(for: .seconds(0.6))
+                #expect(stage.glass == 0, "The controls are still there, out of sight, \(isOpening ? "under" : "after") the list")
             }
         }
         // (the middle of the four: one that something else on the Mac held up doesn't count)
