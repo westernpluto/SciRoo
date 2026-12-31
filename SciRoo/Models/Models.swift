@@ -332,17 +332,24 @@ nonisolated extension ProviderError {
             self = known
             return
         }
-        switch (error as? URLError)?.code {
-        case .serverCertificateUntrusted?, .serverCertificateHasBadDate?, .serverCertificateNotYetValid?, .serverCertificateHasUnknownRoot?:
+        if Self.isCertificateProblem(error) {
             // not connected to, and rightly: said plainly, without iOS's paragraph
             let host = (error as? URLError)?.failingURL?.host() ?? "The site"
-            self = .unavailable("\(host)’s security certificate isn’t valid right now, so SciRoo didn’t connect to it.")
-        default:
-            // iOS's messages end in a full stop, and so does ours
-            var message = error.localizedDescription
-            while message.last == "." { message.removeLast() }
-            self = .network(message)
+            self = .unavailable("\(host) couldn’t be reached securely. This network may be blocking it: try another, or its filter’s settings.")
+            return
         }
+        // iOS's messages end in a full stop, and so does ours
+        var message = error.localizedDescription
+        while message.last == "." { message.removeLast() }
+        self = .network(message)
+    }
+
+    /// Something other than the site answered for it: nearly always a router's or a network's
+    /// filter putting its own page in the way (the site's own certificate gone wrong is rare).
+    static func isCertificateProblem(_ error: any Error) -> Bool {
+        let codes: Set<URLError.Code> = [.serverCertificateUntrusted, .serverCertificateHasBadDate,
+                                         .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot]
+        return (error as? URLError).map { codes.contains($0.code) } ?? false
     }
 }
 

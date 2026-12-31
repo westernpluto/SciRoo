@@ -82,6 +82,49 @@ struct SubtitleTidyingTests {
             == "Class · Runesmith's Heir · Rank · Mythic\nCarried weight is over the limit. · Walking and crafting speed is down by 100%")
     }
 
+    /// Someone talking over a notice, stopping the moment it goes: still someone talking.
+    @Test func speechThatEndsWithASignIsSpeech() {
+        let cues = WebVTT.parse(Self.file([
+            (10, 12.5, "After all we signed,"), (10.4, 15, "<i>Goal: defeat the old captain\nand both of his guards.</i>"),
+            (11.8, 15, "The captain? You've gotta be joking!"), (12.5, 15.4, "you went and broke your word\nover something this small..."),
+        ]))
+        let shown = WebVTT.active(at: 13, in: cues)
+        #expect(shown.filter { $0.look.isCrowded }.map(\.text) == ["Goal: defeat the old captain and both of his guards."])
+        #expect(shown.filter { !$0.look.isCrowded }.count == 2)
+    }
+
+    /// A notice that says "you" is still a notice: it doesn't take the voice's place.
+    @Test func aLongNoticeGivesWayToTheVoice() {
+        let cues = WebVTT.parse(Self.file([
+            (10, 15, "Order: Save the Baker's Oven"), (10.2, 15, "The night watch has noticed you\nand the order has begun.\nGood luck!"),
+            (10.5, 14, "<i>You have accepted the order,\n\"Save the Baker's Oven.\"</i>"),
+        ]))
+        let shown = WebVTT.active(at: 12, in: cues)
+        #expect(shown.filter { !$0.look.isCrowded }.map(\.text) == ["You have accepted the order,\n\"Save the Baker's Oven.\""])
+        #expect(shown.first?.text.contains("Good luck!") == true)
+    }
+
+    /// A whole panel in one line, columns and all: in the block, though nothing else is up.
+    @Test func aPanelInOneLineIsASign() throws {
+        let panel = "No Name\nTitle: Night Baker\nSkills:\n[Kneading LV2]               [Proofing LV4]\n[Crust LV9]        [Glaze LV1]\n[Scoring LV2]"
+        let cues = WebVTT.parse(Self.file([(1, 6, panel)]))
+        let shown = WebVTT.active(at: 2, in: cues)
+        #expect(shown.count == 1)
+        #expect(shown.first?.look.isCrowded == true)
+        #expect(shown.first?.text.replacingOccurrences(of: "\u{00A0}", with: " ")
+            == "No Name · Title: Night Baker · Skills: · [Kneading LV2] · [Proofing LV4] · [Crust LV9] · [Glaze LV1] · [Scoring LV2]")
+        // three rows is still someone's line
+        #expect(WebVTT.parse(Self.file([(1, 6, "One thing,\nthen another,\nand then the last.")])).first?.look == .standard)
+    }
+
+    /// A list's points in one sign are told apart; its sentences aren't broken up.
+    @Test func pointsInOneSign() throws {
+        let sign = "Knows the old recipes.\n*Odds of a good crust\nare higher.\n*Can use any oven,\nat a cost."
+        let block = try #require(WebVTT.active(at: 2, in: WebVTT.parse(Self.file([(1, 6, sign)]))).first)
+        #expect(block.text.replacingOccurrences(of: "\u{00A0}", with: " ")
+            == "Knows the old recipes. · Odds of a good crust are higher. · Can use any oven, at a cost.")
+    }
+
     /// Everyday overlaps are left alone: two people at once, and a sign over them.
     @Test func aFewLinesTogetherStayAsTheyAre() {
         let cues = WebVTT.parse(Self.file([(1, 4, "Where were you?"), (2, 4, "Right here."), (2, 5, "Cafe Lumen")]))

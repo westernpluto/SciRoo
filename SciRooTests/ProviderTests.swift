@@ -281,9 +281,11 @@ struct ProviderErrorTests {
         #expect(error.localizedDescription == "Connection error: The request timed out.")
     }
 
-    @Test func anInvalidCertificateIsNamed() {
+    /// A router's filter answering for a site: said as that, not as the site being down.
+    @Test func aBlockedSiteIsNamed() {
         let error = ProviderError(URLError(.serverCertificateUntrusted, userInfo: [NSURLErrorFailingURLErrorKey: URL(string: "https://site.example/x")!]))
-        #expect(error.localizedDescription.hasPrefix("site.example’s security certificate isn’t valid"))
+        #expect(error.localizedDescription.hasPrefix("site.example couldn’t be reached securely. This network may be blocking it"))
+        #expect(!ProviderError.isCertificateProblem(URLError(.timedOut)))
     }
 
     /// AniList asking to slow down isn't AniList having changed.

@@ -92,6 +92,7 @@ nonisolated enum SubtitleTidying {
         // the most company each line has while it's up
         var isInCrowd = [Bool](repeating: false, count: cues.count)
         var isInScraps = [Bool](repeating: false, count: cues.count)
+        var isPanelSign = [Bool](repeating: false, count: cues.count)
         // (lines the file puts in the same place: a sign that kept a spot of its own stays there)
         nonisolated struct Place: Hashable { let alignment: Int, across: Double?, margin: Double? }
         var company: [Place: [Int]] = [:]
@@ -99,6 +100,8 @@ nonisolated enum SubtitleTidying {
             let place = Place(alignment: cue.look.alignment, across: cue.look.across, margin: cue.look.margin)
             let up = company[place, default: []].filter { cues[$0].end - handover > cue.start } + [index]
             company[place] = up
+            // a whole panel in one line (a skill list, a letter): a sign, whoever it's up with
+            if isPanel(cue.text) { isPanelSign[index] = true }
             guard up.count >= 3 else { continue }
             let rows = up.reduce(0) { $0 + rowCount(cues[$1].text) }
             if up.count >= 4 || rows > 4 { for other in up { isInCrowd[other] = true } }
@@ -106,7 +109,7 @@ nonisolated enum SubtitleTidying {
             let scraps = up.filter { isScrap(cues[$0].text) }
             if scraps.count >= 4 { for other in scraps { isInScraps[other] = true } }
         }
-        guard isInCrowd.contains(true) else { return cues }
+        guard isInCrowd.contains(true) || isPanelSign.contains(true) else { return cues }
 
         // who shares whose times: a window's signs come and go together, speech keeps its own
         nonisolated struct Moment: Hashable { let tenths: Int }
@@ -118,7 +121,7 @@ nonisolated enum SubtitleTidying {
         }
 
         // the likeliest speech first, two at once at the most; the rest are signs
-        let likely = cues.indices.filter { isInCrowd[$0] && !isInScraps[$0] }.compactMap { index -> (index: Int, score: Int)? in
+        let likely = cues.indices.filter { isInCrowd[$0] && !isInScraps[$0] && !isPanelSign[$0] }.compactMap { index -> (index: Int, score: Int)? in
             let cue = cues[index]
             let shared = [starting[moment(cue.start), default: 0], ending[moment(cue.end), default: 0]].filter { $0 > 1 }.count
             let score = speechScore(cue) + [1, -1, -2][shared]
@@ -128,13 +131,14 @@ nonisolated enum SubtitleTidying {
         for candidate in likely {
             let cue = cues[candidate.index]
             let others = speech.filter { cues[$0].start < cue.end - handover && cues[$0].end - handover > cue.start }
-            if others.isEmpty || (others.count == 1 && candidate.score >= 3) { speech.append(candidate.index) }
+            let rows = others.reduce(rowCount(cue.text)) { $0 + rowCount(cues[$1].text) }
+            if others.isEmpty || (others.count == 1 && candidate.score >= 3 && rows <= 4) { speech.append(candidate.index) }
         }
 
         let spoken = Set(speech)
         return cues.enumerated().compactMap { index, cue in
             if isInScraps[index] { return nil }
-            guard isInCrowd[index], !spoken.contains(index) else { return cue }
+            guard isInCrowd[index] || isPanelSign[index], !spoken.contains(index) else { return cue }
             var cue = cue
             cue.look.isCrowded = true
             return cue
@@ -146,6 +150,9 @@ nonisolated enum SubtitleTidying {
         text.split(separator: "\n").reduce(0) { $0 + 1 + $1.count / 48 }
     }
 
+    /// More rows than anyone's line has: speech is one or two, three at a stretch.
+    private static func isPanel(_ text: String) -> Bool { text.split(separator: "\n").count >= 5 }
+
     private static func isScrap(_ text: String) -> Bool {
         text.count <= 3 && !text.contains(where: \.isWhitespace)
     }
@@ -156,14 +163,21 @@ nonisolated enum SubtitleTidying {
         var score = 0
         let closing: Set<Character> = ["\"", "”", "’", "'", ")", "]", "♪", "»"]
         if let last = text.reversed().first(where: { !closing.contains($0) }), ".?!…,—–-~".contains(last) { score += 2 }
-        if text.split(whereSeparator: \.isWhitespace).count >= 3 { score += 1 }
+        if let last = text.reversed().first(where: { !closing.contains($0) }), "?!".contains(last) { score += 1 }
+        let words = text.lowercased().replacingOccurrences(of: "’", with: "'").split { !$0.isLetter && $0 != "'" }
+        if words.count >= 3 { score += 1 }
+        // "I", "you", "don't": people talk like that, and windows and notices hardly ever do
+        if words.contains(where: { spoken.contains(String($0)) || $0.hasSuffix("n't") || $0.hasSuffix("'re") || $0.hasSuffix("'ve")
+            || $0.hasSuffix("'ll") || $0.hasSuffix("'m") }) { score += 1 }
         if let first = text.first, bullets.contains(first) { score -= 3 }
+        if text.split(separator: "\n").count >= 3 { score -= 2 } // a notice; speech is a row or two
         if cue.end - cue.start > 8 || cue.end - cue.start < 0.4 { score -= 2 }
         let digits = text.filter(\.isNumber).count
         if digits * 3 >= text.count { score -= 2 }
         return score
     }
 
+    private static let spoken: Set<String> = ["i", "me", "my", "you", "your", "we", "us", "our", "gotta", "gonna", "wanna", "hey", "oh", "huh"]
     private static let bullets: Set<Character> = ["*", "※", "•", "■", "□", "◆", "◇", "●", "・"]
 
     // MARK: Showing
@@ -188,19 +202,17 @@ nonisolated enum SubtitleTidying {
         var seen = Set<String>()
         var windows: [(start: Double, items: [String])] = []
         for sign in signs {
-            let words = sign.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            let text = String(words.drop { bullets.contains($0) || $0 == " " })
-            guard !text.isEmpty, seen.insert(text).inserted else { continue }
+            var parts = items(of: sign.text)
+            guard !parts.isEmpty, seen.insert(parts.joined(separator: "\n")).inserted else { continue }
             guard let last = windows.indices.last, abs(windows[last].start - sign.start) < 0.05 else {
-                windows.append((sign.start, [text]))
+                windows.append((sign.start, parts))
                 continue
             }
             // the rest of a sentence typeset on several lines
-            if text.first?.isLowercase == true, let sentence = windows[last].items.popLast() {
-                windows[last].items.append(sentence + " " + text)
-            } else {
-                windows[last].items.append(text)
+            if parts[0].first?.isLowercase == true, let sentence = windows[last].items.popLast() {
+                parts[0] = sentence + " " + parts[0]
             }
+            windows[last].items += parts
         }
 
         // the newest windows that fit, whole; the newest one alone as far as it fits
@@ -222,6 +234,27 @@ nonisolated enum SubtitleTidying {
             text += items.map { $0.count <= 24 ? $0.replacingOccurrences(of: " ", with: "\u{00A0}") : $0 }.joined(separator: " · ")
         }
         return text
+    }
+
+    /// What one sign says, thing by thing: a panel's rows and columns, a list's points; a
+    /// sentence over several rows is one thing.
+    private static func items(of text: String) -> [String] {
+        let rows = text.split(separator: "\n")
+        var items: [String] = []
+        for row in rows {
+            // columns are held apart by a run of spaces
+            let columns = row.replacingOccurrences(of: "\t", with: "   ").replacingOccurrences(of: "\u{00A0}", with: " ").components(separatedBy: "   ")
+            for (index, column) in columns.enumerated() {
+                let words = column.split(separator: " ").joined(separator: " ")
+                let isPoint = words.first.map(bullets.contains) ?? false
+                let part = String(words.drop { bullets.contains($0) || $0 == " " })
+                guard !part.isEmpty else { continue }
+                let goesOn = part.first?.isLowercase == true
+                let isApart = isPoint || (!goesOn && (index > 0 || rows.count >= 4 || items.last?.last.map { $0.isNumber || "])%".contains($0) } == true))
+                if !isApart, let sentence = items.popLast() { items.append(sentence + " " + part) } else { items.append(part) }
+            }
+        }
+        return items
     }
 
     private static func length(_ items: [String]) -> Int { items.reduce(0) { $0 + $1.count + 3 } }

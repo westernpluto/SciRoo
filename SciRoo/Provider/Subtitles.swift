@@ -145,7 +145,14 @@ nonisolated enum Subtitles {
             request.setValue(SafariHTTPClient.userAgent, forHTTPHeaderField: "User-Agent")
             for (name, value) in headers where !value.isEmpty { request.setValue(value, forHTTPHeaderField: name) }
             RequestLog.shared.record(url)
-            guard let (data, response) = try? await SafariHTTPClient.shared.session.data(for: request) else {
+            let data: Data, response: URLResponse
+            do {
+                (data, response) = try await SafariHTTPClient.shared.session.data(for: request)
+            } catch where ProviderError.isCertificateProblem(error) {
+                // whoever asks, the same page is in the way
+                problem = "\(host) looks blocked on this network"
+                break
+            } catch {
                 problem = "\(host) didn't answer"
                 continue
             }
