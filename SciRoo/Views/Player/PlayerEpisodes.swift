@@ -181,29 +181,24 @@ struct EpisodesTitle: View {
     }
 }
 
-/// The light of the episode that's playing, behind its list: its still, blurred until only the
-/// colours are left, brightest by the picture and gone into the black away from it.
+/// The light of the episode that's playing, behind its list: its still's colours, brightest by the
+/// picture and gone into the black away from it. One small picture and two plain gradients: the
+/// video goes on beside it and rows scroll over it, so it's drawn again every frame.
 struct EpisodeGlow: View {
     let model: PlayerModel
     var isBeside = false
 
     var body: some View {
-        RemoteImage(url: model.episode.thumbnail ?? model.anime.poster) { Color.clear } failure: { Color.clear }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
-            .blur(radius: 50, opaque: true)
-            .saturation(1.35)
-            .opacity(0.42)
-            .mask {
-                LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.35), location: 0.55), .init(color: .clear, location: 1)],
+        SoftImage(url: model.episode.thumbnail ?? model.anime.poster)
+            .overlay {
+                LinearGradient(stops: [.init(color: .black.opacity(0.58), location: 0), .init(color: .black.opacity(0.85), location: 0.55), .init(color: .black, location: 1)],
                                startPoint: .top, endPoint: .bottom)
             }
-            .mask {
+            .overlay {
                 // beside the picture: no edge down the middle of the screen
-                LinearGradient(colors: [isBeside ? .clear : .black, .black], startPoint: .leading, endPoint: UnitPoint(x: 0.3, y: 0.5))
+                if isBeside { LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .leading, endPoint: UnitPoint(x: 0.3, y: 0.5)) }
             }
             .background(.black)
-            .animation(.easeInOut(duration: 0.5), value: model.index)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
@@ -253,7 +248,13 @@ struct EpisodeList: View {
             .contentMargins(.bottom, axis == .vertical ? bottom : 0, for: .scrollContent)
             .scrollIndicators(.hidden)
             .scrollClipDisabled(axis == .horizontal)
-            .mask { ListEdges(isOn: axis == .vertical) }
+            .overlay(alignment: .bottom) {
+                // rows go into the black at the foot instead of being cut (black over them: fading
+                // the rows themselves means drawing the whole list twice)
+                if axis == .vertical {
+                    LinearGradient(colors: [.black.opacity(0), .black], startPoint: .top, endPoint: .bottom).frame(height: 36).allowsHitTesting(false)
+                }
+            }
             .onAppear { reader.scrollTo(model.episode.listID, anchor: anchor) }
             .onChange(of: model.index) { _, _ in
                 withAnimation { reader.scrollTo(model.episode.listID, anchor: anchor) }
@@ -269,23 +270,6 @@ struct EpisodeList: View {
 
     /// The one that's playing first, and what comes after it: that's what you came for.
     private var anchor: UnitPoint { axis == .vertical ? .top : .leading }
-}
-
-/// Rows fade out at the list's edges instead of being cut.
-private struct ListEdges: View {
-    let isOn: Bool
-
-    var body: some View {
-        if isOn {
-            VStack(spacing: 0) {
-                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 6)
-                Color.black
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 28)
-            }
-        } else {
-            Color.black.padding(-60) // (a row of cards runs off the sides)
-        }
-    }
 }
 
 /// "Go to 601–700": for shows with more episodes than anyone wants to scroll through.

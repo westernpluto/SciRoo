@@ -55,6 +55,11 @@ struct ShowPage: View {
     @State private var switching = false
     /// Waited long enough for the season's AniList cover: show what there is.
     @State private var coverWaited = false
+    /// Waited long enough for its stats and synopsis to keep their places.
+    @State private var infoWaited = false
+    /// What's under the top of the page.
+    enum Pane: String, CaseIterable, Identifiable { case episodes = "Episodes", related = "Seasons & Movies"; var id: String { rawValue } }
+    @State private var pane: Pane = .episodes
     /// The page's own title has scrolled away: the navigation bar takes it up.
     @State private var titlePassed = false
     /// The season being looked up on the sources, and one none of them has.
@@ -79,13 +84,13 @@ struct ShowPage: View {
     }
     /// This show's own info (not, for a moment after switching, the last season's).
     private var seasonInfo: ShowInfo? { infoFor == anime.id ? info : nil }
-    /// The season's (or movie's) own poster, database art (it's there whether or not a site
-    /// is): AniList's cover. Until its info is in, a moment's wait (a placeholder, not the site's
-    /// poster and then AniList's); then what it was listed with, else the series' TVDB poster.
+    /// The season's (or movie's) own poster, database art (it's there whether or not a site is):
+    /// AniList's cover. Until its info is in, the one it was listed with, which you've just tapped
+    /// (the season's takes its place, fading in over it).
     private var seasonCover: URL? {
         if let cover = seasonInfo?.cover { return cover }
         if let poster = show.poster, Self.isDatabaseArt(poster) { return poster } // a season opened from the row
-        return coverWaited ? (show.poster ?? art?.poster) : nil
+        return SeriesPosterStore.shared.poster(for: anime) ?? show.poster ?? art?.poster
     }
     private var coverPending: Bool { seasonCover == nil && !coverWaited }
 
@@ -206,8 +211,11 @@ struct ShowPage: View {
             .task(id: "\(anime.id)|\(info?.anilistID ?? 0)") { await prefetchNeighbours() }
             .task(id: anime.id) {
                 coverWaited = false
+                infoWaited = false
                 try? await Task.sleep(for: .seconds(2.5))
                 coverWaited = true
+                try? await Task.sleep(for: .seconds(2.5))
+                infoWaited = true
             }
             // the series' poster, for listing it (Continue Watching, the Library) without a lookup
             .onChange(of: art) { _, art in
@@ -244,8 +252,8 @@ struct ShowPage: View {
             ContentUnavailableView("No Episodes", systemImage: "film.stack",
                                    description: Text("No source lists any episodes for this title yet."))
         default:
-            FoldAwareEpisodeGrid(anime: show, episodes: isFeature ? [] : orderedEpisodes, lastWatched: entry?.lastEpisode,
-                                 mode: mode, backdrop: info?.banner ?? seasonCover ?? carried?.banner,
+            FoldAwareEpisodeGrid(anime: show, episodes: showsEpisodes ? orderedEpisodes : [], placeholders: showsEpisodes && loadingEpisodes ? 6 : 0,
+                                 lastWatched: entry?.lastEpisode, mode: mode, backdrop: info?.banner ?? seasonCover ?? carried?.banner,
                                  hero: art?.fanart, wideArt: wideArt, dimmed: switching, onTitlePassed: { titlePassed = $0 }, onPlay: play) {
                 header
             }
@@ -253,14 +261,35 @@ struct ShowPage: View {
         }
     }
 
-    /// Poster, title, stats and the source, then Play and the audio choice; then the genres,
-    /// the synopsis and the franchise's seasons, movies and specials. Unfolded, a larger poster
-    /// with everything beside it; folded, the same stacked for a narrow screen.
+    // MARK: The top of the page
+
+    /// This one's own series, movies and specials (the last page's, if this one's info has none).
+    private var franchise: ShowInfo? { info ?? carried }
+    private var currentMALID: Int? { show.malID ?? seasonInfo?.malID }
+    private var seasons: [ShowInfo.Entry] {
+        guard let franchise else { return [] }
+        return franchise.seasons.isEmpty ? (carried?.seasons ?? []) : franchise.seasons
+    }
+    /// Its seasons when there's more than one; and on a movie's or special's page always its series
+    /// (One Piece's one season), so the way back to the show is a tap away.
+    private var listsSeasons: Bool {
+        seasons.count > 1 || (!seasons.isEmpty && !seasons.contains { $0.malID != nil && $0.malID == currentMALID })
+    }
+    private func others(_ entries: [ShowInfo.Entry]?) -> Bool { entries?.contains { $0.malID != currentMALID } ?? false }
+    private var hasRelated: Bool { listsSeasons || others(franchise?.movies) || others(franchise?.specials) }
+    /// A movie, or a show that isn't out: nothing to list but what it belongs with.
+    private var isEpisodic: Bool { !isFeature && !unreleased }
+    private var showsEpisodes: Bool { isEpisodic && (pane == .episodes || !hasRelated) }
+
+    /// Poster, title, stats and the source, then Play and the audio choice; then the genres and
+    /// the synopsis; then its episodes, or its seasons, movies and specials. Unfolded, a larger
+    /// poster with everything beside it; folded, the same stacked for a narrow screen. What isn't
+    /// in yet keeps its place in grey, so nothing moves as it comes.
     private var header: some View {
         let posterWidth: CGFloat = isWide ? 150 : 108
         return VStack(alignment: .leading, spacing: 20) {
-            // under the hero, everything sits on the poster's baseline (clear of the art)
-            HStack(alignment: isWide && art?.fanart == nil ? .center : .bottom, spacing: isWide ? 24 : 16) {
+            // everything sits on the poster's baseline (clear of the art)
+            HStack(alignment: .bottom, spacing: isWide ? 24 : 16) {
                 Group {
                     if coverPending {
                         RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.fill.tertiary)
@@ -269,65 +298,120 @@ struct ShowPage: View {
                     }
                 }
                 .frame(width: posterWidth, height: posterWidth * 1.5)
-                .shadow(color: .black.opacity(0.3), radius: 14, y: 8)
+                .background { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.background).shadow(color: .black.opacity(0.3), radius: 14, y: 8) }
                 VStack(alignment: .leading, spacing: 8) {
                     Text(anime.title)
                         .font(isWide ? Font.title.bold() : Font.title2.bold())
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? 6 : 3)
-                    if let info { ShowStatsLine(info: info) }
+                    if let info {
+                        ShowStatsLine(info: info).modifier(ComesIn())
+                    } else if !infoWaited {
+                        ShowStatsLine(info: .placeholder).modifier(Unknown())
+                    }
                     details
                     if !unreleased, let upcoming = Catalog.upcomingEpisode(for: show) { upcomingLine(upcoming) }
                     if isWide { actions.padding(.top, 8) }
                 }
             }
             if !isWide { actions }
-            if let info {
+            if let shown = info ?? (infoWaited ? nil : ShowInfo.placeholder) {
                 VStack(alignment: .leading, spacing: 14) {
-                    if !info.genres.isEmpty { GenreTags(genres: info.genres) }
-                    if let synopsis = info.synopsis { SynopsisText(text: synopsis) }
+                    if !shown.genres.isEmpty { GenreTags(genres: shown.genres) }
+                    if let synopsis = shown.synopsis { SynopsisText(text: synopsis) }
                 }
                 .frame(maxWidth: 720, alignment: .leading)
+                .modifier(Known(isIn: info != nil))
             }
-            if let franchise = info ?? carried {
-                let current = show.malID ?? seasonInfo?.malID
-                // the series' seasons (the last page's, if this one's info has none)
-                let seasons = franchise.seasons.isEmpty ? (carried?.seasons ?? []) : franchise.seasons
-                let onASeason = seasons.contains { $0.malID != nil && $0.malID == current }
-                // its seasons when there's more than one; and on a movie's or special's page always
-                // its series (One Piece's one season), so the way back to the show is a tap away
-                if seasons.count > 1 || (!seasons.isEmpty && !onASeason) {
-                    FranchiseRow(title: seasons.count == 1 ? "Series" : "Seasons", entries: seasons, currentMALID: current,
+            if isEpisodic {
+                sectionBar.padding(.top, 4)
+                if hasRelated, pane == .related { related }
+            } else {
+                related
+            }
+        }
+    }
+
+    /// Episodes, or the rest of the franchise; and by the episodes, which season's they are, their
+    /// order, and downloading them.
+    private var sectionBar: some View {
+        HStack(spacing: 10) {
+            if hasRelated {
+                Picker("Show", selection: $pane) {
+                    ForEach(Pane.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 300)
+                .accessibilityIdentifier("detail.pane")
+            } else {
+                Text("Episodes").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            }
+            Spacer(minLength: 0)
+            if seasons.count > 1, let here = seasons.firstIndex(where: { $0.malID == currentMALID }) {
+                Menu {
+                    ForEach(Array(seasons.enumerated()), id: \.element.id) { index, season in
+                        Button { openSeason(season) } label: {
+                            if index == here { Label("Season \(index + 1)", systemImage: "checkmark") } else { Text("Season \(index + 1)") }
+                            if let year = season.year { Text(String(year)) }
+                        }
+                        .disabled(index == here)
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        if opening != nil { ProgressView().controlSize(.small) }
+                        Text(isWide ? "Season \(here + 1)" : "S\(here + 1)")
+                        Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
+                    }
+                    .modifier(BarButton())
+                }
+                .accessibilityLabel("Season \(here + 1)")
+                .accessibilityIdentifier("detail.seasons")
+            }
+            if showsEpisodes, isWide, episodes.count > 1 {
+                Button { newestFirst.toggle() } label: {
+                    Label(newestFirst ? "Newest First" : "Oldest First", systemImage: "arrow.up.arrow.down").modifier(BarButton())
+                }
+            }
+            if showsEpisodes, let index = primaryIndex {
+                Menu {
+                    Button("Download Episode \(episodes[index].number)") { download(episodes[index...].prefix(1)) }
+                    if episodes.count - index > 1 { Button("Download Next \(min(episodes.count - index, 5))") { download(episodes[index...].prefix(5)) } }
+                    if episodes.count > 5, episodes.count <= 60 { Button("Download All \(episodes.count)") { download(episodes[...]) } }
+                } label: {
+                    Image(systemName: "arrow.down.to.line").modifier(BarButton())
+                }
+                .accessibilityLabel("Download")
+                .accessibilityIdentifier("detail.download")
+            }
+        }
+        .buttonStyle(PressedStyle())
+        .foregroundStyle(.primary)
+    }
+
+    private func download(_ picked: ArraySlice<Episode>) {
+        for episode in picked { downloads.download(episode, of: show, mode: mode) }
+    }
+
+    @ViewBuilder
+    private var related: some View {
+        if let franchise {
+            VStack(alignment: .leading, spacing: 24) {
+                if listsSeasons {
+                    FranchiseRow(title: seasons.count == 1 ? "Series" : "Seasons", entries: seasons, currentMALID: currentMALID,
                                  numbered: seasons.count > 1, opening: opening, onSelect: openSeason,
                                  onPrefetch: prefetchAttached)
                 }
                 // a row only when it holds something besides this show
-                if franchise.movies.contains(where: { $0.malID != current }) {
-                    FranchiseRow(title: "Movies", entries: franchise.movies, currentMALID: current,
+                if others(franchise.movies) {
+                    FranchiseRow(title: "Movies", entries: franchise.movies, currentMALID: currentMALID,
                                  opening: opening, onSelect: openSeason, onPrefetch: prefetchAttached)
                 }
-                if franchise.specials.contains(where: { $0.malID != current }) {
-                    FranchiseRow(title: "Specials", entries: franchise.specials, currentMALID: current,
+                if others(franchise.specials) {
+                    FranchiseRow(title: "Specials", entries: franchise.specials, currentMALID: currentMALID,
                                  opening: opening, onSelect: openSeason, onPrefetch: prefetchAttached)
                 }
             }
-            if loadingEpisodes {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text("Loading episodes…")
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 28)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("detail.loading")
-            } else if !episodes.isEmpty, !isFeature {
-                Text("Episodes")
-                    .font(.headline)
-                    .accessibilityAddTraits(.isHeader)
-            }
+            .modifier(ComesIn())
         }
-        .animation(.smooth, value: info?.anilistID)
-        .animation(.smooth, value: isFeature)
     }
 
     /// "28 episodes · HiAnime", where the source opens a menu to switch.
@@ -337,8 +421,9 @@ struct ShowPage: View {
         let stacked = dynamicTypeSize.isAccessibilitySize
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))
         return layout {
-            if let count = countLabel {
+            if let count = countLabel ?? (loadingEpisodes ? "00 episodes" : nil) {
                 Text(count)
+                    .modifier(Known(isIn: countLabel != nil))
                     .lineLimit(1)
                 if !stacked, !unreleased { Text("·") }
             }
@@ -418,7 +503,7 @@ struct ShowPage: View {
                         }
                             .font(.headline)
                             .lineLimit(1)
-                            .frame(maxWidth: isWide ? nil : .infinity)
+                            .frame(minWidth: isWide ? 170 : 0, maxWidth: isWide ? nil : .infinity) // (the same before it knows which)
                             .padding(.horizontal, isWide ? 12 : 0)
                     }
                     .buttonStyle(.glassProminent)
@@ -507,6 +592,7 @@ struct ShowPage: View {
             // its episodes, briefly (usually in): the page changes in one step, or loads them in place
             _ = await Catalog.within(.milliseconds(1500)) { (try? await Catalog.episodes(for: found)) != nil }
             opening = nil
+            pane = .episodes
             onSwitch(found, franchise)
         }
     }
@@ -632,4 +718,62 @@ struct ShowPage: View {
         let request = PlayerRequest(anime: show, episodes: episodes, startIndex: index, mode: mode)
         if let presenter { presenter.request = request } else { playerRequest = request }
     }
+}
+
+// MARK: - Coming in
+
+/// In a bar: words or a symbol on a quiet capsule.
+struct BarButton: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 13)
+            .frame(minWidth: 38, minHeight: 34)
+            .background(.fill.tertiary, in: .capsule)
+            .contentShape(.capsule)
+    }
+}
+
+/// Fades in where it is as it's made; what's around it stays put.
+struct ComesIn: ViewModifier {
+    @State private var isIn = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(isIn ? 1 : 0)
+            .animation(.easeOut(duration: 0.25), value: isIn)
+            .geometryGroup()
+            .onAppear { isIn = true }
+    }
+}
+
+/// Words that aren't known yet: their place, in grey.
+struct Unknown: ViewModifier {
+    func body(content: Content) -> some View {
+        content.redacted(reason: .placeholder).opacity(0.55).allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+/// Grey until it's known, then itself.
+struct Known: ViewModifier {
+    let isIn: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .redacted(reason: isIn ? [] : .placeholder)
+            .opacity(isIn ? 1 : 0.55)
+            .animation(.easeOut(duration: 0.25), value: isIn)
+            .geometryGroup()
+            .allowsHitTesting(isIn)
+            .accessibilityHidden(!isIn)
+    }
+}
+
+extension ShowInfo {
+    /// The shape of a show's stats and synopsis, for before they're in.
+    static let placeholder = ShowInfo(malID: 0, anilistID: 0, title: "", synopsis: String(repeating: "What it is about, in a few words. ", count: 9),
+                                      score: 80, format: "TV", episodes: 12, status: "FINISHED", season: "FALL", seasonYear: 2024,
+                                      studios: ["The Studio"], genres: ["Adventure", "Drama", "Fantasy"])
 }

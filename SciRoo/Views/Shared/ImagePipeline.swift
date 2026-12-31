@@ -1,3 +1,4 @@
+import CoreImage
 import ImageIO
 import SwiftUI
 import UIKit
@@ -20,6 +21,9 @@ nonisolated final class ImagePipeline: @unchecked Sendable {
     private let session: URLSession
     private let lock = NSLock()
     private var running: [String: Task<Box?, Never>] = [:]
+    /// The last size kept of each picture, and which have been softened.
+    private var sizes: [URL: String] = [:]
+    private var softs: Set<URL> = []
 
     init() {
         memory.totalCostLimit = 96 << 20 // decoded bytes
@@ -39,6 +43,40 @@ nonisolated final class ImagePipeline: @unchecked Sendable {
 
     func cached(_ url: URL, pixels: Int) -> UIImage? {
         memory.object(forKey: key(url, pixels))?.image
+    }
+
+    /// Whatever size of it is in memory: something to show on the very first frame.
+    func anyCached(_ url: URL) -> UIImage? {
+        guard let key = lock.withLock({ sizes[url] }) else { return nil }
+        return memory.object(forKey: key as NSString)?.image
+    }
+
+    /// Only its colours: a few dozen pixels, blurred once here. Stretched over half the screen
+    /// it's the same as blurring it there, which costs a pass over all of that every frame.
+    func softened(_ url: URL) async -> UIImage? {
+        let key = "\(url.absoluteString)#soft"
+        if let hit = memory.object(forKey: key as NSString) { return hit.image }
+        guard let image = await image(url, pixels: 160) else { return nil }
+        let box = await Task.detached(priority: .userInitiated) { Self.soften(image).map(Box.init) }.value
+        if let box {
+            memory.setObject(box, forKey: key as NSString, cost: 64 * 64 * 4)
+            lock.withLock { softs.insert(url) }
+        }
+        return box?.image
+    }
+
+    func cachedSoft(_ url: URL) -> UIImage? {
+        lock.withLock { softs.contains(url) } ? memory.object(forKey: "\(url.absoluteString)#soft" as NSString)?.image : nil
+    }
+
+    private static let drawing = CIContext(options: [.cacheIntermediates: false])
+
+    private static func soften(_ image: UIImage) -> UIImage? {
+        guard let picture = image.cgImage else { return nil }
+        let small = CIImage(cgImage: picture).transformed(by: CGAffineTransform(scaleX: 64 / CGFloat(picture.width), y: 64 / CGFloat(picture.width)))
+        let soft = small.clampedToExtent().applyingGaussianBlur(sigma: 7)
+            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.35]).cropped(to: small.extent)
+        return drawing.createCGImage(soft, from: small.extent).map { UIImage(cgImage: $0) }
     }
 
     func image(_ url: URL, pixels: Int) async -> UIImage? {
@@ -61,6 +99,7 @@ nonisolated final class ImagePipeline: @unchecked Sendable {
         if let box {
             let cost = Int(box.image.size.width * box.image.size.height * box.image.scale * box.image.scale * 4)
             memory.setObject(box, forKey: key, cost: cost)
+            lock.withLock { sizes[url] = key as String }
         }
         return box?.image
     }
@@ -84,7 +123,9 @@ nonisolated final class ImagePipeline: @unchecked Sendable {
     }
 }
 
-/// A remote image filling its frame, loaded through `ImagePipeline` at the size it's shown.
+/// A remote image filling its frame, loaded through `ImagePipeline` at the size it's shown. One
+/// that's in memory is there on the first frame; one that has to come fades in where it belongs,
+/// and nothing but its own fading is animated: not the row it's in, nor the rows made meanwhile.
 struct RemoteImage<Placeholder: View, Failure: View>: View {
     let url: URL?
     @ViewBuilder var placeholder: () -> Placeholder
@@ -92,49 +133,83 @@ struct RemoteImage<Placeholder: View, Failure: View>: View {
 
     @Environment(\.displayScale) private var displayScale
     @State private var side: CGFloat = 0
-    @State private var image: UIImage?
-    @State private var failed = false
+    /// The last picture shown and whose it is: another takes its place once it's in, not before.
+    @State private var last: Shown?
+    @State private var failed: URL?
+    /// It came after the view did: it fades in.
+    @State private var cameLate = false
+
+    private struct Shown: Equatable {
+        let url: URL
+        let image: UIImage
+    }
 
     private var pixels: Int { ImagePipeline.bucket(forPixels: side * displayScale) }
 
+    private var shown: Shown? {
+        guard let url else { return nil }
+        if let last, last.url == url { return last }
+        if let kept = ImagePipeline.shared.anyCached(url) { return Shown(url: url, image: kept) }
+        return failed == url ? nil : last
+    }
+
     var body: some View {
+        let shown = shown
         Color.clear
             .overlay {
-                if let shown = image ?? cachedImage {
-                    Image(uiImage: shown)
-                        .resizable()
-                        .scaledToFill()
-                        .transition(.opacity)
-                } else if url == nil || failed {
-                    failure()
-                } else {
-                    placeholder()
+                if shown == nil || cameLate {
+                    if url == nil || (failed == url && shown == nil) { failure() } else { placeholder() }
                 }
             }
+            .overlay {
+                if let shown { Image(uiImage: shown.image).resizable().scaledToFill().id(shown.url).transition(.opacity) }
+            }
+            .animation(cameLate ? .easeOut(duration: 0.22) : nil, value: shown?.url)
+            .geometryGroup()
             .onGeometryChange(for: CGFloat.self) { max($0.size.width, $0.size.height).settled } action: { side = $0 }
             .task(id: LoadKey(url: url, pixels: side > 0 ? pixels : 0)) {
                 guard let url, side > 0 else { return }
                 if let hit = ImagePipeline.shared.cached(url, pixels: pixels) {
-                    image = hit
+                    last = Shown(url: url, image: hit)
                     return
                 }
                 let loaded = await ImagePipeline.shared.image(url, pixels: pixels)
                 guard !Task.isCancelled else { return }
-                withAnimation(.easeOut(duration: 0.2)) {
-                    image = loaded
-                    failed = loaded == nil
-                }
+                if shown?.url != url { cameLate = true }
+                if let loaded { last = Shown(url: url, image: loaded) } else { failed = url }
             }
-    }
-
-    /// Already in memory (scrolling back): shown on the first frame, no placeholder flash.
-    private var cachedImage: UIImage? {
-        guard let url, side > 0 else { return nil }
-        return ImagePipeline.shared.cached(url, pixels: pixels)
     }
 
     private struct LoadKey: Equatable {
         let url: URL?
         let pixels: Int
+    }
+}
+
+/// A picture's colours, spread softly over a space (see `ImagePipeline.softened`).
+struct SoftImage: View {
+    let url: URL?
+    @State private var image: UIImage?
+
+    var body: some View {
+        let shown = image ?? url.flatMap(ImagePipeline.shared.cachedSoft)
+        Color.clear
+            .overlay {
+                if let shown {
+                    Image(uiImage: shown).resizable().interpolation(.high).scaledToFill()
+                        .id(url)
+                        .transition(.opacity)
+                }
+            }
+            .clipped()
+            .animation(.easeInOut(duration: 0.45), value: shown)
+            .geometryGroup()
+            .task(id: url) {
+                guard let url else { return image = nil }
+                let soft = await ImagePipeline.shared.softened(url)
+                if !Task.isCancelled { image = soft }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }

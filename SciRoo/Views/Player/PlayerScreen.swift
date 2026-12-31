@@ -186,7 +186,7 @@ private struct StandInStill: View {
                         if let still = model.episode.thumbnail {
                             RemoteImage(url: still) { Color.clear } failure: { Color.clear }
                         } else if let poster = model.anime.poster { // a tall picture: only its colours
-                            RemoteImage(url: poster) { Color.clear } failure: { Color.clear }.blur(radius: 30, opaque: true)
+                            SoftImage(url: poster)
                         }
                     }
                     .clipped()

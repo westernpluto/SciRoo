@@ -25,7 +25,7 @@ struct HomeView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 36) {
                 if let home = store.home, !home.spotlight.isEmpty {
-                    HomeHero(items: home.spotlight, height: heroHeight)
+                    HomeHero(items: spotlight(home.spotlight), height: heroHeight)
                 }
                 if !history.recent.isEmpty {
                     continueWatching
@@ -87,6 +87,12 @@ struct HomeView: View {
             watched[art.seriesKey(for: entry.anime)] = entry.anime
         }
         return SeriesFolding.fold(items, series: art.seriesKey(for:)) { key, anime in watched[key] ?? anime }
+    }
+
+    /// A series once here too (its new season and the one before can both be trending).
+    private func spotlight(_ items: [SpotlightItem]) -> [SpotlightItem] {
+        var seen = Set<String>()
+        return items.filter { seen.insert(SeriesPosterStore.shared.seriesKey(for: $0.item.anime)).inserted }
     }
 
     /// Ranks counted again after folding (1, 2, 3, not 1, 2, 4).

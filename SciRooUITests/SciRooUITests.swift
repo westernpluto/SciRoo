@@ -611,7 +611,107 @@ final class SciRooUITests: XCTestCase {
         tour.finish()
     }
 
-        @MainActor
+        /// Every transition in the app, one after another and unhurried, each marked with its time: to be
+    /// filmed and looked at (`SCIROO_MOTION` picks some of the parts: home, show, player, tabs).
+    @MainActor
+    func test11Motion() throws {
+        let parts = Set((ProcessInfo.processInfo.environment["SCIROO_MOTION"] ?? "home,show,player,tabs").split(separator: ",").map(String.init))
+        func part(_ name: String, searching: String? = nil, _ walk: (Tour, XCUIApplication, (String) -> Void) -> Void) {
+            guard parts.contains(name) else { return }
+            let tour = Tour(app: launchApp(searching: searching), test: self)
+            walk(tour, tour.app) { step in print(String(format: "SCIROO-MARK %.2f %@ %@", Date.now.timeIntervalSince1970, name, step)) }
+            tour.finish()
+        }
+        func pause(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
+        /// A drag down the middle of what scrolls, as a thumb would.
+        func drag(_ app: XCUIApplication, from: CGFloat, to: CGFloat, x: CGFloat = 0.4, fast: Bool = false) {
+            let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: x, dy: from))
+            start.press(forDuration: 0.02, thenDragTo: app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: x, dy: to)),
+                        withVelocity: fast ? .fast : .default, thenHoldForDuration: fast ? 0 : 0.02)
+        }
+
+        part("home") { tour, app, mark in
+            guard tour.element("spotlight").waitForExistence(timeout: 45) else { return tour.problem("No hero") }
+            pause(2)
+            for index in 1...5 {
+                mark("hero \(index)")
+                app.scrollViews["home.hero"].firstMatch.swipeLeft(); pause(1.2)
+                tour.shot("hero \(index)")
+                let middle = app.windows.firstMatch.frame.midX
+                let words = app.buttons.matching(NSPredicate(format: "identifier == 'spotlight' AND label BEGINSWITH %@", "#\(index + 1) ")).firstMatch
+                if !words.exists || !(words.frame.minX..<words.frame.maxX).contains(middle * 0.5) { tour.problem("The hero's show \(index + 1) isn't up") }
+            }
+            mark("feed down"); drag(app, from: 0.85, to: 0.2, fast: true); pause(1.2)
+            mark("feed down again"); drag(app, from: 0.85, to: 0.2, fast: true); pause(1.2)
+            mark("feed up"); drag(app, from: 0.3, to: 0.95, fast: true); pause(1.2)
+        }
+
+        part("show", searching: "Frieren") { tour, app, mark in
+            guard tour.openPoster(NSPredicate(format: "identifier == 'poster' AND label CONTAINS[c] 'Frieren'"), name: "Frieren") else { return }
+            mark("page opens"); pause(4)
+            for index in 1...4 { mark("down \(index)"); drag(app, from: 0.8, to: 0.25); pause(0.7) }
+            mark("fling down"); drag(app, from: 0.8, to: 0.15, fast: true); pause(1.5)
+            for index in 1...2 { mark("up \(index)"); drag(app, from: 0.3, to: 0.85); pause(0.7) }
+            mark("fling up"); drag(app, from: 0.2, to: 0.9, fast: true); pause(1.2); drag(app, from: 0.2, to: 0.9, fast: true); pause(1.2)
+            let more = app.buttons["More"].firstMatch
+            if more.exists, more.isHittable { mark("synopsis"); more.tap(); pause(1); if app.buttons["Less"].firstMatch.exists { app.buttons["Less"].firstMatch.tap(); pause(1) } }
+            let season = tour.element("franchise.card")
+            if season.exists, season.isHittable { mark("another season"); season.tap(); pause(4) }
+        }
+
+        // a thousand episodes flicked through, their pictures arriving on the way
+        part("fling", searching: "One Piece") { tour, app, mark in
+            guard tour.openPoster(NSPredicate(format: "identifier == 'poster' AND label CONTAINS[c] 'One Piece'"), name: "One Piece") else { return }
+            pause(4)
+            for index in 1...9 { mark("fling \(index)"); drag(app, from: 0.85, to: 0.15, fast: true); pause(index % 3 == 0 ? 1.5 : 0.1) }
+        }
+
+        part("player", searching: "Frieren") { tour, app, mark in
+            guard tour.openPoster(NSPredicate(format: "identifier == 'poster' AND label CONTAINS[c] 'Frieren'"), name: "Frieren") else { return }
+            let play = tour.element("detail.play"), video = tour.element("player.video")
+            guard play.waitForExistence(timeout: 60) else { return tour.problem("No Play button") }
+            pause(2)
+            mark("player opens"); play.tap()
+            tour.waitForValue(of: video, toStartWith: "Playing", timeout: 75, step: "Plays")
+            pause(5) // the controls go
+            func up(_ button: XCUIElement) {
+                for _ in 0..<4 where !button.exists { video.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.25)).tap(); _ = button.waitForExistence(timeout: 1.5) }
+            }
+            mark("controls"); up(app.buttons["Episodes"].firstMatch); pause(0.6)
+            mark("list opens"); app.buttons["Episodes"].firstMatch.tap(); pause(1.6)
+            for index in 1...3 { mark("list down \(index)"); drag(app, from: 0.85, to: 0.45, x: 0.8, fast: index == 3); pause(0.8) }
+            mark("list up"); drag(app, from: 0.5, to: 0.95, x: 0.8, fast: true); pause(1)
+            mark("list closes"); app.buttons["Close Episodes"].firstMatch.tap(); pause(1)
+            up(tour.element("player.scrubber"))
+            let line = tour.element("player.scrubber")
+            mark("scrub")
+            line.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
+                .press(forDuration: 0.1, thenDragTo: line.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)), withVelocity: .slow, thenHoldForDuration: 2)
+            pause(2)
+            mark("double tap"); video.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.4)).doubleTap(); pause(1.5)
+            up(tour.element("player.close"))
+            mark("player closes"); tour.element("player.close").tap(); pause(1.5)
+        }
+
+        part("tabs") { tour, app, mark in
+            guard tour.element("spotlight").waitForExistence(timeout: 45) else { return tour.problem("No hero") }
+            mark("browse"); tour.openTab("Browse"); pause(1.5)
+            let list = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Popular'")).firstMatch
+            if list.waitForExistence(timeout: 5) { mark("a list"); list.tap(); pause(2.5); drag(app, from: 0.85, to: 0.2, fast: true); pause(1); mark("back"); tour.goBack(); pause(1.2) }
+            mark("schedule"); tour.openTab("Schedule"); pause(2.5)
+            let days = app.buttons.matching(identifier: "schedule.day")
+            for index in 1..<4 where days.count > index { mark("day \(index)"); days.element(boundBy: index).tap(); pause(1) }
+            if app.buttons["Seasons"].firstMatch.exists { mark("seasons"); app.buttons["Seasons"].firstMatch.tap(); pause(2) }
+            if app.buttons["Previous season"].firstMatch.exists { mark("previous season"); app.buttons["Previous season"].firstMatch.tap(); pause(2.5) }
+            mark("library"); tour.openTab("Library"); pause(1.2)
+            if app.buttons["Downloads"].firstMatch.exists { mark("downloads"); app.buttons["Downloads"].firstMatch.tap(); pause(1) }
+            let settings = app.buttons["Settings"].firstMatch
+            if settings.exists { mark("settings"); settings.tap(); pause(1.5); mark("settings close"); app.buttons["Done"].firstMatch.tap(); pause(1.2) }
+            mark("search"); tour.openTab("Search"); pause(1.5)
+        }
+    }
+
+    @MainActor
     private func launchApp(searching query: String? = nil, holdingControls: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += ["-uiTesting", "YES"]

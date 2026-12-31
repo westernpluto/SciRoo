@@ -21,6 +21,7 @@ struct HomeHero: View {
                             HeroCaption(spotlight: spotlight, index: index, travel: travel)
                                 .frame(height: height, alignment: .bottomLeading)
                                 .containerRelativeFrame(.horizontal, alignment: .leading)
+                                .onGeometryChange(for: CGFloat.self) { $0.size.width.settled } action: { travel.page = $0 }
                                 .contentShape(.rect)
                         }
                         .buttonStyle(PressedStyle())
@@ -32,10 +33,8 @@ struct HomeHero: View {
             .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
             .scrollPosition(id: $page)
             .scrollIndicators(.hidden)
-            .onScrollGeometryChange(for: CGFloat.self) { scroll in
-                let width = scroll.containerSize.width - scroll.contentInsets.leading - scroll.contentInsets.trailing
-                return width > 0 ? (scroll.contentOffset.x + scroll.contentInsets.leading) / width : 0
-            } action: { _, place in travel.place = place }
+            .accessibilityIdentifier("home.hero")
+            .onScrollGeometryChange(for: CGFloat.self) { ($0.contentOffset.x + $0.contentInsets.leading).settled } action: { travel.offset = $1 }
             HeroDots(count: items.count, travel: travel)
                 .padding(.horizontal, 20)
         }
@@ -51,7 +50,16 @@ struct HomeHero: View {
 /// finger reads it).
 @Observable
 final class HeroTravel {
-    var place: CGFloat = 0
+    /// How far it's been scrolled, and how wide one show is (as laid out: worked out from the
+    /// screen and its edges it came to a little less, and each show further along was fainter).
+    var offset: CGFloat = 0
+    var page: CGFloat = 0
+
+    var place: CGFloat {
+        guard page > 0 else { return 0 }
+        let place = offset / page, near = place.rounded()
+        return abs(place - near) < 0.004 ? near : place // (at rest, exactly there)
+    }
 }
 
 private struct HeroArt: View {
@@ -91,8 +99,8 @@ private struct HeroHaze: View {
                                    .init(color: page.opacity(0.86), location: 0.82), .init(color: page, location: 1)],
                            startPoint: .top, endPoint: .bottom)
             if isWide {
-                LinearGradient(colors: [page.opacity(0.75), page.opacity(0)], startPoint: .leading, endPoint: UnitPoint(x: 0.6, y: 0.5))
-                    .mask { LinearGradient(colors: [.clear, .black], startPoint: UnitPoint(x: 0.5, y: 0.35), endPoint: UnitPoint(x: 0.5, y: 0.7)) }
+                // (one plain gradient from the corner the words are in)
+                EllipticalGradient(colors: [page.opacity(0.8), page.opacity(0)], center: .bottomLeading, startRadiusFraction: 0.1, endRadiusFraction: 0.75)
             }
         }
     }

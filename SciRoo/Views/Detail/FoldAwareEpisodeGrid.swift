@@ -70,7 +70,7 @@ struct FoldGridLayout {
                 func used(_ count: Int) -> CGFloat { size * CGFloat(count) + spacing * CGFloat(count - 1) }
                 let gutter = (leftWidth - used(left)) + (maxX - minX) + 2 * foldGap
                 let columns = (0..<(left + right)).map { index in
-                    GridItem(.fixed(size), spacing: index == left - 1 ? gutter : spacing)
+                    GridItem(.fixed(size), spacing: index == left - 1 ? gutter : spacing, alignment: .top)
                 }
                 return FoldGridLayout(columns: columns, leadingInset: margin,
                                       trailingInset: margin + (rightWidth - used(right)), headerWidth: leftWidth)
@@ -80,7 +80,7 @@ struct FoldGridLayout {
         var count = max(2, Int((width - 2 * margin + spacing) / (minCellWidth + spacing)))
         if geometry.deviceHasFold && !count.isMultiple(of: 2) { count -= 1 }
         count = min(max(count, 2), maxColumns)
-        return FoldGridLayout(columns: Array(repeating: GridItem(.flexible(), spacing: spacing), count: count),
+        return FoldGridLayout(columns: Array(repeating: GridItem(.flexible(), spacing: spacing, alignment: .top), count: count),
                               leadingInset: margin, trailingInset: margin, headerWidth: nil)
     }
 }
@@ -92,6 +92,8 @@ struct FoldGridLayout {
 struct FoldAwareEpisodeGrid<Header: View>: View {
     let anime: Anime
     let episodes: [Episode]
+    /// Cards in grey while the episodes are on their way.
+    let placeholders: Int
     let lastWatched: String?
     /// A tap: play the episode.
     let onPlay: (Episode) -> Void
@@ -120,12 +122,13 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
     private let minCellWidth: CGFloat = 68
     private let foldGap: CGFloat = 2 // (the hinge's own region has room around it)
 
-    init(anime: Anime, episodes: [Episode], lastWatched: String?, mode: AudioMode = .sub, backdrop: URL? = nil,
+    init(anime: Anime, episodes: [Episode], placeholders: Int = 0, lastWatched: String?, mode: AudioMode = .sub, backdrop: URL? = nil,
          hero: URL? = nil, wideArt: URL? = nil, dimmed: Bool = false, onTitlePassed: @escaping (Bool) -> Void = { _ in },
          onPlay: @escaping (Episode) -> Void,
          @ViewBuilder header: () -> Header) {
         self.anime = anime
         self.episodes = episodes
+        self.placeholders = placeholders
         self.lastWatched = lastWatched
         self.mode = mode
         self.backdrop = backdrop
@@ -145,11 +148,11 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
     private let overlap: CGFloat = 96
 
     /// The hero's height: tall on the narrow outer display (so it shows below the navigation
-    /// bar), about 16:9 unfolded, never more than 460, nor so much of a phone on its side that the
-    /// title's off the screen.
+    /// bar), about 16:9 unfolded, never more than 460, nor so much of a low screen that the
+    /// episodes are off it.
     private var heroHeight: CGFloat {
         let width = geometry.contentWidth > 0 ? geometry.contentWidth : 390
-        return min(max(width * 0.68, 300), 460, geometry.height > 0 ? max(geometry.height * 0.7, rise + 16 + overlap) : 460)
+        return min(max(width * 0.68, 300), 460, geometry.height > 0 ? max(geometry.height * 0.56, rise + 16 + overlap) : 460)
     }
 
     /// Episodes the guide describes (a still or a description) are cards: unfolded always, with
@@ -157,7 +160,7 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
     /// compact tiles there).
     private var usesCards: Bool {
         let described = episodes.filter { $0.thumbnail != nil || $0.overview != nil }.count
-        guard described * 2 >= episodes.count else { return false }
+        guard episodes.isEmpty || described * 2 >= episodes.count else { return false }
         return isWide || episodes.count <= 60
     }
 
@@ -171,9 +174,12 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
                 header
                     .frame(maxWidth: metrics.headerWidth ?? .infinity, alignment: .leading)
                     .padding(.horizontal, margin)
-                    .padding(.top, hero == nil ? 0 : max(heroHeight - rise - 16 - overlap, 0))
+                    .padding(.top, max(heroHeight - rise - 16 - overlap, 0))
 
                 LazyVGrid(columns: metrics.columns, alignment: .leading, spacing: cards ? 22 : spacing) {
+                    if placeholders > 0, episodes.isEmpty {
+                        ForEach(0..<placeholders, id: \.self) { _ in EpisodePlaceholder() }
+                    }
                     ForEach(episodes, id: \.listID) { episode in
                         let download = downloads.item(anime, episode, mode)
                         Button { onPlay(episode) } label: {
@@ -237,26 +243,22 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
                 .animation(.smooth(duration: 0.25), value: dimmed)
             }
             .padding(.vertical, 16)
-            .animation(.smooth, value: geometry)
-            .animation(.smooth(duration: 0.45), value: hero)
+            // (only the phone folding: its measurements change as the bars come and go too, and
+            // animating that slid rows in from wherever they'd have been)
+            .animation(.smooth, value: geometry.foldMinX)
             .background(alignment: .top) {
-                if let hero {
-                    HeroBackdrop(url: hero, height: heroHeight + spare)
-                        .padding(.top, -rise - spare) // up under the navigation bar, however tall
-                        .ignoresSafeArea(.container, edges: .horizontal) // and under a bar at the side
-                } else if let backdrop {
-                    // blurred heavily, so a small decode is plenty
-                    RemoteImage(url: backdrop) { Color.clear } failure: { Color.clear }
-                    .frame(height: 420 + spare)
-                    .frame(maxWidth: .infinity)
-                    .clipped()
-                    .blur(radius: 40)
-                    .opacity(0.45)
-                    .mask(LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom))
-                    .padding(.top, -rise - spare) // up under the navigation bar
-                    .ignoresSafeArea(.container, edges: .horizontal)
-                    .accessibilityHidden(true)
+                // the show's colours, and its art over them once that's in: the same space either way
+                ZStack {
+                    SoftImage(url: backdrop)
+                        .opacity(0.45)
+                        .overlay { LinearGradient(colors: [Color(.systemBackground).opacity(0), Color(.systemBackground)], startPoint: .top, endPoint: .bottom) }
+                    if let hero { HeroBackdrop(url: hero, height: heroHeight + spare).transition(.opacity) }
                 }
+                .frame(height: heroHeight + spare)
+                .animation(.easeOut(duration: 0.35), value: hero)
+                .geometryGroup()
+                .padding(.top, -rise - spare) // up under the navigation bar, however tall
+                .ignoresSafeArea(.container, edges: .horizontal) // and under a bar at the side
             }
         }
         .onGeometryChange(for: FoldGeometry.self) { proxy in
@@ -264,8 +266,8 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
         } action: { newValue in
             geometry = newValue
         }
-        // under a hero, the title's at its lower edge; without one, at the top beside the poster
-        .onScrollGeometryChange(for: Bool.self) { [past = hero == nil ? 90 : heroHeight - rise + 20] scroll in
+        // the title's at the art's lower edge
+        .onScrollGeometryChange(for: Bool.self) { [past = heroHeight - rise + 20] scroll in
             scroll.contentOffset.y + scroll.contentInsets.top > past
         } action: { _, passed in
             onTitlePassed(passed)
@@ -281,24 +283,33 @@ struct HeroBackdrop: View {
     let height: CGFloat
 
     var body: some View {
+        let page = Color(.systemBackground)
         RemoteImage(url: url) { Color.clear } failure: { Color.clear }
             .frame(height: height)
             .frame(maxWidth: .infinity)
             .clipped()
-            .overlay(alignment: .top) {
-                LinearGradient(stops: [.init(color: Color(.systemBackground).opacity(0.7), location: 0),
-                                       .init(color: Color(.systemBackground).opacity(0.45), location: 0.4),
-                                       .init(color: Color(.systemBackground).opacity(0), location: 1)],
-                               startPoint: .top, endPoint: .bottom)
-                    .frame(height: height * 0.42)
-            }
-            .mask {
-                LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.5),
-                                       .init(color: .black.opacity(0.55), location: 0.75), .init(color: .clear, location: 1)],
+            // the page drawn over it, more and more: the same as fading it out, for a tenth of the work
+            .overlay {
+                LinearGradient(stops: [.init(color: page.opacity(0.7), location: 0), .init(color: page.opacity(0.45), location: 0.17),
+                                       .init(color: page.opacity(0), location: 0.42), .init(color: page.opacity(0), location: 0.5),
+                                       .init(color: page.opacity(0.45), location: 0.75), .init(color: page, location: 1)],
                                startPoint: .top, endPoint: .bottom)
             }
-            .transition(.opacity)
             .accessibilityHidden(true)
+    }
+}
+
+/// An episode's card before there are episodes.
+private struct EpisodePlaceholder: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.fill.tertiary).aspectRatio(16 / 9, contentMode: .fit)
+            VStack(alignment: .leading, spacing: 5) {
+                Capsule().fill(.fill.tertiary).frame(maxWidth: 170).frame(height: 11)
+                Capsule().fill(.fill.quaternary).frame(width: 56, height: 9)
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 

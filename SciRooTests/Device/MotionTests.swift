@@ -1,0 +1,230 @@
+import SwiftUI
+import Testing
+import UIKit
+@testable import SciRoo
+
+/// Things on screen move only when something moves them: what's drawn is followed, a frame at a
+/// time, while pictures come in, pages change and lists open.
+@Suite("Motion", .serialized, .timeLimit(.minutes(2)))
+struct MotionTests {
+    /// Shows a view in a window of its own.
+    @MainActor final class Stage {
+        let window: UIWindow
+        init(_ view: some View, size: CGSize = CGSize(width: 951, height: 669)) throws {
+            window = UIWindow(windowScene: try #require(Snapshots.scene))
+            window.frame = CGRect(origin: .zero, size: size)
+            window.rootViewController = UIHostingController(rootView: view)
+            window.isHidden = false
+        }
+        func close() {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        var scroller: UIScrollView? {
+            func find(_ view: UIView) -> UIScrollView? {
+                if let scroll = view as? UIScrollView, scroll.contentSize.height > scroll.bounds.height { return scroll }
+                for child in view.subviews { if let found = find(child) { return found } }
+                return nil
+            }
+            return find(window)
+        }
+
+        /// Where every picture is on its page now, as it's drawn (scrolling doesn't change it).
+        func pictures(on page: UIView, wide: ClosedRange<CGFloat>) -> [ObjectIdentifier: CGRect] {
+            var found: [ObjectIdentifier: CGRect] = [:]
+            func look(_ layer: CALayer) {
+                let shown = layer.presentation() ?? layer
+                if layer.contents != nil, wide.contains(shown.bounds.width), !layer.isHidden {
+                    found[ObjectIdentifier(layer)] = shown.convert(shown.bounds, to: page.layer.presentation() ?? page.layer)
+                }
+                layer.sublayers?.forEach(look)
+            }
+            look(page.layer)
+            return found
+        }
+
+        /// How far any picture strays from where it ends up on its page, while it's scrolled by
+        /// `step` a frame.
+        func straying(on page: UIScrollView, wide: ClosedRange<CGFloat>, step: CGFloat, frames: Int) async -> (pictures: Int, by: CGFloat) {
+            var seen: [ObjectIdentifier: [CGRect]] = [:]
+            for _ in 0..<frames {
+                page.contentOffset.y = max(min(page.contentOffset.y + step, page.contentSize.height - page.bounds.height), 0)
+                await frame()
+                for (id, place) in pictures(on: page, wide: wide) { seen[id, default: []].append(place) }
+            }
+            let by = seen.values.map { places in
+                // (a layer may be used again for another row, far off: followed in runs)
+                zip(places, places.dropFirst()).map { a, b in let moved = max(abs(a.minY - b.minY), abs(a.minX - b.minX)); return moved < 400 ? moved : 0 }.max() ?? 0
+            }.max() ?? 0
+            return (seen.count, by)
+        }
+
+        struct Effects: CustomStringConvertible {
+            var blurs = 0, filters = 0, masks = 0, shadows = 0
+            var description: String { "\(blurs) blurs, \(filters) other filters, \(masks) masks, \(shadows) shadows" }
+        }
+
+        /// The things on screen that need drawing more than once a frame (iOS's own glass apart).
+        func effects() -> Effects {
+            var found = Effects()
+            func look(_ layer: CALayer, inGlass: Bool) {
+                guard !layer.isHidden, layer.opacity > 0.01 else { return }
+                let kind = String(describing: type(of: layer)) + String(describing: layer.delegate.map { type(of: $0) })
+                let glass = inGlass || kind.contains("Glass") || kind.contains("Backdrop") || kind.contains("SDF")
+                if !glass {
+                    for filter in layer.filters ?? [] {
+                        if String(describing: filter).lowercased().contains("blur") { found.blurs += 1 } else { found.filters += 1 }
+                    }
+                    if layer.mask != nil { found.masks += 1 }
+                    if layer.shadowOpacity > 0 { found.shadows += 1 }
+                }
+                layer.sublayers?.forEach { look($0, inGlass: glass) }
+            }
+            look(window.layer, inGlass: false)
+            return found
+        }
+
+        /// One frame drawn.
+        func frame() async {
+            await withCheckedContinuation { continuation in
+                let link = Tick { continuation.resume() }
+                link.start()
+            }
+        }
+
+        private final class Tick: NSObject {
+            let done: () -> Void
+            init(_ done: @escaping () -> Void) { self.done = done }
+            func start() { CADisplayLink(target: self, selector: #selector(tick)).add(to: .main, forMode: .common) }
+            @objc private func tick(_ link: CADisplayLink) { link.invalidate(); done() }
+        }
+    }
+
+    /// A show's episodes, their pictures coming in a little after the rows they're in.
+    @Test func thumbnailsArriveInPlace() async throws {
+        let server = try await TestStreams.start()
+        for (name, delay) in [("a", 0.15), ("b", 0.3), ("c", 0.45)] { server.set(.slow(delay), for: name) }
+        let episodes = (1...120).map { number in
+            Episode(id: "\(number)", number: "\(number)", source: .miruro, title: number.isMultiple(of: 3) ? "A title that's long enough to take a second line in its card" : "Episode name",
+                    thumbnail: server.picture(number, from: ["a", "b", "c"][number % 3]),
+                    overview: number.isMultiple(of: 2) ? "One line." : "What it's about, at some length, so that it takes more than the one line its neighbour does, and then a little more than that.", runtime: 24)
+        }
+        let history = HistoryStore(fileURL: URL.temporaryDirectory.appending(path: "motion-\(UUID().uuidString).json"))
+        let stage = try Stage(FoldAwareEpisodeGrid(anime: Anime(id: "motion", title: "Motion"), episodes: episodes, lastWatched: nil, onPlay: { _ in }) {
+            Text("Header").frame(height: 200)
+        }
+        .environment(history).environment(DownloadStore.shared).environment(\.isWideLayout, true))
+        defer { stage.close() }
+        try await Task.sleep(for: .seconds(0.8))
+        let scroller = try #require(stage.scroller)
+        var worst: CGFloat = 0, seen = 0
+        for step in [CGFloat(6), 18, 45, 90] {
+            let (pictures, by) = await stage.straying(on: scroller, wide: 180...460, step: step, frames: 90)
+            seen += pictures
+            worst = max(worst, by)
+            print("MOTION step \(step): \(pictures) pictures, moved by \(by)")
+        }
+        #expect(seen >= 20, "The pictures weren't found on screen: \(seen)")
+        #expect(worst < 1, "A thumbnail moved \(Int(worst)) points on its page")
+    }
+
+    /// The same in a page as the app has it: tabs, a bar whose title comes up as the page's own goes,
+    /// and wide art across the top that arrives late.
+    @Test func thumbnailsArriveInPlaceOnTheirPage() async throws {
+        struct Page: View {
+            let episodes: [Episode]
+            let art: URL
+            @State private var hero: URL?
+            @State private var passed = false
+            var body: some View {
+                TabView {
+                    Tab("Home", systemImage: "house") {
+                        NavigationStack {
+                            FoldAwareEpisodeGrid(anime: Anime(id: "motion", title: "Motion"), episodes: episodes, lastWatched: "2", hero: hero,
+                                                 onTitlePassed: { passed = $0 }, onPlay: { _ in }) {
+                                VStack(alignment: .leading) { Text("Header").font(.largeTitle); Text(String(repeating: "About it. ", count: 60)) }
+                            }
+                            .navigationTitle("Motion").navigationBarTitleDisplayMode(.inline)
+                            .toolbar { ToolbarItem(placement: .principal) { Text("Motion").opacity(passed ? 1 : 0).animation(.easeInOut, value: passed) } }
+                            .refreshable {}
+                        }
+                        .measuresWideLayout()
+                    }
+                    Tab("Search", systemImage: "magnifyingglass") { Text("Search") }
+                }
+                .task { try? await Task.sleep(for: .seconds(0.5)); hero = art }
+            }
+        }
+        let server = try await TestStreams.start()
+        for (name, delay) in [("a", 0.1), ("b", 0.25), ("c", 0.4)] { server.set(.slow(delay), for: name) }
+        let episodes = (1...120).map { number in
+            Episode(id: "\(number)", number: "\(number)", source: .miruro, title: number.isMultiple(of: 3) ? "A title that's long enough to take a second line in its card" : "Episode name",
+                    thumbnail: server.picture(number, from: ["a", "b", "c"][number % 3]),
+                    overview: number.isMultiple(of: 2) ? "One line." : "What it's about, at some length, so that it takes more than the one line its neighbour does, and then a little more than that.", runtime: 24)
+        }
+        let history = HistoryStore(fileURL: URL.temporaryDirectory.appending(path: "motion-\(UUID().uuidString).json"))
+        for size in [CGSize(width: 951, height: 669), CGSize(width: 466, height: 678)] {
+            let stage = try Stage(Page(episodes: episodes, art: server.picture(500, from: "c")).environment(history).environment(DownloadStore.shared), size: size)
+            defer { stage.close() }
+            try await Task.sleep(for: .seconds(1.6)) // (the art's in)
+            let scroller = try #require(stage.scroller)
+            for step in [CGFloat(9), 30, 80, -60] {
+                let (pictures, by) = await stage.straying(on: scroller, wide: 120...460, step: step, frames: 80)
+                print("MOTION page \(Int(size.width)) step \(step): \(pictures) pictures, moved by \(by)")
+                #expect(by < 1, "A thumbnail moved \(Int(by)) points on its page (\(Int(size.width)) wide, \(step) a frame)")
+            }
+        }
+    }
+
+    /// The player's list scrolled at a steady pace over a playing episode: what each frame costs.
+    @Test func episodeListIsLight() async throws {
+        let rig = try await PlayerScenarioTests.Rig()
+        let pictures = try await TestStreams.start()
+        rig.anime = Anime(id: "light", title: "Light", source: .miruro, malID: 1)
+        rig.episodes = (1...300).map {
+            Episode(id: "\($0)", number: "\($0)", source: .miruro, title: "An episode's name, number \($0)", thumbnail: pictures.picture($0, from: "a"),
+                    overview: "What it's about, at some length, so that it takes two lines of its row in the list.", runtime: 24)
+        }
+        let model = rig.play()
+        defer { model.teardown() }
+        try await rig.begun()
+        let stage = try Stage(PlayerArrangement(model: model, close: {}).toolbarVerticalBehavior(.disabled).environment(rig.history).preferredColorScheme(.dark))
+        defer { stage.close() }
+        try await Task.sleep(for: .seconds(0.6))
+        model.openEpisodes()
+        try await Task.sleep(for: .seconds(1.2))
+        let list = try #require(stage.scroller)
+
+        let effects = stage.effects()
+        let before = Self.mainThreadSeconds(), start = Date.now
+        var last = CACurrentMediaTime(), late = 0, worst = 0.0
+        let frames = Int(ProcessInfo.processInfo.environment["SCIROO_FRAMES"] ?? "") ?? 300 // (more, to profile it)
+        for index in 0..<frames {
+            list.contentOffset.y += 14
+            if index % 60 == 30 { rig.history.updateProgress(for: rig.anime, episode: rig.episodes[0], position: Double(index), duration: 150) } // (as it does while it plays)
+            await stage.frame()
+            let now = CACurrentMediaTime(), took = now - last
+            last = now
+            if took > 0.025 { late += 1 }
+            worst = max(worst, took)
+        }
+        let cost = (Self.mainThreadSeconds() - before) / Double(frames) * 1000
+        print(String(format: "MOTION list: %.2f ms of the main thread a frame, %d late frames of %d, worst %.0f ms, %.1f s; %@", cost, late, frames, worst * 1000, Date.now.timeIntervalSince(start), effects.description))
+        #expect(effects.blurs == 0, "Something's blurred live behind a list that scrolls over a playing video")
+        #expect(effects.masks == 0, "The list is drawn twice to fade its edges")
+        #expect(cost < 8, "Each frame of scrolling takes \(cost) ms of the main thread")
+    }
+
+    /// The main thread's own processor time (these tests run on it).
+    static func mainThreadSeconds() -> Double {
+        var info = thread_basic_info(), count = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<integer_t>.size)
+        let thread = mach_thread_self()
+        defer { mach_port_deallocate(mach_task_self_, thread) }
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { thread_info(thread, thread_flavor_t(THREAD_BASIC_INFO), $0, &count) }
+        }
+        guard result == KERN_SUCCESS else { return 0 }
+        return Double(info.user_time.seconds + info.system_time.seconds) + Double(info.user_time.microseconds + info.system_time.microseconds) / 1_000_000
+    }
+}

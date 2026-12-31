@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import Network
+import UIKit
 @testable import SciRoo
 
 /// A small HLS stream (two and a half minutes of a plain picture, in two-second segments), made
@@ -98,7 +99,20 @@ nonisolated final class TestStreams: @unchecked Sendable {
 
     private func hold(_ connection: NWConnection) { lock.withLock { held.append(connection) } }
 
+    /// A picture from a server as slow as `name` is set to be (each number its own colour).
+    func picture(_ number: Int, from name: String) -> URL { URL(string: "http://t\(port).localhost:\(port)/\(name)/pic\(number).png")! }
+
+    private static func picture(_ number: Int) -> Data {
+        UIGraphicsImageRenderer(size: CGSize(width: 320, height: 180)).pngData { context in
+            UIColor(hue: CGFloat(number % 17) / 17, saturation: 0.6, brightness: 0.8, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 320, height: 180))
+        }
+    }
+
     private func file(_ name: String, _ connection: NWConnection) {
+        if name.hasPrefix("pic"), let number = Int(name.dropFirst(3).prefix { $0.isNumber }) {
+            return answer(connection, 200, Self.picture(number), "image/png")
+        }
         guard let body = files[name] else { return answer(connection, 404, Data(), "text/plain") }
         answer(connection, 200, body, name.hasSuffix("m3u8") ? "application/vnd.apple.mpegurl" : "video/mp4")
     }
