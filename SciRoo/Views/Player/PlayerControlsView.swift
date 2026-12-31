@@ -100,7 +100,8 @@ private struct MakesWayForEpisodes: ViewModifier {
             .opacity(isAside ? 0 : 1)
             .animation(.easeOut(duration: 0.14), value: isAside)
             .allowsHitTesting(!isAside)
-            .accessibilityHidden(isAside)
+        // (nothing for VoiceOver: what isn't seen isn't read, and said here it was taken for the one
+        // button there may be, Skip Opening, which then lay over the whole screen and every other)
     }
 }
 

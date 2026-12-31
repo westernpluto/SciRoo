@@ -588,10 +588,15 @@ final class SciRooUITests: XCTestCase {
                 return button.exists
             }
             guard up(episodes) else { return tour.problem("Turned as it opened (\(index)): no controls") }
+            for button in [app.buttons["player.skip"].firstMatch, close, episodes] where button.exists && button.frame.height > 90 {
+                tour.problem("A button lies over the others: \(button.label), \(button.frame)")
+            }
             let screen = app.frame
             if !screen.contains(close.frame) || !screen.contains(episodes.frame) { tour.problem("Controls off the screen: \(episodes.frame) in \(screen)") }
             tour.shot("turned \(index) controls")
-            for _ in 0..<3 where !closeList.isHittable { // (the controls may hide just before the tap)
+            for _ in 0..<3 where !closeList.isHittable {
+                // (from hidden, so there's the whole time they show for to reach it)
+                _ = episodes.waitForNonExistence(timeout: 8)
                 if up(episodes), episodes.isHittable { episodes.tap() }
                 _ = closeList.waitToBeTapped(2)
             }

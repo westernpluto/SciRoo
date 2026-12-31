@@ -119,13 +119,26 @@ struct PlayerArrangement: View {
 
     var body: some View {
         ArrangementView {
-            Color.clear.overlay { PlayerControlsView(model: model, close: close) }
+            WholePane { PlayerControlsView(model: model, close: close) }
         } secondary: {
-            Color.clear.overlay { VideoStageView(model: model) }
+            WholePane { VideoStageView(model: model) }
         }
         .arrangementViewStyle(.overlay)
         .modifier(ClockHides(model: model))
         .modifier(PlayerMotion(model: model))
+    }
+
+    /// All the room there is, whatever's in it. The arrangement asks its two sides for their size again
+    /// whenever anything in them changes theirs (the time did, four times a second), and each time
+    /// has everything in both look at itself afresh: this answers without asking.
+    private struct WholePane: Layout {
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            proposal.replacingUnspecifiedDimensions(by: .zero)
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            for view in subviews { view.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size)) }
+        }
     }
 
     /// (these are what changes as controls and lists come and go, apart from the arrangement: made
