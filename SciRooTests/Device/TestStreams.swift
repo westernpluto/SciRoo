@@ -109,7 +109,18 @@ nonisolated final class TestStreams: @unchecked Sendable {
         }
     }
 
+    /// A line every four seconds, each on for three: "Line 1" at 2, "Line 2" at 6…
+    func lines(from name: String) -> SubtitleTrack {
+        SubtitleTrack(label: "English", url: URL(string: "http://t\(port).localhost:\(port)/\(name)/lines.vtt")!, isDefault: true)
+    }
+
+    private static let lines = "WEBVTT\n\n" + (0..<36).map { number in
+        func time(_ seconds: Int) -> String { String(format: "00:%02d:%02d.000", seconds / 60, seconds % 60) }
+        return "\(time(2 + number * 4)) --> \(time(5 + number * 4))\nLine \(number + 1)\n\n"
+    }.joined()
+
     private func file(_ name: String, _ connection: NWConnection) {
+        if name == "lines.vtt" { return answer(connection, 200, Data(Self.lines.utf8), "text/vtt") }
         if name.hasPrefix("pic"), let number = Int(name.dropFirst(3).prefix { $0.isNumber }) {
             return answer(connection, 200, Self.picture(number), "image/png")
         }

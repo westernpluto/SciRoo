@@ -103,13 +103,22 @@ struct ShowPage: View {
     private var wideArt: URL? { art?.fanart ?? info?.banner }
     /// Nothing for a show that isn't out yet: a source may list a placeholder episode for it.
     private var episodes: [Episode] { unreleased ? [] : loaded }
-    private var unreleased: Bool { info?.isUnreleased(today: EpisodeGuide.today) == true }
+    private var unreleased: Bool {
+        if let seasonInfo { return seasonInfo.isUnreleased(today: EpisodeGuide.today) }
+        return listed?.status == "NOT_YET_RELEASED"
+    }
+    /// This one as its franchise lists it: what's known of it until its own info is in (just opened
+    /// from the row, `info` is still the last one's).
+    private var listed: ShowInfo.Entry? {
+        guard let franchise = info ?? carried, let malID = show.malID else { return nil }
+        return (franchise.seasons + franchise.related).first { $0.malID == malID }
+    }
     /// A movie (or a one-off special): Play, without an episode list.
     private var isFeature: Bool {
         guard episodes.count == 1 else { return false }
         // without its info (AniList slow or limiting): a one-episode listing is a movie or special
-        guard let info else { return true }
-        return info.format == "MOVIE" || (info.episodes == 1 && !["TV", "TV_SHORT"].contains(info.format ?? ""))
+        guard let known = seasonInfo.map({ ($0.format, $0.episodes) }) ?? listed.map({ ($0.format, $0.episodes) }) else { return true }
+        return known.0 == "MOVIE" || (known.1 == 1 && !["TV", "TV_SHORT"].contains(known.0 ?? ""))
     }
     /// Still waiting on the sources (and nothing to show instead).
     private var loadingEpisodes: Bool { episodes.isEmpty && !unreleased }

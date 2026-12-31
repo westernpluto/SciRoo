@@ -5,7 +5,8 @@ import Network
 /// downloads folder is served over HTTP on the phone's own loopback address (127.0.0.1, which
 /// nothing outside the phone can reach), read-only, files only. See `LocalHTTP`.
 ///
-/// It also passes on streams whose segments come disguised as pictures (`/p/…`, see
+/// It also hands over streams' playlists with SciRoo's subtitles added as a track (`/c/…`, see
+/// `SubtitleTrackFile`), and passes on streams whose segments come disguised as pictures (`/p/…`, see
 /// `DisguisedSegments`): their playlists pointed back here, their segments handed over as
 /// just their packets, so AVPlayer's sound doesn't pop.
 nonisolated final class LocalStreamServer: @unchecked Sendable {
@@ -28,6 +29,20 @@ nonisolated final class LocalStreamServer: @unchecked Sendable {
     /// The headers each passed-on stream's host wants, by token (one per set of headers).
     private var tokens: [String: String] = [:]
     private var tokenHeaders: [String: [String: String]] = [:]
+    /// Streams handed over with a subtitle track, by number.
+    private var tracked: [String: Tracked] = [:]
+    private var trackedIDs: [URL: String] = [:]
+
+    /// A stream with SciRoo's track on it: where it really is, and the lines of each copy so far.
+    private struct Tracked {
+        let stream: URL
+        let headers: [String: String]
+        var lines: [Int: (cues: [WebVTT.Cue], delay: Double)] = [:]
+        var seconds: Double = 0
+        /// What its clock says at the start (see `StreamClock`).
+        var clock: Task<Int64, Never>?
+    }
+
     private let fetcher: URLSession = {
         let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = 30
@@ -55,6 +70,116 @@ nonisolated final class LocalStreamServer: @unchecked Sendable {
             return token
         }
         return Self.passedOnURL(master, ext: "m3u8", port: port, token: token)
+    }
+
+    // MARK: Subtitles as a track
+
+    /// A stream (as it'd be opened otherwise) with SciRoo's subtitle track added, or nil if the
+    /// server isn't listening yet. The same address each time it's asked for.
+    func tracked(_ stream: URL, headers: [String: String]) -> URL? {
+        guard let port = readyPort else {
+            Task { _ = await start() }
+            return nil
+        }
+        let id = lock.withLock { () -> String in
+            if let known = trackedIDs[stream] { return known }
+            let id = "t\(trackedIDs.count + 1)"
+            trackedIDs[stream] = id
+            tracked[id] = Tracked(stream: stream, headers: headers)
+            return id
+        }
+        return URL(string: "http://127.0.0.1:\(port)/c/\(id)/master.m3u8")
+    }
+
+    /// The lines of one copy of the track, before the player's told to show it.
+    func setLines(_ cues: [WebVTT.Cue], delay: Double, seconds: Double, copy: Int, for address: URL) {
+        guard let id = Self.trackedID(address) else { return }
+        lock.withLock {
+            tracked[id]?.lines[copy] = (cues, delay)
+            tracked[id]?.seconds = seconds
+        }
+    }
+
+    static func trackedID(_ address: URL) -> String? {
+        let parts = address.path().split(separator: "/")
+        return address.host() == "127.0.0.1" && parts.count == 3 && parts[0] == "c" ? String(parts[1]) : nil
+    }
+
+    /// Whether what's playing from an address still needs this server: a stream that only had a
+    /// track added comes straight from its host once it's open.
+    func carries(_ url: URL) -> Bool {
+        guard serves(url) else { return false }
+        guard let id = Self.trackedID(url) else { return true }
+        return lock.withLock { tracked[id]?.stream }.map(serves) ?? true
+    }
+
+    /// `c/<stream>/master.m3u8`, `track-<copy>.m3u8` or `track-<copy>.vtt`.
+    private func answerTracked(_ request: LocalHTTP.Request, path: String, on connection: NWConnection) {
+        let parts = path.split(separator: "/").map(String.init)
+        guard parts.count == 3, let port = readyPort, let entry = lock.withLock({ tracked[parts[1]] }) else { return reply(connection, status: 404) }
+        let base = "http://127.0.0.1:\(port)/c/\(parts[1])"
+        let copy = Int(parts[2].drop { !$0.isNumber }.prefix { $0.isNumber })
+        if parts[2] == "master.m3u8" {
+            get(entry.stream, headers: entry.headers) { [weak self] data, response in
+                guard let self else { return connection.cancel() }
+                guard let data, let response else { return self.reply(connection, status: 502) }
+                guard (200..<300).contains(response.statusCode) else { return self.reply(connection, status: response.statusCode) }
+                let text = SubtitleTrackFile.master(String(decoding: data, as: UTF8.self), url: response.url ?? entry.stream) { copy in
+                    URL(string: "\(base)/track-\(copy).m3u8")!
+                }
+                self.send(Data(text.utf8), type: "application/vnd.apple.mpegurl", for: request, on: connection)
+            }
+        } else if let copy, parts[2].hasSuffix(".m3u8") {
+            let text = SubtitleTrackFile.playlist(file: "track-\(copy).vtt", seconds: entry.seconds)
+            send(Data(text.utf8), type: "application/vnd.apple.mpegurl", for: request, on: connection)
+        } else if let copy {
+            let clock = lock.withLock { () -> Task<Int64, Never> in
+                if let clock = tracked[parts[1]]?.clock { return clock }
+                let clock = Task { await self.clock(of: entry.stream, headers: entry.headers) }
+                tracked[parts[1]]?.clock = clock
+                return clock
+            }
+            Task {
+                let start = await clock.value
+                let lines = lock.withLock { tracked[parts[1]]?.lines[copy] }
+                let text = SubtitleTrackFile.file(lines?.cues ?? [], delay: lines?.delay ?? 0, clock: start)
+                send(Data(text.utf8), type: "text/vtt", for: request, on: connection)
+            }
+        } else {
+            reply(connection, status: 404)
+        }
+    }
+
+    private func get(_ url: URL, headers: [String: String], range: String? = nil, then: @escaping @Sendable (Data?, HTTPURLResponse?) -> Void) {
+        var outgoing = URLRequest(url: url)
+        outgoing.setValue(SafariHTTPClient.userAgent, forHTTPHeaderField: "User-Agent")
+        for (field, value) in headers { outgoing.setValue(value, forHTTPHeaderField: field) }
+        if let range { outgoing.setValue(range, forHTTPHeaderField: "Range") }
+        fetcher.dataTask(with: outgoing) { data, response, _ in then(data, response as? HTTPURLResponse) }.resume()
+    }
+
+    private func get(_ url: URL, headers: [String: String], range: String? = nil) async -> (data: Data, url: URL)? {
+        await withCheckedContinuation { continuation in
+            get(url, headers: headers, range: range) { data, response in
+                guard let data, let response, (200..<300).contains(response.statusCode) else { return continuation.resume(returning: nil) }
+                continuation.resume(returning: (data, response.url ?? url))
+            }
+        }
+    }
+
+    /// The stream's clock at its start: its first variant's first segment, looked into once.
+    private func clock(of stream: URL, headers: [String: String]) async -> Int64 {
+        guard var playlist = await get(stream, headers: headers) else { return 0 }
+        if let media = DisguisedSegments.firstMediaPlaylist(String(decoding: playlist.data, as: UTF8.self), url: playlist.url) {
+            guard let found = await get(media, headers: headers) else { return 0 }
+            playlist = found
+        }
+        guard let first = StreamClock.firstSegment(String(decoding: playlist.data, as: UTF8.self), url: playlist.url) else { return 0 }
+        let from = first.range?.lowerBound ?? 0
+        guard let segment = await get(first.segment, headers: headers, range: "bytes=\(from)-\(from + 299_999)") else { return 0 }
+        var header: Data?
+        if let piece = first.header { header = await get(piece, headers: headers)?.data }
+        return StreamClock.start(of: segment.data, header: header) ?? 0
     }
 
     private static func passedOnURL(_ url: URL, ext: String, port: UInt16, token: String) -> URL? {
@@ -223,6 +348,7 @@ nonisolated final class LocalStreamServer: @unchecked Sendable {
         guard let path = LocalHTTP.safePath(request.path) else { return reply(connection, status: 404) }
         if path == "ping" { return reply(connection, status: 200) }
         if path.hasPrefix("p/") { return passOn(request, path: path, on: connection) }
+        if path.hasPrefix("c/") { return answerTracked(request, path: path, on: connection) }
         let file = DownloadPaths.folder.appending(path: path)
         // transport stream segments: as AVPlayer should have them, whenever they were saved
         // (just their packets, their audio's timestamps even: see `TransportStream.prepared`)

@@ -129,10 +129,10 @@ final class SciRooUITests: XCTestCase {
             let name = season.label
             season.tap()
             // the page is that season's now, on its episodes
-            let title = tour.app.staticTexts[name].firstMatch
+            // (its other seasons out of sight again; they say which one it is, below)
             let start = Date.now
-            while Date.now.timeIntervalSince(start) < 30, !title.exists || season.exists { usleep(300_000) }
-            if title.exists, !season.exists {
+            while Date.now.timeIntervalSince(start) < 30, season.exists { usleep(300_000) }
+            if !season.exists {
                 let took = Date.now.timeIntervalSince(start)
                 tour.log("✅ Opened \(name) in the page's place in \(String(format: "%.1f", took)) s")
                 tour.shot("06c Another season")
@@ -278,6 +278,7 @@ final class SciRooUITests: XCTestCase {
         let name = movie.label
         movie.tap()
         guard waitForCurrent(name) else {
+            tour.shot("One Piece movie didn't open")
             tour.problem("\(name) didn't open from One Piece's Movies row")
             return tour.finish()
         }
@@ -463,7 +464,7 @@ final class SciRooUITests: XCTestCase {
         tour.shot("player 07 after AirPlay")
         if airPlay.frame != before { tour.problem("AirPlay's button changed size: \(before) → \(airPlay.frame)") }
 
-        app.buttons["Episodes"].firstMatch.tap(); pause(1.5)
+        app.buttons["player.episodes.open"].firstMatch.tap(); pause(1.5)
         tour.shot("player 08 episodes")
         app.buttons["Close Episodes"].firstMatch.tap(); pause(1)
         if !video.exists { return tour.problem("Closing the episodes closed the player") }
@@ -521,7 +522,7 @@ final class SciRooUITests: XCTestCase {
             /// The controls up, then the list.
             func open() -> Bool {
                 for _ in 0..<4 {
-                    let button = app.buttons["Episodes"].firstMatch
+                    let button = app.buttons["player.episodes.open"].firstMatch
                     if button.exists { button.tap() } else { video.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.22)).tap() }
                     if closeList.waitForExistence(timeout: 1.5) { Thread.sleep(forTimeInterval: 0.8); return true }
                 }
@@ -578,7 +579,7 @@ final class SciRooUITests: XCTestCase {
             device.orientation = way
             guard video.waitForExistence(timeout: 15) else { return tour.problem("Turned as it opened (\(index)): no player") }
             tour.waitForValue(of: video, toStartWith: "Playing", timeout: 75, step: "Turned as it opened (\(index)): it plays")
-            let closeList = app.buttons["Close Episodes"].firstMatch, episodes = app.buttons["Episodes"].firstMatch
+            let closeList = app.buttons["Close Episodes"].firstMatch, episodes = app.buttons["player.episodes.open"].firstMatch
             func up(_ button: XCUIElement) -> Bool {
                 for _ in 0..<4 where !button.exists {
                     video.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.3)).tap()
@@ -684,10 +685,10 @@ final class SciRooUITests: XCTestCase {
             func up(_ button: XCUIElement) {
                 for _ in 0..<4 where !button.exists { video.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.25)).tap(); _ = button.waitForExistence(timeout: 1.5) }
             }
-            mark("controls"); up(app.buttons["Episodes"].firstMatch); pause(0.6)
+            mark("controls"); up(app.buttons["player.episodes.open"].firstMatch); pause(0.6)
             mark("list opens")
             for _ in 0..<4 where !app.buttons["Close Episodes"].exists { // (the controls may hide just before the tap)
-                up(app.buttons["Episodes"].firstMatch); app.buttons["Episodes"].firstMatch.tap()
+                up(app.buttons["player.episodes.open"].firstMatch); app.buttons["player.episodes.open"].firstMatch.tap()
                 _ = app.buttons["Close Episodes"].waitForExistence(timeout: 1.5)
             }
             pause(1.2)

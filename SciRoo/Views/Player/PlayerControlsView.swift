@@ -514,6 +514,7 @@ private struct PlayerTools: View {
                 Button { model.openEpisodes() } label: { Label("Episodes", systemImage: "rectangle.stack") }
                     .labelStyle(ToolLabelStyle())
                     .buttonStyle(ToolButtonStyle())
+                    .accessibilityIdentifier("player.episodes.open")
             }
             PlayerMenuButton(title: "Subtitles", symbol: model.subtitlesEnabled && model.hasSubtitles ? "captions.bubble.fill" : "captions.bubble",
                              isEnabled: model.hasSubtitles, content: { PlayerMenus.subtitles(model) }, onOpen: { model.menuOpened($0) })

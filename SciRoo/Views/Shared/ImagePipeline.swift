@@ -60,7 +60,7 @@ nonisolated final class ImagePipeline: @unchecked Sendable {
         let box = await Task.detached(priority: .userInitiated) { Self.soften(image).map(Box.init) }.value
         if let box {
             memory.setObject(box, forKey: key as NSString, cost: 64 * 64 * 4)
-            lock.withLock { softs.insert(url) }
+            lock.withLock { _ = softs.insert(url) }
         }
         return box?.image
     }

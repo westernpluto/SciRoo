@@ -61,12 +61,21 @@ final class PlayerModel {
     var episodesLayout: EpisodesLayout?
     /// The picture fills the screen (not while it shares it).
     var fillsScreen: Bool { videoFill && !showsEpisodes }
-    var isPictureInPictureActive = false
+    var isPictureInPictureActive = false {
+        didSet { if isPictureInPictureActive != oldValue { trackSubtitles() } }
+    }
     /// A source the player tried to switch to that wants Cloudflare's check first; the screen
     /// shows the check and switches once it's done.
     var sourceNeedingCheck: Source?
 
     @ObservationIgnored weak var pictureInPicture: AVPictureInPictureController?
+    /// The player's showing SciRoo's lines as the stream's track (see `trackSubtitles`): which copy
+    /// of it, for which item, with what on it.
+    @ObservationIgnored private(set) var showsTrack = false
+    @ObservationIgnored private var trackCopy = 0
+    @ObservationIgnored private var trackLines: TrackLines?
+    @ObservationIgnored private weak var trackItem: AVPlayerItem?
+    @ObservationIgnored private var trackTask: Task<Void, Never>?
     private let history: HistoryStore
     @ObservationIgnored private(set) var cues: [WebVTT.Cue] = []
     /// The opening, ending and recap in this video (marked on the scrubber).
@@ -371,7 +380,7 @@ final class PlayerModel {
     func teardown(keepingPicture: Bool = false) {
         saveProgress()
         for task in [loadTask, subtitleTask, assTask, audioTask, skipTask, hideTask, toastTask, sourceTask, startWatchdog, resumeCheck,
-                     standbyTask, healthTask, sleepTask, artworkTask, unlockTask, menuTask, previewTask] {
+                     standbyTask, healthTask, sleepTask, artworkTask, unlockTask, menuTask, previewTask, trackTask] {
             task?.cancel()
         }
         preview.close()
@@ -428,7 +437,7 @@ final class PlayerModel {
         }
         guard phase == .playing, player.timeControlStatus != .playing else { return }
         prefersStandby = gone > Self.longAway
-        if let url = (player.currentItem?.asset as? AVURLAsset)?.url, LocalStreamServer.shared.serves(url) {
+        if let url = (player.currentItem?.asset as? AVURLAsset)?.url, LocalStreamServer.shared.carries(url) {
             let opened = serverRun
             Task { [weak self] in
                 await LocalStreamServer.shared.checkUp()
@@ -788,7 +797,8 @@ final class PlayerModel {
         }
         history.record(anime, episode: episode, mode: mode)
         subtitleDelay = SubtitleTiming.saved(showID: anime.id, source: info.source)
-        if !sameSubtitles { loadSubtitles(for: info) }
+        showsTrack = false
+        if !sameSubtitles { loadSubtitles(for: info) } else { trackSubtitles() }
         if !switchingServer { loadSkipTimes(for: info, episode: episode) }
     }
 
@@ -1127,6 +1137,7 @@ final class PlayerModel {
         }
         if enabled, subtitlesUnfound, let info = stream { loadSubtitles(for: info) }
         updateCaption()
+        trackSubtitles()
     }
 
     /// A track picked by hand: it, or a word that it didn't load.
@@ -1183,6 +1194,7 @@ final class PlayerModel {
         cues = ready.file.cues
         assRenderer = ready.renderer
         updateCaption()
+        trackSubtitles()
         if info.isOffline { DownloadStore.shared.keepSubtitles(ready.file.body, for: anime, episode: episode, mode: mode) }
     }
 
@@ -1190,6 +1202,7 @@ final class PlayerModel {
         cues = loaded.cues
         useASSRenderer(for: loaded.body)
         updateCaption()
+        trackSubtitles()
     }
 
     /// Reads an ASS file for drawing, off the main thread.
@@ -1315,7 +1328,7 @@ final class PlayerModel {
     /// Nothing of the stream's own on screen unless the app chose it.
     private func holdSubtitleChoice(in item: AVPlayerItem, group: AVMediaSelectionGroup) {
         guard player.currentItem === item,
-              !(subtitlesEnabled && inStreamSubtitles != nil),
+              !(subtitlesEnabled && inStreamSubtitles != nil), !showsTrack,
               item.currentMediaSelection.selectedMediaOption(in: group) != nil
         else { return }
         item.select(nil, in: group)
@@ -1336,6 +1349,52 @@ final class PlayerModel {
         if subtitlesEnabled { item.select(english, in: group) }
         return true
     }
+
+    // MARK: Subtitles in picture in picture
+
+    /// The window has only what the player itself draws: there, SciRoo's lines are given to it as
+    /// a track of the stream (see `SubtitleTrackFile`); back in the app they're drawn as they were
+    /// made, and the track's off.
+    private func trackSubtitles() {
+        guard let item = player.currentItem, let asset = item.asset as? AVURLAsset, LocalStreamServer.trackedID(asset.url) != nil else { return }
+        let wanted = isPictureInPictureActive && subtitlesEnabled && !cues.isEmpty && inStreamSubtitles == nil
+        guard wanted || showsTrack else { return }
+        showsTrack = wanted
+        trackTask?.cancel()
+        // changed since the player last read them: a copy it hasn't
+        let lines = TrackLines(cues: cues, delay: subtitleDelay)
+        if wanted, trackLines != lines || trackItem !== item {
+            trackCopy = trackItem === item ? (trackCopy + 1) % SubtitleTrackFile.copies : 0
+            (trackLines, trackItem) = (lines, item)
+            LocalStreamServer.shared.setLines(lines.cues, delay: lines.delay, seconds: duration > 0 ? duration : 7200, copy: trackCopy, for: asset.url)
+        }
+        let language = SubtitleTrackFile.language(trackCopy)
+        trackTask = Task { [weak self] in
+            guard let group = try? await asset.loadMediaSelectionGroup(for: .legible), let self, !Task.isCancelled, self.player.currentItem === item else { return }
+            if wanted {
+                item.textStyleRules = Self.trackStyle
+                guard let option = group.options.first(where: { $0.extendedLanguageTag == language }) else { return }
+                item.select(option, in: group)
+            } else {
+                item.select(nil, in: group)
+            }
+        }
+    }
+
+    private struct TrackLines: Equatable {
+        let cues: [WebVTT.Cue]
+        let delay: Double
+    }
+
+    /// White with a dark edge and no box, a little larger: the window's small.
+    private static let trackStyle: [AVTextStyleRule] = [AVTextStyleRule(textMarkupAttributes: [
+        kCMTextMarkupAttribute_ForegroundColorARGB as String: [1.0, 1.0, 1.0, 1.0],
+        kCMTextMarkupAttribute_BackgroundColorARGB as String: [0.0, 0.0, 0.0, 0.0],
+        kCMTextMarkupAttribute_CharacterBackgroundColorARGB as String: [0.0, 0.0, 0.0, 0.0],
+        kCMTextMarkupAttribute_CharacterEdgeStyle as String: kCMTextMarkupCharacterEdgeStyle_Uniform as String,
+        kCMTextMarkupAttribute_BoldStyle as String: true,
+        kCMTextMarkupAttribute_RelativeFontSize as String: 120,
+    ])].compactMap { $0 }
 
     private func tickSubtitles(_ seconds: Double) {
         guard seconds.isFinite, !isScrubbing, pendingSeek == nil, jump == nil, !cues.isEmpty else { return }
@@ -1376,6 +1435,7 @@ final class PlayerModel {
         subtitleDelay = SubtitleTiming.normalized(value)
         SubtitleTiming.save(subtitleDelay, showID: anime.id, source: currentSource)
         updateCaption()
+        trackSubtitles()
         flash(subtitleDelay == 0 ? "Subtitles on time" : "Subtitles \(SubtitleTiming.describe(subtitleDelay))")
     }
 

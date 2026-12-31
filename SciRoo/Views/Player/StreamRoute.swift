@@ -1,4 +1,5 @@
 import AVFoundation
+import AVKit
 
 /// Whether a stream plays straight from its host or through the phone's loopback server.
 /// Some streams pop as AVPlayer plays them: their audio's timestamps wander off its frames
@@ -26,8 +27,19 @@ enum StreamRoute {
         return answer
     }
 
-    /// Where the player opens it.
+    /// Where the player opens it: with SciRoo's subtitles on it as a track, for picture in picture
+    /// (see `SubtitleTrackFile`), when it has any that SciRoo draws.
     static func address(for info: StreamInfo) -> URL {
+        let plain = plainAddress(for: info)
+        guard !info.subtitles.isEmpty, DownloadPlan.isHLS(info), !airPlaying, AVPictureInPictureController.isPictureInPictureSupported() || addsTrackAnyway
+        else { return plain }
+        return LocalStreamServer.shared.tracked(plain, headers: info.httpHeaders) ?? plain
+    }
+
+    /// For the tests: a simulator has no picture in picture.
+    static var addsTrackAnyway = false
+
+    private static func plainAddress(for info: StreamInfo) -> URL {
         guard disguised[info.master] == true, !airPlaying,
               let passedOn = LocalStreamServer.shared.passedOn(info.master, headers: info.httpHeaders)
         else { return info.master }
