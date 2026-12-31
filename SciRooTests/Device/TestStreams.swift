@@ -63,7 +63,9 @@ nonisolated final class TestStreams: @unchecked Sendable {
         // a host name of its own: the player shares a few connections among all it plays from one
         // host, so a test's unanswered requests would hold up the others'
         let url = URL(string: "http://t\(port).localhost:\(port)/\(name)/master.m3u8")!
-        return StreamInfo(master: url, variants: [], referer: "", subtitles: [], malID: 1, source: .miruro, server: server ?? name, fallbacks: fallbacks)
+        // (`SCIROO_TRACKED=1`: with subtitles, and opened as on an iPhone that has picture in picture)
+        let isTracked = ProcessInfo.processInfo.environment["SCIROO_TRACKED"] == "1"
+        return StreamInfo(master: url, variants: [], referer: "", subtitles: isTracked ? [lines(from: name)] : [], malID: 1, source: .miruro, server: server ?? name, fallbacks: fallbacks)
     }
 
     func set(_ behaviour: Behaviour, for name: String) { lock.withLock { behaviours[name] = behaviour } }

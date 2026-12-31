@@ -104,6 +104,9 @@ The source lists two apps:
   play in the middle of the picture. Its menus are system menus made as they open (`PlayerMenus`):
   nothing that happens to the episode redraws one, and the controls stay up under it. While an
   episode loads, its still is where the picture will be, and dissolves into it.
+- **Subtitles in picture in picture**: the window shows only what the player itself draws, so there
+  SciRoo's lines are a track of the stream (`SubtitleTrackFile`, added by the phone's own server and
+  timed by the stream's clock); back in the app they're drawn as they were made.
 - **The time line** shows what's loaded, and the opening, ending and recap in colour with their
   names (`Chapter`); drag it and the picture there shows above your finger, ready before you touch
   it and exact once you rest, while the episode stays where it was until you let go.

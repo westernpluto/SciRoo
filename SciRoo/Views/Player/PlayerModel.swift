@@ -781,6 +781,7 @@ final class PlayerModel {
         // loaded ahead by the show page (or near the end of the last episode), when it was
         let asset = PreparedAssets.asset(for: info)
         let item = AVPlayerItem(asset: asset)
+        item.textStyleRules = Self.trackStyle
         applyQuality(to: item)
         chooseAudio(in: item, of: asset)
         keepItsOwnSubtitlesOff(in: item, of: asset)
@@ -1372,7 +1373,6 @@ final class PlayerModel {
         trackTask = Task { [weak self] in
             guard let group = try? await asset.loadMediaSelectionGroup(for: .legible), let self, !Task.isCancelled, self.player.currentItem === item else { return }
             if wanted {
-                item.textStyleRules = Self.trackStyle
                 guard let option = group.options.first(where: { $0.extendedLanguageTag == language }) else { return }
                 item.select(option, in: group)
             } else {
@@ -1386,14 +1386,14 @@ final class PlayerModel {
         let delay: Double
     }
 
-    /// White with a dark edge and no box, a little larger: the window's small.
+    /// Larger than iOS would have them (a share of the picture's height): the window's small.
     private static let trackStyle: [AVTextStyleRule] = [AVTextStyleRule(textMarkupAttributes: [
         kCMTextMarkupAttribute_ForegroundColorARGB as String: [1.0, 1.0, 1.0, 1.0],
         kCMTextMarkupAttribute_BackgroundColorARGB as String: [0.0, 0.0, 0.0, 0.0],
         kCMTextMarkupAttribute_CharacterBackgroundColorARGB as String: [0.0, 0.0, 0.0, 0.0],
         kCMTextMarkupAttribute_CharacterEdgeStyle as String: kCMTextMarkupCharacterEdgeStyle_Uniform as String,
         kCMTextMarkupAttribute_BoldStyle as String: true,
-        kCMTextMarkupAttribute_RelativeFontSize as String: 120,
+        kCMTextMarkupAttribute_BaseFontSizePercentageRelativeToVideoHeight as String: 8.5,
     ])].compactMap { $0 }
 
     private func tickSubtitles(_ seconds: Double) {

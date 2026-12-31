@@ -24,6 +24,10 @@ struct PlayerScenarioTests {
 
         init(start: Int = 0, give: ((String, Int, Bool) async throws -> StreamInfo)? = nil) async throws {
             let server = try await TestStreams.start()
+            if ProcessInfo.processInfo.environment["SCIROO_TRACKED"] == "1" {
+                _ = await LocalStreamServer.shared.start()
+                StreamRoute.addsTrackAnyway = true
+            }
             self.server = server
             self.give = give ?? { episode, _, _ in server.info("e\(episode)") }
             startIndex = start

@@ -261,7 +261,9 @@ private struct PlayerSubtitles: View {
 
     var body: some View {
         Group {
-            if let ass = model.assRenderer {
+            if model.isPictureInPictureActive {
+                EmptyView() // (they're in the window, with the picture)
+            } else if let ass = model.assRenderer {
                 // (the file's own margins already keep dialogue off the edge)
                 ASSSubtitleView(renderer: ass, videoSize: model.videoSize, fill: model.fillsScreen,
                                 visible: model.subtitlesEnabled, textScale: scale, bottomInset: lift,
