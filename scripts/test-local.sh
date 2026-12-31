@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# SciRoo's core (scrapers, combining sources, caches, parsers) tested with SwiftPM: no Xcode,
-# simulator or CI needed, on Linux or macOS. The app's UI and player are tested in Xcode / CI.
+# SciRoo's core (scrapers, combining sources, caches, parsers) tested with SwiftPM: no Xcode or
+# simulator needed, on Linux or macOS. The app's UI and player are tested in Xcode (scripts/ship.sh).
 #
 #   scripts/test-local.sh                 unit tests (offline, about a second)
 #   scripts/test-local.sh --live          plus the live suites against the real sites

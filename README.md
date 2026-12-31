@@ -14,7 +14,7 @@ https://github.com/westernpluto/SciRoo/releases/latest/download/altsource.json
 The source lists two apps:
 
 - **SciRoo**: full releases.
-- **SciRoo (Testing)**: a build of every change, published a few minutes after each push. It's
+- **SciRoo (Testing)**: a build of the latest changes, before they're released. It's
   its own app ("SciRoo β", amber icon, separate history), so it installs next to the release.
 
 ## What it does
@@ -73,8 +73,8 @@ The source lists two apps:
   an ASS file with its tags stripped: a typeset scene (a game's status windows) becomes dozens
   of lines with no places, vector drawings among them as text ("m 0 0 l 75 0 75 6 0 6").
   Drawings are dropped, a line repeated over itself (a layer each for its glow and letters)
-  shows once, and when more lines are up than fit, the signs share one small block along the
-  top, a row for each window, while the dialogue stays where it always is. Lines never cover
+  shows once, and when more lines are up than fit (or one is a whole panel), the signs share one
+  small block along the top, a row for each window, while the dialogue stays where it always is. Lines never cover
   each other or the player's controls (`SubtitlePlacer`). Where a source lists the same track
   as ASS too, that's the one used.
 - **Checked against libass.** `SciRooTests/Reference` holds scripts covering dialogue, signs,
@@ -156,7 +156,8 @@ SciRooTests/    Swift Testing suites for the scrapers, listings, combining sourc
                 AniSkip and history; Live/ holds the end-to-end suites (see Testing)
 SciRooUITests/  the UI tour, launch and scroll performance
 scripts/        altsource.py (writes the AltStore source for a release),
-                gen_xcodeproj.py (writes SciRoo.xcodeproj: targets, settings, schemes)
+                gen_xcodeproj.py (writes SciRoo.xcodeproj: targets, settings, schemes),
+                ship.sh (tests, builds and publishes from a Mac), e2e_report.py (its end-to-end report)
 ```
 
 The Xcode project uses folder-synchronized groups, so new files dropped into `SciRoo/` are
@@ -165,22 +166,28 @@ picked up automatically. Targets, build settings and schemes come from
 
 ## Building
 
-**On GitHub:** every push runs `.github/workflows/ios.yml` on the `xcode-27` runner. It:
+Everything is built, tested and published on a Mac, by one script. GitHub only hosts the code and
+the finished builds; it runs nothing.
 
-1. selects the newest installed Xcode 27 (27.2 on the current image),
-2. runs the unit tests on the **iPhone Duo** simulator,
-3. archives a Release build for devices and uploads `SciRoo.ipa` as an artifact,
-4. on request, runs the end-to-end job (below), which never holds the build up.
+```
+scripts/ship.sh                      # test and build what's committed, push it, publish it as SciRoo (Testing)
+scripts/ship.sh check                # the same tests and build, nothing pushed or published
+scripts/ship.sh release 1.0.1 "What's new"   # a full release (--screenshots for fresh ones)
+scripts/ship.sh screenshots          # the app folded, light and dark
+scripts/ship.sh e2e                  # end to end against the live sites (about 35 minutes)
+```
 
-**Locally:** open `SciRoo.xcodeproj` in Xcode 27.1 or later, choose the iPhone Duo simulator,
-and press Run. To run on a device, choose your team under Signing & Capabilities.
+It takes about a minute and a quarter: the core tests, the tests on an iPhone Duo simulator (one of
+its own, "SciRoo Tests", shut down afterwards) and the Release archive run side by side. If any of
+them fails, nothing is pushed or published. Logs are in `build/logs`. It needs Xcode 27.1 or later
+with its iOS simulator, and [`gh`](https://cli.github.com) signed in.
 
-CI is quick: the IPA and the unit tests build in parallel, tests run on the simulator directly
-(no clones), and screenshots only run when asked for (a checkbox on Run workflow).
+**To run it from Xcode:** open `SciRoo.xcodeproj`, choose the iPhone Duo simulator, and press
+Run. To run on a device, choose your team under Signing & Capabilities.
 
 ### Testing
 
-**Locally, in seconds, without Xcode or CI.** The core (models, the scrapers, combining
+**In seconds, without Xcode.** The core (models, the scrapers, combining
 sources, caches, parsers) is also a Swift package (`Package.swift`), so it builds and tests
 anywhere Swift runs, Linux included:
 
@@ -194,14 +201,13 @@ scripts/test-local.sh --bench         # parser timings on full-size pages (optim
 The live suites count requests per flow too (a show's first play takes 3, later plays 2, a
 kept stream none), and the last two modes save real pages from each site to `.build/pages`.
 
-**In CI**, two layers, both on the iPhone Duo simulator:
+**On the iPhone Duo simulator**, two layers:
 
 - **Unit tests** (`SciRooTests`, scheme `SciRoo`): parsers against saved pages, combining and
-  caching, the hedged fallback's timing, history, downloads planning. Offline and quick; every
-  push runs them and a failure fails the run.
-- **End to end** (scheme `SciRooE2E`, job "End-to-end on iPhone Duo"), against the live sites,
-  when asked for: put `[e2e]` in a commit message, or tick "end-to-end" on Run workflow (it takes
-  a runner for about 35 minutes, so it doesn't run on every push):
+  caching, the hedged fallback's timing, history, downloads planning. Offline and quick;
+  `scripts/ship.sh` runs them every time.
+- **End to end** (scheme `SciRooE2E`), against the live sites, when asked for with
+  `scripts/ship.sh e2e` (about 35 minutes):
   - every source on its own: search, episode list, sub and dub streams, subtitles, and proof
     the stream downloads (playlist, a variant, the first segment's bytes, with the player's
     headers);
@@ -209,6 +215,9 @@ kept stream none), and the last two modes save real pages from each site to `.bu
     second played; a subtitle line on screen; the AniSkip button and skipping; a resume-style
     seek; the next episode cold and prefetched; switching source from the player; the history
     it writes;
+  - real episodes' subtitles at every moment of the episode (`LiveSubtitleTests`): nothing left
+    over from a conversion, never more lines than fit (`SCIROO_SUBTITLE_SHOWS` picks the shows,
+    `SCIROO_SUBTITLE_SOURCE` the source);
   - AVPlayer start-up compared a few ways, real downloads starting, the MAL-keyed player,
     AniSkip and AniList, hianime's home and listings, the image pipeline, parser speed on
     full-size pages;
@@ -218,32 +227,31 @@ kept stream none), and the last two modes save real pages from each site to `.bu
     with a screenshot per step, launch-to-feed time measured by the app, and flinging Home and a
     1,100-episode grid.
 
-  Everything lands in the job summary and the `e2e-report` artifact: `report.md` (every step,
+  Everything lands in `build/report`: `summary.md` (all of it on one page), `report.md` (every step,
   pass or fail, with timings), `snapshots/`, `ui/` (tour screenshots), `metrics.txt` and the
   logs. The live suites only run when `SCIROO_LIVE=1` (`TEST_RUNNER_SCIROO_LIVE=1` for
   xcodebuild); snapshots need `SCIROO_SNAPSHOT_DIR`.
 
-  One thing CI can't judge: Miruro answers GitHub's data-centre addresses with Cloudflare's
-  check (on a phone it usually doesn't, and the app offers the check when it does). Downloads
+  A network's own filter can stand in the way: a router that blocks a source answers with a page
+  and a certificate of its own, which the app refuses and says so. Downloads
   are checked for real: an MP4 until it's moving, and an HLS episode's first segments
   downloaded, served on the loopback and played offline.
 
 ### Testing builds
 
-Every push builds `SciRoo-Testing.ipa` (version `1.0.<run number>`, bundle id
-`dev.sciroo.SciRoo.testing`), replaces the rolling `testing` prerelease and refreshes the source,
-so AltStore offers the update a few minutes later. Run workflow with no version does the same.
+`scripts/ship.sh` publishes `SciRoo-Testing.ipa` (version `1.0.<build>`, bundle id
+`dev.sciroo.SciRoo.testing`) on a prerelease of its own (`testing-<build>`; the last three are
+kept) and refreshes the source, so AltStore offers the update at once. The build number is one more
+than any published before.
 
 ### Releasing
 
-Either push a tag (`git tag v1.0.1 && git push origin v1.0.1`) or open **Actions → SciRoo ·
-Xcode 27 · iPhone Duo → Run workflow** and type a version (and optionally what's new). The
-workflow builds only the IPA (its commit was tested when it was pushed), stamps that version
-(the build number is the run number), then publishes a GitHub release with:
+`scripts/ship.sh release 1.0.1 "What's new"` tests and builds that version, pushes, and publishes a
+GitHub release with:
 
 - `SciRoo.ipa` (unsigned; AltStore and SideStore sign it with your Apple ID),
 - `altsource.json`, the AltStore source: the release's version history plus the testing entry,
-- the icon (and fresh screenshots, if that box was ticked).
+- the icon (and fresh screenshots, with `--screenshots`).
 
 `releases/latest/download/altsource.json` always points at the newest release, so the source
 URL above never changes. The IPA can also be sideloaded directly (Sideloadly, or re-signed with
