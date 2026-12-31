@@ -32,8 +32,8 @@ nonisolated struct FoldGeometry: Equatable, Sendable {
 }
 
 /// Grid columns that never put a cell across the fold of iPhone Duo. Scrolling containers don't
-/// split around a division by themselves, so in book pose the grid becomes two mirrored halves
-/// with the hinge in the gutter; otherwise the column count stays even on a device with a fold.
+/// split around a division by themselves, so in book pose the grid becomes two halves, each
+/// filled from its own edge, with the hinge in the gutter; otherwise the column count stays even on a device with a fold.
 struct FoldGridLayout {
     var columns: [GridItem]
     var leadingInset: CGFloat
@@ -42,24 +42,36 @@ struct FoldGridLayout {
     var headerWidth: CGFloat?
 
     static func make(for geometry: FoldGeometry, minCellWidth: CGFloat, spacing: CGFloat,
-                     margin: CGFloat = 16, foldGap: CGFloat = 12, maxColumns: Int = 12) -> FoldGridLayout {
+                     margin: CGFloat = 16, foldGap: CGFloat = 2, maxColumns: Int = 12) -> FoldGridLayout {
         let width = geometry.contentWidth > 0 ? geometry.contentWidth : 390
 
         if let minX = geometry.foldMinX, let maxX = geometry.foldMaxX {
             let leftWidth = minX - margin - foldGap
             let rightWidth = width - maxX - margin - foldGap
             if min(leftWidth, rightWidth) >= minCellWidth {
-                // Mirror both halves so the gutter sits exactly on the hinge.
-                let side = min(leftWidth, rightWidth)
-                let perSide = max(1, Int((side + spacing) / (minCellWidth + spacing)))
-                let gutter = (maxX - minX) + 2 * foldGap
-                let columns = (0..<(perSide * 2)).map { index in
-                    GridItem(.flexible(), spacing: index == perSide - 1 ? gutter : spacing)
+                // Each half filled from its own leading edge, with as many cells as it has room
+                // for (a bar down one side leaves that half narrower), all the same size, and
+                // the hinge between them.
+                func cell(_ side: CGFloat, _ count: Int) -> CGFloat { (side - spacing * CGFloat(count - 1)) / CGFloat(count) }
+                func most(_ side: CGFloat) -> Int { max(1, Int((side + spacing) / (minCellWidth + spacing))) }
+                // (of the ways to divide them, the one that leaves the least empty)
+                let ways = (1...most(leftWidth)).flatMap { left in (1...most(rightWidth)).map { right in (left: left, right: right) } }
+                    .filter { $0.left + $0.right <= max(maxColumns, 2) }
+                func empty(_ way: (left: Int, right: Int)) -> CGFloat {
+                    let size = min(cell(leftWidth, way.left), cell(rightWidth, way.right))
+                    return CGFloat(way.left) * (cell(leftWidth, way.left) - size) + CGFloat(way.right) * (cell(rightWidth, way.right) - size)
+                        // big cells aren't better: near the size asked for
+                        + max(size - minCellWidth * 1.35, 0) * 2
                 }
-                return FoldGridLayout(columns: columns,
-                                      leadingInset: margin + (leftWidth - side),
-                                      trailingInset: margin + (rightWidth - side),
-                                      headerWidth: leftWidth)
+                let (left, right) = ways.min { empty($0) < empty($1) } ?? (1, 1)
+                let size = min(cell(leftWidth, left), cell(rightWidth, right)).rounded(.down)
+                func used(_ count: Int) -> CGFloat { size * CGFloat(count) + spacing * CGFloat(count - 1) }
+                let gutter = (leftWidth - used(left)) + (maxX - minX) + 2 * foldGap
+                let columns = (0..<(left + right)).map { index in
+                    GridItem(.fixed(size), spacing: index == left - 1 ? gutter : spacing)
+                }
+                return FoldGridLayout(columns: columns, leadingInset: margin,
+                                      trailingInset: margin + (rightWidth - used(right)), headerWidth: leftWidth)
             }
         }
 
@@ -104,7 +116,7 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
     private let margin: CGFloat = 20
     private let spacing: CGFloat = 10
     private let minCellWidth: CGFloat = 68
-    private let foldGap: CGFloat = 12
+    private let foldGap: CGFloat = 2 // (the hinge's own region has room around it)
 
     init(anime: Anime, episodes: [Episode], lastWatched: String?, mode: AudioMode = .sub, backdrop: URL? = nil,
          hero: URL? = nil, wideArt: URL? = nil, dimmed: Bool = false, onTitlePassed: @escaping (Bool) -> Void = { _ in },
@@ -174,7 +186,7 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
                                             download: download)
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressedStyle())
                         .contextMenu {
                             Button("Play", systemImage: "play") { onPlay(episode) }
                             switch download?.state {

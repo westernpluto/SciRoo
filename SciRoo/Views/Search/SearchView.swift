@@ -99,7 +99,7 @@ struct SearchView: View {
                             NavigationLink(value: BrowseRoute.anime(hit.anime)) {
                                 PosterCard(anime: hit.face, title: hit.title, caption: caption(for: hit))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressedStyle())
                             .contextMenu { OpenInNewWindowButton(anime: hit.anime) }
                         }
                     }
@@ -146,7 +146,7 @@ struct SearchView: View {
                                 NavigationLink(value: BrowseRoute.anime(item.anime)) {
                                     PosterCard(anime: item.anime, title: item.seriesTitle ?? item.anime.title, caption: nil)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PressedStyle())
                                 .contextMenu { OpenInNewWindowButton(anime: item.anime) }
                             }
                         }
@@ -191,7 +191,7 @@ struct SearchView: View {
                         .padding(.vertical, 8)
                         .background(.fill.tertiary, in: .capsule)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressedStyle())
                     .contextMenu {
                         Button("Remove", systemImage: "minus.circle", role: .destructive) {
                             withAnimation { recentStorage = recents.filter { $0 != recent }.joined(separator: "\n") }

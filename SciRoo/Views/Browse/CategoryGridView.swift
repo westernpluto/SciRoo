@@ -67,7 +67,7 @@ struct CategoryGridView: View {
                         NavigationLink(value: BrowseRoute.anime(item.anime)) {
                             PosterCard(item: item)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressedStyle())
                         .contextMenu { OpenInNewWindowButton(anime: item.anime) }
                         .onAppear {
                             if item.id == shown.last?.id { Task { await loadNextPage() } }

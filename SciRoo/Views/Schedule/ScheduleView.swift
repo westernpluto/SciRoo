@@ -87,7 +87,7 @@ private struct WeekSchedule: View {
                         NavigationLink(value: BrowseRoute.listing(listing.entry)) {
                             ScheduleRow(listing: listing, isToday: day == 0)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressedStyle())
                     }
                 }
                 .padding(.horizontal, 20)
@@ -121,7 +121,7 @@ private struct WeekSchedule: View {
                         .background(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.fill.tertiary),
                                     in: .rect(cornerRadius: 14, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressedStyle())
                     .accessibilityLabel("\(entry.name), \(entry.listings.count) shows")
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
@@ -285,7 +285,7 @@ private struct SeasonChart: View {
                             PosterCard(anime: listing.anime, title: SeriesFolding.seriesTitle(listing.title),
                                        caption: caption(listing))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressedStyle())
                         .onAppear {
                             if listing.id == shown.last?.id { Task { await loadMore() } }
                         }

@@ -14,6 +14,9 @@ nonisolated enum UITesting {
         return query
     }
 
+    /// `-uiTestHoldControls YES`: the player's controls stay up (to look at them).
+    static var holdsControls: Bool { isActive && UserDefaults.standard.bool(forKey: "uiTestHoldControls") }
+
     static let historyFile: URL = {
         let url = URL.temporaryDirectory.appending(path: "uitest-history-\(ProcessInfo.processInfo.processIdentifier).json")
         try? FileManager.default.removeItem(at: url)

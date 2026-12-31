@@ -39,7 +39,7 @@ struct HistoryView: View {
                                          progress: history.progress(for: entry.anime,
                                                                     episode: Episode(id: "", number: entry.lastEpisode)))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressedStyle())
                         .contextMenu {
                             OpenInNewWindowButton(anime: entry.anime)
                             Button("Remove", systemImage: "minus.circle", role: .destructive) {

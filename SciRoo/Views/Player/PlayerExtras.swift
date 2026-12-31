@@ -6,62 +6,64 @@ import SwiftUI
 struct UpNextCard: View {
     let model: PlayerModel
     let episode: Episode
-    /// Without the still.
-    var isSmall = false
-
-    private var heading: String {
-        guard let seconds = model.upNextCountdown else { return "Up Next" }
-        return seconds < 60 ? "Up Next in \(seconds)" : "Up Next in \(TimeFormat.string(Double(seconds)))"
-    }
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 4) {
             Button { model.next() } label: {
                 HStack(spacing: 12) {
-                    if isSmall {
-                        Image(systemName: "play.fill").font(.title3).padding(.leading, 8)
-                    } else {
-                        EpisodeStill(episode: episode, fallback: model.anime.poster)
-                            .frame(width: 104, height: 58)
-                            .overlay {
-                                Image(systemName: "play.fill")
-                                    .font(.title3)
-                                    .shadow(color: .black.opacity(0.6), radius: 4)
-                            }
-                            .clipShape(.rect(cornerRadius: 10))
-                    }
+                    EpisodeStill(episode: episode, fallback: model.anime.poster)
+                        .frame(width: 107, height: 60)
+                        .overlay { Color.black.opacity(0.2) }
+                        .overlay {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 20, weight: .semibold))
+                                .shadow(color: .black.opacity(0.5), radius: 5)
+                        }
+                        .clipShape(.rect(cornerRadius: 12))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(heading)
-                            .font(.caption.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(.white.opacity(0.8))
-                            .contentTransition(.numericText(countsDown: true))
-                        Text("Episode \(episode.number)")
+                        UpNextHeading(model: model)
+                        Text(episode.title ?? "Episode \(episode.number)")
                             .font(.subheadline.weight(.semibold))
-                        if let title = episode.title {
-                            Text(title).font(.caption).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                        if episode.title != nil {
+                            Text("Episode \(episode.number)").font(.caption).foregroundStyle(.white.opacity(0.7))
                         }
                     }
-                    .frame(maxWidth: isSmall ? 118 : 170, alignment: .leading)
-                    .fixedSize(horizontal: true, vertical: false)
+                    .lineLimit(1)
+                    .frame(width: 150, alignment: .leading)
                 }
                 .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressedStyle())
             .accessibilityLabel("Play episode \(episode.number)")
             .accessibilityIdentifier("player.upnext")
 
             Button { model.dismissUpNext() } label: {
                 Image(systemName: "xmark")
-                    .font(.footnote.weight(.bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 32, height: 44)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.7))
+                    .frame(width: 32, height: 60)
                     .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ToolButtonStyle())
             .accessibilityLabel("Stay on this episode")
         }
+        .foregroundStyle(.white)
         .padding(8)
-        .glassEffect(in: .rect(cornerRadius: 18))
+        .glassEffect(in: .rect(cornerRadius: 20))
+    }
+}
+
+/// (the only part of the card that changes as the seconds go)
+private struct UpNextHeading: View {
+    let model: PlayerModel
+
+    var body: some View {
+        let seconds = model.upNextCountdown
+        Text(seconds.map { $0 < 60 ? "Next in \($0)" : "Next in \(TimeFormat.string(Double($0)))" } ?? "Up Next")
+            .font(.caption.weight(.semibold).monospacedDigit())
+            .foregroundStyle(.white.opacity(0.7))
+            .contentTransition(.numericText(countsDown: true))
+            .animation(.snappy, value: seconds)
     }
 }
 
@@ -92,7 +94,7 @@ struct PlayerEpisodeRow: View {
         let progress = history.progress(for: model.anime, episode: episode)
         HStack(spacing: 12) {
             MarkedStill(model: model, episode: episode, isCurrent: isCurrent, progress: progress)
-                .frame(width: 112, height: 63)
+                .frame(width: 124, height: 70)
                 .clipShape(.rect(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 2) {
                 Text("Episode \(episode.number)")
@@ -116,6 +118,8 @@ struct PlayerEpisodeRow: View {
             }
             Spacer(minLength: 0)
         }
+        .padding(8)
+        .background(isCurrent ? AnyShapeStyle(.white.opacity(0.1)) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 16))
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
@@ -187,7 +191,7 @@ struct PlayerEpisodesSheet: View {
         NavigationStack {
             ScrollViewReader { reader in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
+                    LazyVStack(alignment: .leading, spacing: 4) {
                         ForEach(Array(model.episodes.enumerated()), id: \.element.listID) { offset, episode in
                             Button {
                                 if offset != model.index { model.play(at: offset) }
@@ -195,18 +199,23 @@ struct PlayerEpisodesSheet: View {
                             } label: {
                                 PlayerEpisodeRow(model: model, episode: episode, isCurrent: offset == model.index)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressedStyle())
                         }
                     }
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                 }
                 .onAppear { reader.scrollTo(model.episode.listID, anchor: .center) }
             }
             .navigationTitle("Episodes")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close", systemImage: "xmark") { dismiss() }
+                }
+            }
         }
+        .toolbarVerticalBehavior(.disabled)
         .presentationDetents([.medium, .large])
         .preferredColorScheme(.dark)
     }
@@ -218,78 +227,33 @@ struct SeekBurst: Equatable {
     var seconds: Int
 }
 
+/// Over the side tapped: a soft light from that edge, arrows, and the seconds adding up.
 struct SeekBurstView: View {
     let burst: SeekBurst
+    let width: CGFloat
 
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 8) {
             Image(systemName: burst.isForward ? "forward.fill" : "backward.fill")
-                .font(.title2)
-                .symbolEffect(.bounce, value: burst.seconds)
-            Text("\(burst.isForward ? "+" : "−")\(burst.seconds) s")
-                .font(.headline.monospacedDigit())
+                .font(.system(size: 26, weight: .semibold))
+                .symbolEffect(.bounce, options: .speed(1.6), value: burst.seconds)
+            Text("\(burst.seconds) seconds")
+                .font(.subheadline.weight(.semibold).monospacedDigit())
                 .contentTransition(.numericText())
         }
         .foregroundStyle(.white)
         .shadow(color: .black.opacity(0.5), radius: 6)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(width: width)
+        .frame(maxHeight: .infinity)
         .background {
-            RadialGradient(colors: [.white.opacity(0.22), .clear], center: burst.isForward ? .trailing : .leading,
-                           startRadius: 0, endRadius: 260)
+            // the edge of a big circle, as a ripple from the side would be
+            Ellipse()
+                .fill(.white.opacity(0.14))
+                .frame(width: width * 2)
+                .scaleEffect(y: 1.35)
+                .offset(x: burst.isForward ? width / 2 : -width / 2)
         }
-        .containerRelativeFrame(.horizontal) { width, _ in width * 0.4 }
-        .frame(maxWidth: .infinity, alignment: burst.isForward ? .trailing : .leading)
-        .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-    }
-}
-
-/// iOS's own AirPlay picker, in the player's button shape.
-struct AirPlayButton: View {
-    var body: some View {
-        RoutePicker()
-            .frame(width: 24, height: 24)
-            .padding(10)
-            .glassEffect(.regular.interactive(), in: .circle)
-            .accessibilityLabel("AirPlay")
-    }
-
-    private struct RoutePicker: UIViewRepresentable {
-        func makeUIView(context: Context) -> AVRoutePickerView {
-            let view = AVRoutePickerView()
-            view.prioritizesVideoDevices = true
-            view.tintColor = .white
-            view.activeTintColor = .tintColor
-            return view
-        }
-
-        func updateUIView(_ view: AVRoutePickerView, context: Context) {}
-    }
-}
-
-/// Playback speed, from 0.5× to 2×.
-struct SpeedPicker: View {
-    let model: PlayerModel
-
-    static func label(_ speed: Float) -> String { "\(Double(speed).formatted(.number.precision(.fractionLength(0...2))))×" }
-
-    var body: some View {
-        Picker("Speed", systemImage: "gauge.with.dots.needle.67percent",
-               selection: Binding(get: { model.speed }, set: { model.setSpeed($0) })) {
-            ForEach(PlayerModel.speeds, id: \.self) { Text(Self.label($0)).tag($0) }
-        }
-    }
-}
-
-struct SleepTimerPicker: View {
-    let model: PlayerModel
-
-    var body: some View {
-        Picker("Sleep Timer", systemImage: "moon.zzz", selection: Binding(get: { model.sleep }, set: { model.setSleep($0) })) {
-            Text("Off").tag(PlayerModel.SleepTimer.off)
-            ForEach([15, 30, 45, 60], id: \.self) { Text("\($0) Minutes").tag(PlayerModel.SleepTimer.minutes($0)) }
-            Text("End of Episode").tag(PlayerModel.SleepTimer.endOfEpisode)
-        }
     }
 }

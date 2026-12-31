@@ -19,8 +19,6 @@ struct PlayerScreen: View {
             Color.black.ignoresSafeArea()
             if let model {
                 PlayerArrangement(model: model, close: close)
-            } else {
-                ProgressView().controlSize(.large).tint(.white)
             }
         }
         // A full-screen video player is the case Apple names for opting out of vertical bars.
@@ -131,16 +129,15 @@ struct PlayerArrangement: View {
         .statusBarHidden(immersive)
         .persistentSystemOverlays(immersive ? .hidden : .automatic)
         .animation(.easeInOut(duration: 0.25), value: model.controlsVisible)
+        .animation(.easeInOut(duration: 0.25), value: model.isLocked)
+        .animation(.easeInOut(duration: 0.25), value: model.isFailed)
         .animation(.smooth, value: model.controlsOverlaid)
     }
 }
 
-/// The secondary view: the picture, subtitles and buffering state.
+/// The secondary view: the picture, with what goes on it under the controls.
 struct VideoStageView: View {
     let model: PlayerModel
-    @AppStorage(Prefs.subtitleScale) private var subtitleScale = 1.0
-    @State private var safeTop: CGFloat = 0
-    @State private var width: CGFloat = 466
 
     /// What the player is doing, for VoiceOver (and the UI tests).
     private var status: String {
@@ -151,13 +148,6 @@ struct VideoStageView: View {
         }
     }
 
-    private var controlsCoverPicture: Bool { model.controlsOverlaid && model.controlsVisible }
-
-    /// Subtitles move up while overlay controls cover the bottom of the picture.
-    private var captionLift: CGFloat { controlsCoverPicture ? 96 : 14 }
-    /// And down from the title and buttons over its top.
-    private var captionDrop: CGFloat { controlsCoverPicture ? safeTop + PlayerTopBar.height(inWidth: width) + 4 : 0 }
-
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -166,50 +156,124 @@ struct VideoStageView: View {
                 .accessibilityLabel("Video, \(model.anime.title), episode \(model.episode.number)")
                 .accessibilityValue(status)
                 .accessibilityIdentifier("player.video")
-            // (with the controls over the picture, their play button shows it)
-            if model.isBuffering || model.phase == .loading, !controlsCoverPicture {
-                ProgressView()
-                    .controlSize(.large)
-                    .tint(.white)
-                    .allowsHitTesting(false)
-            }
-            if controlsCoverPicture {
-                // darker behind the controls, under the subtitles (they stay as bright as ever)
-                LinearGradient(stops: [.init(color: .black.opacity(0.7), location: 0),
-                                       .init(color: .clear, location: 0.28),
-                                       .init(color: .clear, location: 0.62),
-                                       .init(color: .black.opacity(0.8), location: 1)],
-                               startPoint: .top, endPoint: .bottom)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
-            }
-        }
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { safeTop = $0 }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .overlay {
-            // on the picture, as the subtitles describe: an ASS file as SciRoo's ASS renderer draws it
-            // (everything it says), WebVTT and SRT by the app's own overlay (see SubtitleOverlay)
-            Group {
-                if let ass = model.assRenderer {
-                    // the file's own margins already keep dialogue off the edge: lifted only
-                    // past controls over the picture
-                    ASSSubtitleView(renderer: ass, videoSize: model.videoSize, fill: model.videoFill,
-                                    visible: model.subtitlesEnabled, textScale: subtitleScale,
-                                    bottomInset: max(captionLift - 14, 0),
-                                    time: { [weak model] in model?.subtitleTime() ?? 0 })
-                        .ignoresSafeArea()
-                } else if !model.isPreparingASS {
-                    SubtitleLayer(model: model, scale: subtitleScale, bottomInset: captionLift, topInset: captionDrop)
-                }
-            }
-            .allowsHitTesting(false)
-            .animation(.easeInOut(duration: 0.2), value: captionLift)
+            StandInStill(model: model)
+            PictureShade(model: model)
+            PlayerSubtitles(model: model)
+            WaitingSpinner(model: model)
         }
         .contentShape(.rect)
         .gesture(MagnifyGesture().onEnded { value in
-            model.videoFill = value.magnification > 1
+            withAnimation(.smooth) { model.videoFill = value.magnification > 1 }
         })
+    }
+}
+
+/// While an episode's on its way: its still, where its picture will be, which dissolves into it.
+private struct StandInStill: View {
+    let model: PlayerModel
+
+    var body: some View {
+        // (always there, and only seen or not: taken away, it shrank as it went)
+        Color.black
+            .overlay {
+                Color.clear
+                    .aspectRatio(16 / 9, contentMode: .fit)
+                    .overlay {
+                        if let still = model.episode.thumbnail {
+                            RemoteImage(url: still) { Color.clear } failure: { Color.clear }
+                        } else if let poster = model.anime.poster { // a tall picture: only its colours
+                            RemoteImage(url: poster) { Color.clear } failure: { Color.clear }.blur(radius: 30, opaque: true)
+                        }
+                    }
+                    .clipped()
+                    .overlay { Color.black.opacity(0.25) }
+            }
+            .ignoresSafeArea()
+            .opacity(model.awaitsPicture ? 1 : 0)
+            .animation(model.awaitsPicture ? nil : .easeOut(duration: 0.45), value: model.awaitsPicture)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The picture darker behind the controls, under the subtitles (they stay as bright as ever).
+private struct PictureShade: View {
+    let model: PlayerModel
+
+    var body: some View {
+        let isShown = model.isFailed || (model.controlsOverlaid && model.controlsVisible && !model.isLocked)
+        ZStack {
+            Color.black.opacity(model.isScrubbing ? 0.12 : 0.38)
+            LinearGradient(stops: [.init(color: .black.opacity(0.3), location: 0), .init(color: .clear, location: 0.25),
+                                   .init(color: .clear, location: 0.6), .init(color: .black.opacity(0.5), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+        }
+        .ignoresSafeArea()
+        .opacity(isShown ? 1 : 0)
+        .allowsHitTesting(false)
+        .animation(.easeInOut(duration: 0.2), value: model.isScrubbing)
+    }
+}
+
+/// Loading, with no play button up to say so.
+private struct WaitingSpinner: View {
+    let model: PlayerModel
+
+    var body: some View {
+        let isWaiting = (model.isBuffering || model.phase == .loading) && !(model.controlsOverlaid && model.controlsVisible && !model.isLocked)
+        Color.clear
+            .frame(width: 60, height: 60)
+            .modifier(WaitsVisibly(isWaiting: isWaiting))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+    }
+}
+
+/// On the picture, as the subtitles describe: an ASS file as SciRoo's ASS renderer draws it
+/// (everything it says), WebVTT and SRT by the app's own overlay (see `SubtitleOverlay`). They
+/// move only when the controls would be over them, and only as far as it takes.
+private struct PlayerSubtitles: View {
+    let model: PlayerModel
+    @AppStorage(Prefs.subtitleScale) private var scale = 1.0
+    @State private var screen = Screen()
+
+    nonisolated private struct Screen: Equatable, Sendable {
+        var size = CGSize(width: 466, height: 678)
+        var top: CGFloat = 0
+        var bottom: CGFloat = 0
+    }
+
+    private var isCovered: Bool { model.controlsOverlaid && model.controlsVisible && !model.isLocked }
+
+    /// How far up the picture's own bottom is covered by the controls.
+    private var lift: CGFloat {
+        guard isCovered else { return 0 }
+        let picture = SubtitleOverlay.pictureRect(video: model.videoSize, in: screen.size, fill: model.videoFill)
+        return max(model.coveredBottom + 4 - max(screen.size.height - picture.maxY, 0), 0)
+    }
+
+    var body: some View {
+        Group {
+            if let ass = model.assRenderer {
+                // (the file's own margins already keep dialogue off the edge)
+                ASSSubtitleView(renderer: ass, videoSize: model.videoSize, fill: model.videoFill,
+                                visible: model.subtitlesEnabled, textScale: scale, bottomInset: lift,
+                                time: { [weak model] in model?.subtitleTime() ?? 0 })
+                    .ignoresSafeArea()
+            } else if !model.isPreparingASS {
+                SubtitleLayer(model: model, scale: scale, bottomInset: isCovered ? model.coveredBottom + 4 - screen.bottom : 14,
+                              topInset: isCovered ? PlayerMetrics.button + PlayerMetrics.gap * 2 : 0)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: Screen.self) { proxy in
+            let safe = proxy.safeAreaInsets
+            return Screen(size: CGSize(width: proxy.size.width + safe.leading + safe.trailing, height: proxy.size.height + safe.top + safe.bottom),
+                          top: safe.top, bottom: safe.bottom)
+        } action: { screen = $0 }
+        .allowsHitTesting(false)
+        .animation(.easeInOut(duration: 0.2), value: isCovered)
     }
 }
 

@@ -413,6 +413,8 @@ struct ShowPage: View {
                     Button(action: playPrimary) {
                         Label(primaryTitle, systemImage: "play.fill")
                             .font(.headline)
+                            .lineLimit(1)
+                            .fixedSize() // (the audio choice gives way first)
                             .frame(maxWidth: isWide ? nil : .infinity)
                             .padding(.horizontal, isWide ? 12 : 0)
                     }
@@ -425,7 +427,7 @@ struct ShowPage: View {
                         ForEach(AudioMode.allCases) { Text($0.label).tag($0) }
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 120)
+                    .frame(minWidth: 88, maxWidth: 120)
 
                     if isFeature, let movie = episodes.first { downloadButton(movie) }
                 }

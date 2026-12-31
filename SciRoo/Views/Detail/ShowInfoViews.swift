@@ -19,16 +19,16 @@ struct ShowStatsLine: View {
 
     var body: some View {
         // non-breaking spaces inside each item, so "Spring 2013" stays together
-        let rest = parts.map { $0.replacingOccurrences(of: " ", with: "\u{00A0}") }.joined(separator: " · ")
+        let rest = parts.map { $0.replacingOccurrences(of: " ", with: "\u{00A0}") }.joined(separator: "\u{00A0}· ") // (a dot ends a line, never starts one)
         Group {
             if let score = info.score {
                 let star = Text("\(Image(systemName: "star.fill"))\u{00A0}\(score)%")
-                    .foregroundStyle(.yellow)
+                    .foregroundStyle(Color.star)
                     .fontWeight(.semibold)
                 if rest.isEmpty {
                     star
                 } else {
-                    Text("\(star) · \(rest)")
+                    Text("\(star)\u{00A0}· \(rest)")
                 }
             } else {
                 Text(rest)
@@ -41,6 +41,13 @@ struct ShowStatsLine: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
     }
+}
+
+extension Color {
+    /// A score's star: gold that reads on white too, where yellow doesn't.
+    static let star = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? .systemYellow : UIColor(red: 0.9, green: 0.61, blue: 0, alpha: 1)
+    })
 }
 
 /// The show's genres as small tags, scrolling sideways.
@@ -100,7 +107,7 @@ struct SynopsisText: View {
             if isLong {
                 Button(expanded ? "Less" : "More") { expanded.toggle() }
                     .font(.callout.weight(.semibold))
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressedStyle())
                     .foregroundStyle(.tint)
             }
         }
@@ -140,7 +147,7 @@ struct FranchiseRow: View {
                                 FranchiseCard(entry: entry, number: numbered ? index + 1 : nil, isCurrent: false,
                                               isOpening: opening == entry.id)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressedStyle())
                             .disabled(opening != nil && opening != entry.id)
                             .accessibilityLabel(entry.title)
                             .accessibilityValue(title) // which row: "Movies", "Seasons"

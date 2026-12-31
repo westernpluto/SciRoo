@@ -110,3 +110,13 @@ struct OpenInNewWindowButton: View {
         }
     }
 }
+
+/// Cards, rows and chips, all over the app: they give a little under the finger.
+struct PressedStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .animation(.spring(duration: 0.25, bounce: 0.1), value: configuration.isPressed)
+    }
+}

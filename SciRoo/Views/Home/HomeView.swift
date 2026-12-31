@@ -76,7 +76,7 @@ struct HomeView: View {
                             .containerRelativeFrame(.horizontal)
                             .frame(height: spotlightHeight)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressedStyle())
                     .contextMenu { OpenInNewWindowButton(anime: spotlight.item.anime) }
                 }
             }
@@ -126,7 +126,7 @@ struct HomeView: View {
                         NavigationLink(value: BrowseRoute.anime(item.anime)) {
                             PosterCard(anime: item.anime, title: item.seriesTitle ?? item.anime.title, caption: nil, width: posterWidth)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressedStyle())
                         .contextMenu { OpenInNewWindowButton(anime: item.anime) }
                     }
                 }
@@ -149,7 +149,7 @@ struct HomeView: View {
                                                                                   episode: Episode(id: "", number: entry.lastEpisode)))
                                 .frame(width: posterWidth)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressedStyle())
                         .contextMenu {
                             OpenInNewWindowButton(anime: entry.anime)
                             Button("Remove", systemImage: "minus.circle", role: .destructive) {
@@ -178,7 +178,7 @@ struct HomeView: View {
                         NavigationLink(value: BrowseRoute.anime(item.anime)) {
                             RankedCard(rank: item.rank ?? 0, item: item, width: posterWidth)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressedStyle())
                         .contextMenu { OpenInNewWindowButton(anime: item.anime) }
                     }
                 }
@@ -303,7 +303,7 @@ struct GenreChip: View {
                 .padding(.vertical, 8)
                 .background(.fill.tertiary, in: .capsule)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressedStyle())
     }
 }
 

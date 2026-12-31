@@ -220,7 +220,7 @@ struct SectionTitle: View {
                             .foregroundStyle(.tertiary)
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressedStyle())
             } else {
                 Text(title)
             }

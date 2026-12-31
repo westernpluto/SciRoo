@@ -165,10 +165,20 @@ final class PlayerModel {
     private(set) var bufferedUntil: Double = 0
     /// Controls locked: touches do nothing until it's unlocked.
     var isLocked = false
-    /// There's something to AirPlay to.
-    private(set) var canAirPlay = false
-    @ObservationIgnored private let routes = AVRouteDetector()
-    @ObservationIgnored private var wasAirPlaying = false
+    /// Locked, and touched: the way to unlock it shows for a moment.
+    private(set) var showsUnlock = false
+    @ObservationIgnored private var unlockTask: Task<Void, Never>?
+    private(set) var isAirPlaying = false
+    /// How much of the screen's bottom the controls take when they're up (the subtitles and the
+    /// skip button stay clear of them).
+    var coveredBottom: CGFloat = 140
+    /// The menus and lists open over the controls: they stay up until they're all closed.
+    @ObservationIgnored private var openMenus = 0
+    /// One is, or was a moment ago: the touch that closes it does nothing else.
+    private(set) var isMenuUp = false
+    @ObservationIgnored private var menuTask: Task<Void, Never>?
+    /// Nothing of the episode to show yet: its still stands in for it.
+    private(set) var awaitsPicture = true
     /// The picture above the scrubber while you drag it.
     let preview = ScrubPreview()
     @ObservationIgnored private var artwork: (url: URL, image: MPMediaItemArtwork)?
@@ -202,6 +212,7 @@ final class PlayerModel {
     var episode: Episode { episodes[index] }
     var hasNext: Bool { index + 1 < episodes.count }
     var hasPrevious: Bool { index > 0 }
+    var isFailed: Bool { if case .failed = phase { true } else { false } }
     var variants: [StreamVariant] { stream?.variants ?? [] }
     var subtitleTracks: [SubtitleTrack] { stream?.subtitles ?? [] }
     /// There are subtitles to turn on or off: listed tracks, or the stream's own.
@@ -286,16 +297,7 @@ final class PlayerModel {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.routeChanged() }
             .store(in: &playerObservers)
-        NotificationCenter.default.publisher(for: .AVRouteDetectorMultipleRoutesDetectedDidChange, object: routes)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                guard let self else { return }
-                self.canAirPlay = self.routes.multipleRoutesDetected
-            }
-            .store(in: &playerObservers)
-        routes.isRouteDetectionEnabled = true
-        canAirPlay = routes.multipleRoutesDetected
-        wasAirPlaying = StreamRoute.airPlaying
+        isAirPlaying = StreamRoute.airPlaying
         watchNetwork()
         healthTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -361,10 +363,9 @@ final class PlayerModel {
     func teardown() {
         saveProgress()
         for task in [loadTask, subtitleTask, assTask, audioTask, skipTask, hideTask, toastTask, sourceTask, startWatchdog, resumeCheck,
-                     standbyTask, healthTask, sleepTask, artworkTask] {
+                     standbyTask, healthTask, sleepTask, artworkTask, unlockTask, menuTask] {
             task?.cancel()
         }
-        routes.isRouteDetectionEnabled = false
         preview.close()
         pathMonitor?.cancel()
         pathMonitor = nil
@@ -686,6 +687,7 @@ final class PlayerModel {
         if !isRecovery {
             currentTime = 0
             duration = 0
+            awaitsPicture = true
         }
         lastSavedTime = 0
         prefetchedNext = false
@@ -764,9 +766,7 @@ final class PlayerModel {
         // hianime streams reveal the show's MAL id: keep it, so a later failure can fall back to
         // the MAL-keyed player and AniSkip works from the start next time
         if anime.malID == nil, let malID = info.malID { request.anime.malID = malID }
-        if info.isOffline {
-            flash("Playing download")
-        } else if !switchingServer, info.source != episode.source {
+        if !info.isOffline, !switchingServer, info.source != episode.source {
             flash("Playing from \(info.source.name)")
         }
         history.record(anime, episode: episode, mode: mode)
@@ -824,11 +824,11 @@ final class PlayerModel {
             let seconds = item.duration.seconds
             if seconds.isFinite, seconds > 0 { duration = seconds }
             phase = .playing
+            awaitsPicture = false
             if let target = pendingSeek {
                 pendingSeek = nil
                 currentTime = target
                 resume(at: target)
-                flash("Resumed at \(TimeFormat.string(target))")
             }
             updateNowPlaying()
         case .failed:
@@ -924,7 +924,6 @@ final class PlayerModel {
             showControls(autoHide: false)
             flash("Paused by the sleep timer")
         } else if autoplayNext, hasNext, !staysHere {
-            flash("Up next: Episode \(episodes[index + 1].number)")
             next()
         } else {
             showControls(autoHide: false)
@@ -1074,8 +1073,8 @@ final class PlayerModel {
     /// TV, so it's opened straight from its host there, and through the phone again after.
     private func routeChanged() {
         let airPlaying = StreamRoute.airPlaying
-        guard airPlaying != wasAirPlaying else { return }
-        wasAirPlaying = airPlaying
+        guard airPlaying != isAirPlaying else { return }
+        isAirPlaying = airPlaying
         guard let stream, !stream.isOffline, phase == .playing, let url = (player.currentItem?.asset as? AVURLAsset)?.url,
               url != StreamRoute.address(for: stream) else { return }
         swapToSameStream()
@@ -1477,10 +1476,15 @@ final class PlayerModel {
         showControls(autoHide: overlaid)
     }
 
+    func hideControls() {
+        guard controlsVisible, controlsOverlaid else { return }
+        hideTask?.cancel()
+        controlsVisible = false
+    }
+
     func toggleControls() {
         if controlsVisible && controlsOverlaid {
-            hideTask?.cancel()
-            controlsVisible = false
+            hideControls()
         } else {
             showControls()
         }
@@ -1491,12 +1495,50 @@ final class PlayerModel {
         if autoHide { scheduleAutoHide() } else { hideTask?.cancel() }
     }
 
+    /// A menu or list over the controls opened or closed.
+    func menuOpened(_ isOpen: Bool) {
+        openMenus = max(openMenus + (isOpen ? 1 : -1), 0)
+        menuTask?.cancel()
+        if openMenus > 0 {
+            hideTask?.cancel()
+            isMenuUp = true
+        } else {
+            scheduleAutoHide()
+            menuTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(0.35))
+                if !Task.isCancelled { self?.isMenuUp = false }
+            }
+        }
+    }
+
+    func lock() {
+        isLocked = true
+        controlsVisible = false
+        promptUnlock()
+    }
+
+    func unlock() {
+        isLocked = false
+        showsUnlock = false
+        showControls()
+    }
+
+    /// Shown as it locks, so you know how to unlock it, and at a touch after that.
+    func promptUnlock() {
+        showsUnlock = true
+        unlockTask?.cancel()
+        unlockTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { self?.showsUnlock = false }
+        }
+    }
+
     private func scheduleAutoHide() {
         hideTask?.cancel()
-        guard controlsOverlaid, controlsVisible else { return }
+        guard controlsOverlaid, controlsVisible, openMenus == 0, !UITesting.holdsControls else { return }
         hideTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(3.5))
-            guard let self, !Task.isCancelled, self.isPlaying, !self.isScrubbing, self.controlsOverlaid else { return }
+            try? await Task.sleep(for: .seconds(4))
+            guard let self, !Task.isCancelled, self.isPlaying, !self.isScrubbing, self.controlsOverlaid, self.openMenus == 0 else { return }
             self.controlsVisible = false
         }
     }

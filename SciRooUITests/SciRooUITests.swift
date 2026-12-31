@@ -62,7 +62,7 @@ final class SciRooUITests: XCTestCase {
             tour.finish()
             return
         }
-        tour.waitForAny(["episode.1", "error.state"], timeout: 60, step: "Episodes load")
+        tour.waitForAny(["detail.play", "episode.1", "error.state"], timeout: 60, step: "Episodes load")
         tour.shot("06 Show")
 
         // Playback
@@ -79,7 +79,8 @@ final class SciRooUITests: XCTestCase {
         if video.waitForExistence(timeout: 15) {
             tour.waitForValue(of: video, toStartWith: "Playing", timeout: 75, step: "Playback starts")
             tour.shot("07 Player")
-            video.tap()
+            let picture = video.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.25)) // clear of the buttons
+            picture.tap()
             tour.shot("08 Player controls")
             let scrubber = tour.element("player.scrubber")
             // turning the phone carries on where it was (it once started the episode over)
@@ -93,7 +94,7 @@ final class SciRooUITests: XCTestCase {
             if !video.exists {
                 tour.problem("Turning the phone closed the player")
             } else {
-                if !scrubber.exists { video.tap(); _ = scrubber.waitForExistence(timeout: 3) }
+                if !scrubber.exists { picture.tap(); _ = scrubber.waitForExistence(timeout: 3) }
                 let after = playedSeconds(scrubber)
                 if let before, let after, after + 3 < before {
                     tour.problem("Turning the phone started the episode over (\(before) s → \(after) s)")
@@ -110,7 +111,7 @@ final class SciRooUITests: XCTestCase {
                     close.tap()
                     _ = video.waitForNonExistence(timeout: 3)
                 } else {
-                    video.tap()
+                    picture.tap()
                     _ = close.waitForExistence(timeout: 2)
                 }
             }
@@ -322,13 +323,13 @@ final class SciRooUITests: XCTestCase {
             let button = tour.app.buttons[name].firstMatch
             for _ in 0..<6 {
                 if button.exists, button.isHittable { button.tap(); return }
-                video.tap()
+                video.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.25)).tap()
                 _ = button.waitForExistence(timeout: 2)
             }
             tour.problem("No \(name) button")
         }
         func place() -> Int? {
-            for _ in 0..<6 where !scrubber.exists { video.tap(); _ = scrubber.waitForExistence(timeout: 2) }
+            for _ in 0..<6 where !scrubber.exists { video.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.25)).tap(); _ = scrubber.waitForExistence(timeout: 2) }
             return playedSeconds(scrubber)
         }
         func wait(for episode: String, step: String, timeout: TimeInterval = 60) {
@@ -376,10 +377,133 @@ final class SciRooUITests: XCTestCase {
         tour.finish()
     }
 
+    /// The player's menus, opened as it plays: each stays up, still, for as long as you look at
+    /// it (the controls once hid themselves from under it), and goes when you're done.
     @MainActor
-    private func launchApp(searching query: String? = nil) -> XCUIApplication {
+    func test7MenusStayOpenWhileItPlays() throws {
+        let tour = Tour(app: launchApp(searching: "Frieren"), test: self)
+        guard tour.openPoster(NSPredicate(format: "identifier == 'poster' AND label CONTAINS[c] 'Frieren'"), name: "Frieren") else { return }
+        let first = tour.element("episode.1")
+        guard first.waitForExistence(timeout: 60) else { return tour.problem("No episodes") }
+        first.tap()
+        let video = tour.element("player.video")
+        guard video.waitForExistence(timeout: 15) else { return tour.problem("The player didn't open") }
+        tour.waitForValue(of: video, toStartWith: "Playing", timeout: 75, step: "Episode 1 plays")
+        for (menu, item) in [("Playback Options", "Fill Screen"), ("Subtitles", "Show Earlier")] {
+            let button = tour.app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", menu)).firstMatch
+            // from hidden, so there's the whole time they show for to reach it
+            _ = button.waitForNonExistence(timeout: 8)
+            video.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.25)).tap()
+            guard button.waitForExistence(timeout: 3) else { tour.problem("No \(menu) button"); continue }
+            button.tap()
+            let inside = tour.app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", item)).firstMatch
+            guard inside.waitForExistence(timeout: 4) else { tour.problem("\(menu) didn't open"); continue }
+            print("SCIROO-UI MENU \(menu) open \(Date.now.timeIntervalSince1970)")
+            tour.shot("\(menu) menu")
+            Thread.sleep(forTimeInterval: 9)
+            print("SCIROO-UI MENU \(menu) checked \(Date.now.timeIntervalSince1970)")
+            if inside.exists { tour.log("✅ \(menu) stayed open") } else { tour.problem("\(menu) closed by itself") }
+            // a touch elsewhere closes it, and only that: here it's over the time line
+            let place = playedSeconds(tour.element("player.scrubber")) ?? 0
+            if inside.exists { video.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.905)).tap() }
+            Thread.sleep(forTimeInterval: 1)
+            if inside.exists { tour.problem("\(menu) didn't close") }
+            if let now = playedSeconds(tour.element("player.scrubber")), abs(now - place) > 20 { tour.problem("Closing \(menu) went to \(now) s") }
+        }
+        tour.finish()
+    }
+
+    /// Every state of the player on a real episode, a picture of each (kept in the report, and in
+    /// `SCIROO_SHOTS` when that's a folder), with the controls held up to look at.
+    @MainActor
+    func test8PlayerGallery() throws {
+        let tour = Tour(app: launchApp(searching: "Frieren", holdingControls: true), test: self)
+        let app = tour.app
+        guard tour.openPoster(NSPredicate(format: "identifier == 'poster' AND label CONTAINS[c] 'Frieren'"), name: "Frieren") else { return }
+        let play = tour.element("detail.play")
+        guard play.waitForExistence(timeout: 60) else { return tour.problem("No Play button") }
+        Thread.sleep(forTimeInterval: 1.5)
+        play.tap()
+        let video = tour.element("player.video")
+        guard video.waitForExistence(timeout: 15) else { return tour.problem("The player didn't open") }
+        tour.shot("player 00 opening")
+        tour.waitForValue(of: video, toStartWith: "Playing", timeout: 75, step: "Episode 1 plays")
+        func pause(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
+        /// The controls up, whatever the last tap did.
+        func controls() {
+            for _ in 0..<3 where !app.buttons["Playback Options"].firstMatch.exists {
+                video.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.22)).tap(); pause(1)
+            }
+        }
+        func tapAway() { video.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.22)).tap(); pause(0.8); controls() }
+        let line = tour.element("player.scrubber")
+        func jump(to fraction: Double) { line.coordinate(withNormalizedOffset: CGVector(dx: 0.16 + 0.68 * fraction, dy: 0.5)).tap(); pause(2.5) }
+
+        pause(1)
+        tour.shot("player 01 opening of the episode")
+        jump(to: 0.35)
+        tour.shot("player 02 controls")
+
+        app.buttons["Playback Options"].firstMatch.tap(); pause(1)
+        tour.shot("player 03 options")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Speed'")).firstMatch.tap(); pause(1)
+        tour.shot("player 04 speed")
+        app.buttons["1×"].firstMatch.tap(); pause(1); controls()
+        app.buttons["Subtitles"].firstMatch.tap(); pause(1)
+        tour.shot("player 05 subtitles")
+        tapAway()
+
+        let airPlay = app.buttons["AirPlay"].firstMatch, before = airPlay.frame
+        airPlay.tap(); pause(1.5)
+        tour.shot("player 06 AirPlay")
+        tapAway(); pause(1)
+        tour.shot("player 07 after AirPlay")
+        if airPlay.frame != before { tour.problem("AirPlay's button changed size: \(before) → \(airPlay.frame)") }
+
+        app.buttons["Episodes"].firstMatch.tap(); pause(1.5)
+        tour.shot("player 08 episodes")
+        app.buttons["Close"].firstMatch.tap(); pause(1)
+        if !video.exists { return tour.problem("Closing the episodes closed the player") }
+
+        // held down the line, so the picture there has time to come
+        let from = line.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5))
+        from.press(forDuration: 0.1, thenDragTo: line.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.5)),
+                   withVelocity: .slow, thenHoldForDuration: 2.5)
+        pause(1.5)
+        tour.shot("player 10 after scrubbing")
+
+        app.buttons["Pause"].firstMatch.tap(); pause(0.8)
+        tour.shot("player 11 paused")
+        if !(video.value as? String ?? "").hasPrefix("Paused") { tour.problem("Pause didn't: \(video.value ?? "")") }
+        app.buttons["Play"].firstMatch.tap(); pause(0.5)
+
+        // the picture: twice on its right, and once more; held; then the controls locked
+        let right = video.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.42))
+        right.doubleTap(); right.tap()
+        tour.shot("player 13 skipping by taps")
+        pause(1.5)
+        right.press(forDuration: 2)
+        pause(0.5)
+        controls()
+        app.buttons["Playback Options"].firstMatch.tap(); pause(0.8)
+        app.buttons["Lock Controls"].firstMatch.tap(); pause(0.8)
+        tour.shot("player 14 locked")
+        video.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap(); pause(0.4)
+        let unlock = tour.element("player.unlock")
+        if unlock.waitForExistence(timeout: 3) { unlock.tap(); pause(0.8) } else { tour.problem("No way to unlock") }
+
+        controls()
+        jump(to: 0.985)
+        tour.shot("player 12 up next")
+        jump(to: 0.4)
+        tour.finish()
+    }
+
+    @MainActor
+    private func launchApp(searching query: String? = nil, holdingControls: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += ["-uiTesting", "YES"]
+        if holdingControls { app.launchArguments += ["-uiTestHoldControls", "YES"] }
         if let query { app.launchArguments += ["-uiTestSearch", query] }
         app.launch()
         return app
@@ -404,7 +528,11 @@ struct Tour {
 
     func shot(_ name: String) {
         dismissChallengeIfShown()
-        let attachment = XCTAttachment(screenshot: app.screenshot())
+        let screenshot = app.screenshot()
+        if let folder = ProcessInfo.processInfo.environment["SCIROO_SHOTS"] {
+            try? screenshot.pngRepresentation.write(to: URL(filePath: folder).appending(path: name.replacingOccurrences(of: " ", with: "-") + ".png"))
+        }
+        let attachment = XCTAttachment(screenshot: screenshot)
         attachment.name = name
         attachment.lifetime = .keepAlways
         test.add(attachment)

@@ -75,7 +75,7 @@ struct DownloadsView: View {
                                     Spacer(minLength: 0)
                                 }
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressedStyle())
                             .textCase(nil)
                         }
                     }
@@ -114,7 +114,7 @@ private struct DownloadRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressedStyle())
             .disabled(item.state != .finished)
             trailing
         }

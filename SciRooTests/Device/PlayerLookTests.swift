@@ -62,9 +62,9 @@ struct PlayerLookTests {
             }
             afterShown { model.toggleControls() }
             await shoot("upnext", settle: .seconds(1))
-            afterShown { model.isLocked = true }
+            afterShown { model.lock() }
             await shoot("locked", settle: .seconds(1))
-            model.isLocked = false
+            model.unlock()
             // the panel beside or below the video, when partly folded: half the screen
             let half = size.size.width > size.size.height ? CGSize(width: size.size.width / 2, height: size.size.height)
                                                           : CGSize(width: size.size.width, height: size.size.height / 2)
@@ -75,5 +75,19 @@ struct PlayerLookTests {
                                    size: size, name: "player-episodes", style: .dark, settle: .milliseconds(700))
         }
         #expect(Snapshots.written > 0)
+    }
+
+    /// It didn't play: the card that says so, for a plain failure and for a missing dub.
+    @Test func failures() async throws {
+        for (name, error) in [("failed", ProviderError.network("The stream didn’t start. Try another source.")), ("nodub", .noSources(.dub))] {
+            let rig = try await PlayerScenarioTests.Rig { _, _, _ in throw error }
+            let model = rig.play()
+            defer { model.teardown() }
+            #expect(await waitUntil(timeout: .seconds(10)) { model.isFailed })
+            for size in [Snapshots.sizes()[0], Snapshots.Size(name: "phone-landscape", size: CGSize(width: 874, height: 402))] {
+                await Snapshots.render(PlayerArrangement(model: model, close: {}).toolbarVerticalBehavior(.disabled).environment(rig.history).preferredColorScheme(.dark),
+                                       size: size, name: "player-\(name)", style: .dark, settle: .milliseconds(700))
+            }
+        }
     }
 }
