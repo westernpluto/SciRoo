@@ -77,7 +77,7 @@ nonisolated struct SubtitleSurvey {
             let shown = WebVTT.active(at: moment + 0.001, in: cues)
             most = max(most, shown.count)
             if shown.contains(where: \.look.isCrowded) { blocks += 1 }
-            for cue in shown where Self.isLeftOver(cue.text) { leftOvers.append("\(TimeFormat.string(moment)) “\(cue.text.prefix(40))”") }
+            for cue in shown where Self.isLeftOver(cue.text, isASS: isASS) { leftOvers.append("\(TimeFormat.string(moment)) “\(cue.text.prefix(40))”") }
             // (an ASS file's are placed by its own renderer)
             guard !isASS else { continue }
             let lines = shown.map { cue in (look: cue.look, size: Self.size(of: cue, within: placer.width(for: cue.look), height: picture.height)) }
@@ -89,11 +89,12 @@ nonisolated struct SubtitleSurvey {
         summary = "\(cues.count) lines, at most \(most) at once, signs gathered at \(blocks) moments"
     }
 
-    /// A conversion's leavings: override tags, drawing commands, markup, undecoded entities.
-    static func isLeftOver(_ text: String) -> Bool {
+    /// A conversion's leavings: override tags, drawing commands, markup, undecoded entities. (An
+    /// ASS file has no markup: "<Stench of Blood>" in one is what its sign says.)
+    static func isLeftOver(_ text: String, isASS: Bool) -> Bool {
         text.contains("{\\") || text.contains("\\N") || text.contains("-->")
             || text.range(of: #"\bm -?\d+(\.\d+)? -?\d+"#, options: .regularExpression) != nil
-            || text.range(of: #"</?[a-zA-Z][^>]*>"#, options: .regularExpression) != nil
+            || (!isASS && text.range(of: #"</?[a-zA-Z][^>]*>"#, options: .regularExpression) != nil)
             || text.range(of: #"&(#\d+|#x[0-9a-fA-F]+|[a-zA-Z]{2,8});"#, options: .regularExpression) != nil
     }
 
