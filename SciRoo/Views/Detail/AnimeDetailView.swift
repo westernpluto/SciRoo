@@ -66,8 +66,10 @@ struct ShowPage: View {
     @State private var opening: Int?
     @State private var missing: ShowInfo.Entry?
     @AppStorage(Prefs.preferredSource) private var preferredSource: Source = .hianime
-    @Environment(\.isWideLayout) private var isWide
+    @Environment(\.screenShape) private var shape
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// One page with room for words beside pictures (two pages are each as wide as a phone).
+    private var isWide: Bool { shape.isWide && !shape.isSpread }
 
     /// Links learned while loading, plus whatever history knows (artwork, MAL id, links).
     private var show: Anime {
@@ -102,7 +104,7 @@ struct ShowPage: View {
     /// Never a poster (it would be cropped to a strip).
     private var wideArt: URL? { art?.fanart ?? info?.banner }
     /// Nothing for a show that isn't out yet: a source may list a placeholder episode for it.
-    private var episodes: [Episode] { unreleased ? [] : loaded }
+    private var episodes: [Episode] { unreleased ? [] : ShowInfo.withoutStrays(loaded, format: seasonInfo?.format ?? listed?.format, count: seasonInfo?.episodes ?? listed?.episodes) }
     private var unreleased: Bool {
         if let seasonInfo { return seasonInfo.isUnreleased(today: EpisodeGuide.today) }
         return listed?.status == "NOT_YET_RELEASED"
@@ -149,8 +151,7 @@ struct ShowPage: View {
 
     var body: some View {
         content
-            .navigationTitle(anime.title)
-            .navigationBarTitleDisplayMode(.inline)
+            .pageTitle(anime.title)
             .toolbar { toolbarContent }
             .task(id: "\(anime.id)#\(reloadToken)") {
                 if pageFor != anime.id {
@@ -272,12 +273,16 @@ struct ShowPage: View {
                         play: play, playPrimary: playPrimary, pick: pick, openSeason: openSeason, prefetch: prefetchAttached)
                 .reloads { await load(fresh: true) }
             #else
-            FoldAwareEpisodeGrid(anime: show, episodes: showsEpisodes ? orderedEpisodes : [], placeholders: showsEpisodes && loadingEpisodes ? 6 : 0,
-                                 lastWatched: entry?.lastEpisode, mode: mode, backdrop: info?.banner ?? seasonCover ?? carried?.banner,
-                                 hero: art?.fanart, wideArt: wideArt, dimmed: switching, onTitlePassed: { titlePassed = $0 }, onPlay: play) {
-                header
+            if shape.isSpread {
+                ShowSpread(art: art?.fanart, backdrop: info?.banner ?? seasonCover ?? carried?.banner) { pageLeading } beside: { pageTrailing }
+            } else {
+                FoldAwareEpisodeGrid(anime: show, episodes: showsEpisodes ? orderedEpisodes : [], placeholders: showsEpisodes && loadingEpisodes ? 6 : 0,
+                                     lastWatched: entry?.lastEpisode, mode: mode, backdrop: info?.banner ?? seasonCover ?? carried?.banner,
+                                     hero: art?.fanart, wideArt: wideArt, dimmed: switching, onTitlePassed: { titlePassed = $0 }, onPlay: play) {
+                    header
+                }
+                .reloads { await load(fresh: true) }
             }
-            .reloads { await load(fresh: true) }
             #endif
         }
     }
@@ -307,50 +312,144 @@ struct ShowPage: View {
     /// poster with everything beside it; folded, the same stacked for a narrow screen. What isn't
     /// in yet keeps its place in grey, so nothing moves as it comes.
     private var header: some View {
-        let posterWidth: CGFloat = isWide ? 150 : 108
-        return VStack(alignment: .leading, spacing: 20) {
-            // everything sits on the poster's baseline (clear of the art)
-            HStack(alignment: .bottom, spacing: isWide ? 24 : 16) {
-                Group {
-                    if coverPending {
-                        RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.fill.tertiary)
-                    } else {
-                        PosterImage(anime: show, url: seasonCover, cornerRadius: 14)
-                    }
-                }
-                .frame(width: posterWidth, height: posterWidth * 1.5)
-                .background { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.background).shadow(color: .black.opacity(0.3), radius: 14, y: 8) }
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(anime.title)
-                        .font(isWide ? Font.title.bold() : Font.title2.bold())
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 6 : 3)
-                    if let info {
-                        ShowStatsLine(info: info).modifier(ComesIn())
-                    } else if !infoWaited {
-                        ShowStatsLine(info: .placeholder).modifier(Unknown())
-                    }
-                    details
-                    if !unreleased, let upcoming = Catalog.upcomingEpisode(for: show) { upcomingLine(upcoming) }
-                    if isWide { actions.padding(.top, 8) }
-                }
-            }
+        VStack(alignment: .leading, spacing: isWide ? 20 : 16) {
+            identity(posterWidth: isWide ? 150 : 104) { if isWide { actions.padding(.top, 8) } }
             if !isWide { actions }
-            if let shown = info ?? (infoWaited ? nil : ShowInfo.placeholder) {
-                VStack(alignment: .leading, spacing: 14) {
-                    if !shown.genres.isEmpty { GenreTags(genres: shown.genres) }
-                    if let synopsis = shown.synopsis { SynopsisText(text: synopsis, lines: isWide ? 2 : 4) }
-                }
-                .frame(maxWidth: 720, alignment: .leading)
-                .modifier(Known(isIn: info != nil))
-            }
+            summary(lines: isWide ? 2 : 3, showsGenres: isWide)
             if isEpisodic {
-                sectionBar.padding(.top, 4)
+                sectionBar
                 if hasRelated, pane == .related { related }
             } else {
                 related
             }
         }
     }
+
+    /// The poster, and beside it on its baseline (clear of the art) the title, stats and source.
+    private func identity<Under: View>(posterWidth: CGFloat, @ViewBuilder under: () -> Under) -> some View {
+        HStack(alignment: .bottom, spacing: isWide ? 24 : 16) {
+            Group {
+                if coverPending {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.fill.tertiary)
+                } else {
+                    PosterImage(anime: show, url: seasonCover, cornerRadius: 14)
+                }
+            }
+            .frame(width: posterWidth, height: posterWidth * 1.5)
+            .background { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.background).shadow(color: .black.opacity(0.3), radius: 14, y: 8) }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(anime.title)
+                    .font(isWide ? Font.title.bold() : Font.title2.bold())
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 6 : 3)
+                if let info {
+                    ShowStatsLine(info: info).modifier(ComesIn())
+                } else if !infoWaited {
+                    ShowStatsLine(info: .placeholder).modifier(Unknown())
+                }
+                details
+                if !unreleased, let upcoming = Catalog.upcomingEpisode(for: show) { upcomingLine(upcoming) }
+                under()
+            }
+        }
+    }
+
+    /// What it's about. (On a small screen the genres come with the rest of the words.)
+    @ViewBuilder
+    private func summary(lines: Int, showsGenres: Bool) -> some View {
+        if let shown = info ?? (infoWaited ? nil : ShowInfo.placeholder) {
+            VStack(alignment: .leading, spacing: 12) {
+                if showsGenres, !shown.genres.isEmpty { GenreTags(genres: shown.genres) }
+                if let synopsis = shown.synopsis {
+                    SynopsisText(text: synopsis, lines: lines, genres: showsGenres ? [] : shown.genres)
+                } else if !showsGenres, !shown.genres.isEmpty {
+                    GenreTags(genres: shown.genres)
+                }
+            }
+            .frame(maxWidth: 720, alignment: .leading)
+            .modifier(Known(isIn: info != nil))
+        }
+    }
+
+    #if os(iOS)
+    // MARK: Two pages
+
+    /// A movie, or a show that isn't out, with nothing it belongs with: its story has the other page.
+    private var storyIsBeside: Bool { !isEpisodic && !hasRelated }
+
+    private var pageLeading: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            identity(posterWidth: 112) {}
+            actions
+            if storyIsBeside {
+                if let genres = info?.genres, !genres.isEmpty { GenreTags(genres: genres) }
+            } else {
+                summary(lines: isEpisodic && hasRelated ? 4 : 9, showsGenres: true)
+            }
+            if isEpisodic, hasRelated { related }
+        }
+    }
+
+    @ViewBuilder
+    private var pageTrailing: some View {
+        if isEpisodic {
+            EpisodeRows(anime: show, episodes: orderedEpisodes, placeholders: loadingEpisodes ? 7 : 0, lastWatched: entry?.lastEpisode, mode: mode,
+                        wideArt: wideArt, dimmed: switching, onPlay: play) { go in episodesBar(go) }
+                .reloads { await load(fresh: true) }
+        } else {
+            ScrollView {
+                Group {
+                    if storyIsBeside {
+                        VStack(alignment: .leading, spacing: 12) {
+                            if let shown = info ?? (infoWaited ? nil : ShowInfo.placeholder), let synopsis = shown.synopsis {
+                                PageHeading(title: "Story")
+                                Text(synopsis).font(.body).lineSpacing(3).foregroundStyle(.secondary).modifier(Known(isIn: info != nil))
+                            }
+                        }
+                    } else {
+                        related
+                    }
+                }
+                .padding(.trailing, RowFit.margin)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    /// Over the episodes: which season's they are, a way to go far down a long list, their order,
+    /// and downloading them.
+    private func episodesBar(_ go: @escaping (Int) -> Void) -> some View {
+        let stops = EpisodeJump.stops(orderedEpisodes)
+        return HStack(spacing: 8) {
+            if seasons.count > 1, seasons.contains(where: { $0.malID == currentMALID }) {
+                seasonMenu
+            } else {
+                Text("Episodes").font(.title2.bold()).lineLimit(1).accessibilityAddTraits(.isHeader)
+            }
+            Spacer(minLength: 0)
+            if !stops.isEmpty {
+                Menu {
+                    ForEach(stops) { stop in Button(stop.title) { go(stop.id) } }
+                } label: {
+                    Text("Go to").modifier(BarButton())
+                }
+                .menuOrder(.fixed)
+                .accessibilityLabel("Go to Episode")
+            }
+            if episodes.count > 1 {
+                Button { newestFirst.toggle() } label: { Image(systemName: "arrow.up.arrow.down").modifier(BarButton()) }
+                    .accessibilityLabel(newestFirst ? "Newest First" : "Oldest First")
+                    .accessibilityHint("Changes the order")
+            }
+            downloadMenu
+        }
+        .frame(minHeight: 38)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge) // (half the screen's width for all of it)
+        .buttonStyle(PressedStyle())
+        .foregroundStyle(.primary)
+    }
+    #endif
 
     /// Episodes, or the rest of the franchise; and by the episodes, which season's they are, their
     /// order, and downloading them.
@@ -368,45 +467,56 @@ struct ShowPage: View {
             }
             Spacer(minLength: 0)
             // (folded there's only room for the names of the two: the other one lists them)
-            if isWide, seasons.count > 1, let here = seasons.firstIndex(where: { $0.malID == currentMALID }) {
-                Menu {
-                    ForEach(Array(seasons.enumerated()), id: \.element.id) { index, season in
-                        Button { openSeason(season) } label: {
-                            if index == here { Label("Season \(index + 1)", systemImage: "checkmark") } else { Text("Season \(index + 1)") }
-                            if let year = season.year { Text(String(year)) }
-                        }
-                        .disabled(index == here)
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        if opening != nil { ProgressView().controlSize(.small) }
-                        Text("Season \(here + 1)")
-                        Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
-                    }
-                    .modifier(BarButton())
-                }
-                .accessibilityLabel("Season \(here + 1)")
-                .accessibilityIdentifier("detail.seasons")
-            }
+            if isWide, seasons.count > 1, seasons.contains(where: { $0.malID == currentMALID }) { seasonMenu }
             if showsEpisodes, isWide, episodes.count > 1 {
                 Button { newestFirst.toggle() } label: {
                     Label(newestFirst ? "Newest First" : "Oldest First", systemImage: "arrow.up.arrow.down").modifier(BarButton())
                 }
             }
-            if showsEpisodes, let index = primaryIndex {
-                Menu {
-                    Button("Download Episode \(episodes[index].number)") { download(episodes[index...].prefix(1)) }
-                    if episodes.count - index > 1 { Button("Download Next \(min(episodes.count - index, 5))") { download(episodes[index...].prefix(5)) } }
-                    if episodes.count > 5, episodes.count <= 60 { Button("Download All \(episodes.count)") { download(episodes[...]) } }
-                } label: {
-                    Image(systemName: "arrow.down.to.line").modifier(BarButton())
-                }
-                .accessibilityLabel("Download")
-                .accessibilityIdentifier("detail.download")
-            }
+            if showsEpisodes { downloadMenu }
         }
         .buttonStyle(PressedStyle())
         .foregroundStyle(.primary)
+    }
+
+    /// "Season 2 ⌄": the others, a tap away.
+    @ViewBuilder
+    private var seasonMenu: some View {
+        if let here = seasons.firstIndex(where: { $0.malID == currentMALID }) {
+            Menu {
+                ForEach(Array(seasons.enumerated()), id: \.element.id) { index, season in
+                    Button { openSeason(season) } label: {
+                        if index == here { Label("Season \(index + 1)", systemImage: "checkmark") } else { Text("Season \(index + 1)") }
+                        if let year = season.year { Text(String(year)) }
+                    }
+                    .disabled(index == here)
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    if opening != nil { ProgressView().controlSize(.small) }
+                    Text("Season \(here + 1)")
+                    Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
+                }
+                .modifier(BarButton(isHeading: shape.isSpread))
+            }
+            .accessibilityLabel("Season \(here + 1)")
+            .accessibilityIdentifier("detail.seasons")
+        }
+    }
+
+    @ViewBuilder
+    private var downloadMenu: some View {
+        if let index = primaryIndex {
+            Menu {
+                Button("Download Episode \(episodes[index].number)") { download(episodes[index...].prefix(1)) }
+                if episodes.count - index > 1 { Button("Download Next \(min(episodes.count - index, 5))") { download(episodes[index...].prefix(5)) } }
+                if episodes.count > 5, episodes.count <= 60 { Button("Download All \(episodes.count)") { download(episodes[...]) } }
+            } label: {
+                Image(systemName: "arrow.down.to.line").modifier(BarButton())
+            }
+            .accessibilityLabel("Download")
+            .accessibilityIdentifier("detail.download")
+        }
     }
 
     private func download(_ picked: ArraySlice<Episode>) {
@@ -655,14 +765,16 @@ struct ShowPage: View {
     private var toolbarContent: some ToolbarContent {
         // the title once the page's own has scrolled away: not twice, nor over the art, where it
         // can't be read
-        #if os(iOS) // (a Mac's bar has it already)
-        ToolbarItem(placement: .principal) {
-            Text(anime.title)
-                .font(.headline)
-                .lineLimit(1)
-                .opacity(showsBarTitle ? 1 : 0)
-                .animation(.easeInOut(duration: 0.2), value: showsBarTitle)
-                .accessibilityHidden(!showsBarTitle)
+        #if os(iOS) // (a Mac's bar has it already, and with the buttons down the side there's none)
+        if !shape.hasSideBar {
+            ToolbarItem(placement: .principal) {
+                Text(anime.title)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .opacity(showsBarTitle ? 1 : 0)
+                    .animation(.easeInOut(duration: 0.2), value: showsBarTitle)
+                    .accessibilityHidden(!showsBarTitle)
+            }
         }
         #endif
 
@@ -754,9 +866,12 @@ struct ShowPage: View {
 
 /// In a bar: words or a symbol on a quiet capsule.
 struct BarButton: ViewModifier {
+    /// It stands for the heading too.
+    var isHeading = false
+
     func body(content: Content) -> some View {
         content
-            .font(.subheadline.weight(.semibold))
+            .font(isHeading ? .headline : .subheadline.weight(.semibold))
             .lineLimit(1)
             .fixedSize()
             .padding(.horizontal, 13)

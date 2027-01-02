@@ -21,97 +21,125 @@ struct SettingsView: View {
         return "\(short) (\(build))"
     }
 
+    /// Room for two columns: unfolded, every setting's on the screen at once.
+    @State private var isWide = false
+
     var body: some View {
         NavigationStack {
-            Form {
-                Section("Playback") {
-                    Picker(selection: $defaultMode) {
-                        ForEach(AudioMode.allCases) { Text($0.label).tag($0) }
-                    } label: { SettingLabel(title: "Audio", symbol: "waveform", color: .pink) }
-                    Picker(selection: $preferredQuality) {
-                        ForEach(QualityOption.allCases) { Text($0.label).tag($0.rawValue) }
-                    } label: { SettingLabel(title: "Quality", symbol: "sparkles.tv", color: .indigo) }
-                    Toggle(isOn: $autoplayNext) { SettingLabel(title: "Autoplay Next Episode", symbol: "forward.end.fill", color: .blue) }
-                }
-
-                Section {
-                    Toggle(isOn: $showSkipButtons) { SettingLabel(title: "Show Skip Buttons", symbol: "forward.fill", color: .orange) }
-                    Toggle(isOn: $autoSkipIntros) { SettingLabel(title: "Skip Automatically", symbol: "bolt.fill", color: .yellow) }
-                } header: {
-                    Text("Openings & Endings")
-                } footer: {
-                    Text("Timestamps come from the AniSkip community database and aren’t available for every show.")
-                }
-
-                Section("Subtitles") {
-                    Toggle(isOn: $subtitlesEnabled) { SettingLabel(title: "Show Subtitles", symbol: "captions.bubble.fill", color: .teal) }
-                    VStack(alignment: .leading) {
-                        SettingLabel(title: "Size", symbol: "textformat.size", color: .gray)
-                        Slider(value: $subtitleScale, in: 0.7...1.6, step: 0.1) {
-                            Text("Subtitle Size")
-                        } minimumValueLabel: {
-                            Image(systemName: "textformat.size.smaller")
-                        } maximumValueLabel: {
-                            Image(systemName: "textformat.size.larger")
-                        }
+            Group {
+                if isWide {
+                    HStack(spacing: 0) {
+                        Form { watching }.contentMargins(.trailing, 10, for: .scrollContent)
+                        Form { sources }.contentMargins(.leading, 10, for: .scrollContent)
                     }
-                    .disabled(!subtitlesEnabled)
-                    SubtitleText(text: "The quick brown fox jumps over the lazy dog.", scale: subtitleScale)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .background(.black, in: .rect(cornerRadius: 10))
-                }
-
-                Section {
-                    Picker(selection: $preferredSource) {
-                        ForEach(Source.allCases) { Text($0.name).tag($0) }
-                    } label: { SettingLabel(title: "Preferred Source", symbol: "antenna.radiowaves.left.and.right", color: .green) }
-                    NavigationLink { SourcesConnectionView() } label: { SettingLabel(title: "Sites & Verification", symbol: "checkmark.shield.fill", color: .blue) }
-                } header: {
-                    Text("Sources")
-                } footer: {
-                    Text("Search lists each show once across every source. Episodes and playback come from the preferred source, and the others take over when it doesn’t answer or doesn’t have the show.")
-                }
-
-                Section {
-                    Toggle(isOn: $seriesCovers) { SettingLabel(title: "Series Covers", symbol: "photo.stack.fill", color: .purple) }
-                } header: {
-                    Text("Appearance")
-                } footer: {
-                    Text("Shows are listed with their series’ poster from TheTVDB, the same for every season. Turn this off for each listing’s own poster from the site. A show’s page always shows its season’s own.")
-                }
-
-                Section {
-                    LabeledContent { Text(ByteCountFormatter.string(fromByteCount: downloads.totalBytes, countStyle: .file)) } label: { SettingLabel(title: "Storage Used", symbol: "internaldrive.fill", color: .gray) }
-                    Button("Remove All Downloads", systemImage: "trash", role: .destructive) {
-                        confirmRemoveDownloads = true
+                    .background(Color(.systemGroupedBackground))
+                } else {
+                    Form {
+                        watching
+                        sources
                     }
-                    .tint(.red) // its icon too
-                    .disabled(downloads.items.isEmpty)
-                } header: {
-                    Text("Downloads")
-                } footer: {
-                    Text("Downloads use the Quality setting above, carry on in the background, and keep their subtitles and skip times for watching offline.")
-                }
-                .confirmationDialog("Remove all downloads?", isPresented: $confirmRemoveDownloads, titleVisibility: .visible) {
-                    Button("Remove All Downloads", role: .destructive) { downloads.removeAll() }
-                }
-
-                Section {
-                    LabeledContent { Text(version) } label: { SettingLabel(title: "Version", symbol: "info.circle.fill", color: .gray) }
-                } header: {
-                    Text("About")
-                } footer: {
-                    Text("SciRoo is a native port of the ani-cli scrapers. It hosts no content; it only plays what the source sites serve.")
                 }
             }
+            .listSectionSpacing(.compact)
+            .contentMargins(.top, 8, for: .scrollContent)
             .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 // a sheet over whichever tab it was opened from
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }
+        }
+        .onGeometryChange(for: Bool.self) { $0.size.width > 600 } action: { isWide = $0 } // (iPhone Duo's open screen: each column as wide as all of it closed)
+    }
+
+    /// Playing: sound and picture, openings, subtitles.
+    @ViewBuilder
+    private var watching: some View {
+        Section("Playback") {
+            Picker(selection: $defaultMode) {
+                ForEach(AudioMode.allCases) { Text($0.label).tag($0) }
+            } label: { SettingLabel(title: "Audio", symbol: "waveform", color: .pink) }
+            Picker(selection: $preferredQuality) {
+                ForEach(QualityOption.allCases) { Text($0.label).tag($0.rawValue) }
+            } label: { SettingLabel(title: "Quality", symbol: "sparkles.tv", color: .indigo) }
+            Toggle(isOn: $autoplayNext) { SettingLabel(title: "Autoplay Next", symbol: "forward.end.fill", color: .blue) }
+        }
+
+        Section {
+            Toggle(isOn: $showSkipButtons) { SettingLabel(title: "Show Skip Buttons", symbol: "forward.fill", color: .orange) }
+            Toggle(isOn: $autoSkipIntros) { SettingLabel(title: "Skip Automatically", symbol: "bolt.fill", color: .yellow) }
+        } header: {
+            Text("Openings & Endings")
+        } footer: {
+            Text("Timestamps come from the AniSkip community database and aren’t available for every show.")
+        }
+
+        Section("Subtitles") {
+            Toggle(isOn: $subtitlesEnabled) { SettingLabel(title: "Show Subtitles", symbol: "captions.bubble.fill", color: .teal) }
+            VStack(alignment: .leading) {
+                SettingLabel(title: "Size", symbol: "textformat.size", color: .gray)
+                Slider(value: $subtitleScale, in: 0.7...1.6, step: 0.1) {
+                    Text("Subtitle Size")
+                } minimumValueLabel: {
+                    Image(systemName: "textformat.size.smaller")
+                } maximumValueLabel: {
+                    Image(systemName: "textformat.size.larger")
+                }
+            }
+            .disabled(!subtitlesEnabled)
+            SubtitleText(text: "The quick brown fox jumps over the lazy dog.", scale: subtitleScale)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(.black, in: .rect(cornerRadius: 10))
+        }
+    }
+
+    /// Where it comes from and where it's kept.
+    @ViewBuilder
+    private var sources: some View {
+        Section {
+            Picker(selection: $preferredSource) {
+                ForEach(Source.allCases) { Text($0.name).tag($0) }
+            } label: { SettingLabel(title: "Preferred", symbol: "antenna.radiowaves.left.and.right", color: .green) }
+            NavigationLink { SourcesConnectionView() } label: { SettingLabel(title: "Sites & Verification", symbol: "checkmark.shield.fill", color: .blue) }
+        } header: {
+            Text("Sources")
+        } footer: {
+            Text("Search lists each show once across every source. Episodes and playback come from the preferred source, and the others take over when it doesn’t answer or doesn’t have the show.")
+        }
+
+        Section {
+            Toggle(isOn: $seriesCovers) { SettingLabel(title: "Series Covers", symbol: "photo.stack.fill", color: .purple) }
+        } header: {
+            Text("Appearance")
+        } footer: {
+            Text("Shows are listed with their series’ poster from TheTVDB, the same for every season. Turn this off for each listing’s own poster from the site. A show’s page always shows its season’s own.")
+        }
+
+        Section {
+            LabeledContent { Text(ByteCountFormatter.string(fromByteCount: downloads.totalBytes, countStyle: .file)) } label: { SettingLabel(title: "Storage Used", symbol: "internaldrive.fill", color: .gray) }
+            Button("Remove All Downloads", systemImage: "trash", role: .destructive) {
+                confirmRemoveDownloads = true
+            }
+            .tint(.red) // its icon too
+            .disabled(downloads.items.isEmpty)
+        } header: {
+            Text("Downloads")
+        } footer: {
+            Text("Downloads use the Quality setting above, carry on in the background, and keep their subtitles and skip times for watching offline.")
+        }
+        .confirmationDialog("Remove all downloads?", isPresented: $confirmRemoveDownloads, titleVisibility: .visible) {
+            Button("Remove All Downloads", role: .destructive) { downloads.removeAll() }
+        }
+
+        Section {
+            LabeledContent { Text(version) } label: { SettingLabel(title: "Version", symbol: "info.circle.fill", color: .gray) }
+        } header: {
+            Text("About")
+        } footer: {
+            Text("SciRoo is a native port of the ani-cli scrapers. It hosts no content; it only plays what the source sites serve.")
         }
     }
 }

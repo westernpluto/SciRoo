@@ -117,9 +117,7 @@ extension View {
 
 private struct PlayerHost: ViewModifier {
     @State private var presenter = PlayerPresenter()
-    #if os(macOS)
     @State private var quickPlay = QuickPlay()
-    #endif
     @Environment(HistoryStore.self) private var history
 
     func body(content: Content) -> some View {
@@ -136,20 +134,30 @@ private struct PlayerHost: ViewModifier {
                 }
             }
             .animation(.easeInOut(duration: 0.22), value: presenter.request == nil)
-            .alert("Can’t Play This Yet", isPresented: Binding(get: { quickPlay.problem != nil }, set: { if !$0 { quickPlay.problem = nil } })) {
-                Button("OK") {}
-            } message: {
-                Text(quickPlay.problem ?? "")
-            }
+            .modifier(Problem(quickPlay: quickPlay))
             .environment(quickPlay)
             .environment(presenter)
         #else
         content
+            .modifier(Problem(quickPlay: quickPlay))
+            .environment(quickPlay)
             .environment(presenter)
             .fullScreenCover(item: $presenter.request) { request in
                 PlayerScreen(request: request, history: history)
             }
         #endif
+    }
+
+    private struct Problem: ViewModifier {
+        @Bindable var quickPlay: QuickPlay
+
+        func body(content: Content) -> some View {
+            content.alert("Can’t Play This Yet", isPresented: Binding(get: { quickPlay.problem != nil }, set: { if !$0 { quickPlay.problem = nil } })) {
+                Button("OK") {}
+            } message: {
+                Text(quickPlay.problem ?? "")
+            }
+        }
     }
 }
 
@@ -164,7 +172,7 @@ struct PlayerArrangement: View {
         ArrangementView {
             WholePane { PlayerControlsView(model: model, close: close) }
         } secondary: {
-            WholePane { VideoStageView(model: model) }
+            WholePane { VideoStageView(model: model, close: close) }
         }
         .arrangementViewStyle(.overlay)
         .modifier(ClockHides(model: model))
@@ -217,6 +225,8 @@ struct PlayerArrangement: View {
 /// The secondary view: the picture, with what goes on it under the controls.
 struct VideoStageView: View {
     let model: PlayerModel
+    /// Closes the player (a Mac's has a button elsewhere).
+    var close: () -> Void = {}
 
     /// What the player is doing, for VoiceOver (and the UI tests).
     private var status: String {
@@ -247,6 +257,11 @@ struct VideoStageView: View {
         .gesture(MagnifyGesture().onEnded { value in
             withAnimation(.smooth) { model.videoFill = value.magnification > 1 }
         })
+        #if os(iOS)
+        // folded, this half is the picture's: what goes with it is over all that and not in it (touches of
+        // what's in it end where the system's edges begin, and its top buttons are past that)
+        .overlay { if !model.controlsOverlaid { StageControls(model: model, close: close) } }
+        #endif
     }
 }
 
@@ -283,7 +298,7 @@ private struct PictureShade: View {
     let model: PlayerModel
 
     var body: some View {
-        let isShown = model.isFailed || (model.controlsOverlaid && model.controlsVisible && !model.isLocked)
+        let isShown = model.isFailed || model.controlsCoverPicture
         ZStack {
             #if os(macOS)
             // (only where the title is: the controls have a ground of their own)
@@ -311,7 +326,7 @@ private struct WaitingSpinner: View {
         #if os(macOS)
         let isWaiting = model.isBuffering || model.phase == .loading
         #else
-        let isWaiting = (model.isBuffering || model.phase == .loading) && !(model.controlsOverlaid && model.controlsVisible && !model.isLocked)
+        let isWaiting = (model.isBuffering || model.phase == .loading) && !model.controlsCoverPicture && !model.showsStanding
         #endif
         Color.clear
             .frame(width: 60, height: 60)
@@ -336,7 +351,7 @@ private struct PlayerSubtitles: View {
         var bottom: CGFloat = 0
     }
 
-    private var isCovered: Bool { model.controlsOverlaid && model.controlsVisible && !model.isLocked }
+    private var isCovered: Bool { model.controlsCoverPicture }
 
     /// How far up the picture's own bottom is covered by the controls.
     private var lift: CGFloat {

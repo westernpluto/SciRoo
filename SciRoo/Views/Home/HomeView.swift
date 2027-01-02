@@ -3,19 +3,38 @@ import SwiftUI
 
 /// The home page: the spotlight, what you were watching, then a few lists from AniList (what's
 /// trending, this season, the Top 10 airing, what's coming) and the genres, each list a
-/// different shape so the page reads at a glance. One column that uses the width it gets:
-/// folded, a phone-sized feed; unfolded, a wider spotlight with its synopsis and bigger posters.
+/// different shape so the page reads at a glance. However the phone's folded or turned, the
+/// spotlight and the first row fill the screen exactly, and rows hold whole cards.
 struct HomeView: View {
     @Environment(BrowseStore.self) private var store
     @Environment(HistoryStore.self) private var history
-    @Environment(\.isWideLayout) private var isWide
-    @State private var viewport = CGSize.zero
+    @Environment(\.screenShape) private var shape
+    @State private var page = Page()
 
-    private var posterWidth: CGFloat { isWide ? 150 : 118 }
+    /// The page as it lies between the system's edges, and how much those keep above and below.
+    nonisolated private struct Page: Equatable, Sendable {
+        var size = CGSize(width: 382, height: 620)
+        var top: CGFloat = 24
+        var bottom: CGFloat = 34
 
-    /// About half the screen, so what's below it shows.
+        init() {}
+        init(_ proxy: GeometryProxy) {
+            size = proxy.settledSize
+            top = proxy.settledSafeArea.top
+            bottom = proxy.settledSafeArea.bottom
+        }
+    }
+
+    private static let gap: CGFloat = 28
+    private var posterWidth: CGFloat { RowFit.width(in: page.size.width, ideal: shape.isWide ? 126 : 104, least: 3) }
+    private var resumeWidth: CGFloat { RowFit.width(in: page.size.width, ideal: shape.isWide ? 270 : 166) }
+
+    /// All of the screen the first row under it doesn't need (from the very top, behind the clock).
     private var heroHeight: CGFloat {
-        viewport.height > 0 ? min(max(viewport.height * 0.5, 240), 460) : 320
+        let screen = page.size.height + page.top + page.bottom
+        let row = history.recent.isEmpty ? posterWidth * 1.5 + 40 : resumeWidth * 9 / 16 + 44
+        // (the row after that one starts just out of sight: nothing's cut off at the foot)
+        return min(max(screen - max(page.bottom - 10, 24) - Self.gap - 36 - row, screen * 0.44), screen * 0.67).rounded()
     }
 
     /// The hero's own height of the way down: the bar says where you are again.
@@ -24,9 +43,9 @@ struct HomeView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 36) {
+            LazyVStack(alignment: .leading, spacing: Self.gap) {
                 if let home = store.home, !home.spotlight.isEmpty {
-                    HomeHero(items: spotlight(home.spotlight), height: heroHeight)
+                    HomeHero(items: spotlight(home.spotlight), height: heroHeight, top: page.top)
                 }
                 if !history.recent.isEmpty {
                     continueWatching
@@ -36,18 +55,20 @@ struct HomeView: View {
             .padding(.top, hasHero ? 0 : 8)
             .padding(.bottom, 24)
         }
+        .scrollEdgeEffectHidden(!isPastHero, for: .top)
         .onScrollGeometryChange(for: Bool.self) { [height = heroHeight] in $0.contentOffset.y + $0.contentInsets.top > height * 0.7 } action: { isPastHero = $1 }
-        .onGeometryChange(for: CGSize.self) { $0.settledSize } action: { viewport = $0 }
+        .onGeometryChange(for: Page.self) { Page($0) } action: { page = $0 }
         .accessibilityIdentifier("home.feed")
         .accessibilityValue(LaunchClock.status(feedShown: store.home != nil, reporting: UITesting.isActive))
-        .navigationTitle("Home")
-        .navigationBarTitleDisplayMode(.inline)
+        .pageTitle("Home")
         .toolbar {
             // not over the art
-            ToolbarItem(placement: .principal) {
-                Text("Home").font(.headline)
-                    .opacity(isPastHero || !hasHero ? 1 : 0)
-                    .animation(.easeInOut(duration: 0.2), value: isPastHero)
+            if !shape.hasSideBar {
+                ToolbarItem(placement: .principal) {
+                    Text("Home").font(.headline)
+                        .opacity(isPastHero || !hasHero ? 1 : 0)
+                        .animation(.easeInOut(duration: 0.2), value: isPastHero)
+                }
             }
         }
         .task { await store.loadHome() }
@@ -117,7 +138,7 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 12) {
             SectionTitle(title: section.title, destination: section.category.map(BrowseRoute.category))
             ScrollView(.horizontal) {
-                LazyHStack(alignment: .top, spacing: 14) {
+                LazyHStack(alignment: .top, spacing: RowFit.gap) {
                     ForEach(folded(section.items)) { item in
                         NavigationLink(value: BrowseRoute.anime(item.anime)) {
                             PosterCard(anime: item.anime, title: item.seriesTitle ?? item.anime.title, caption: nil, width: posterWidth)
@@ -138,10 +159,10 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 12) {
             SectionTitle(title: "Continue Watching")
             ScrollView(.horizontal) {
-                LazyHStack(alignment: .top, spacing: 14) {
+                LazyHStack(alignment: .top, spacing: RowFit.gap) {
                     ForEach(continuing.prefix(12)) { entry in
                         NavigationLink(value: BrowseRoute.anime(entry.anime)) {
-                            ResumeCard(entry: entry, width: isWide ? 264 : 232)
+                            ResumeCard(entry: entry, width: resumeWidth)
                         }
                         .buttonStyle(PressedStyle())
                         .contextMenu {
@@ -192,10 +213,10 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 12) {
             SectionTitle(title: "Genres", destination: .genres)
             ScrollView(.horizontal) {
-                LazyHStack(spacing: 12) {
+                LazyHStack(spacing: RowFit.gap) {
                     ForEach(store.genres) { genre in
                         NavigationLink(value: BrowseRoute.category(genre)) {
-                            CategoryTile(category: genre, art: store.art[genre.path], height: 84).frame(width: 168)
+                            CategoryTile(category: genre, art: store.art[genre.path], height: 76).frame(width: RowFit.width(in: page.size.width, ideal: 158))
                         }
                         .buttonStyle(PressedStyle())
                     }
@@ -236,53 +257,6 @@ private struct RankedCard: View {
         .accessibilityValue("Number \(rank)")
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("poster")
-    }
-}
-
-/// Lays children out left to right, wrapping to new lines.
-struct FlowLayout: Layout {
-    var spacing: CGFloat = 8
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let rows = arrange(subviews, width: proposal.width ?? .infinity)
-        let width = rows.map(\.width).max() ?? 0
-        let height = rows.map(\.height).reduce(0, +) + spacing * CGFloat(max(rows.count - 1, 0))
-        return CGSize(width: proposal.width ?? width, height: height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var y = bounds.minY
-        for row in arrange(subviews, width: bounds.width) {
-            var x = bounds.minX
-            for index in row.indices {
-                let size = subviews[index].sizeThatFits(.unspecified)
-                subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-                x += size.width + spacing
-            }
-            y += row.height + spacing
-        }
-    }
-
-    private struct Row {
-        var indices: [Int] = []
-        var width: CGFloat = 0
-        var height: CGFloat = 0
-    }
-
-    private func arrange(_ subviews: Subviews, width: CGFloat) -> [Row] {
-        var rows: [Row] = [Row()]
-        for index in subviews.indices {
-            let size = subviews[index].sizeThatFits(.unspecified)
-            if !rows[rows.count - 1].indices.isEmpty, rows[rows.count - 1].width + spacing + size.width > width {
-                rows.append(Row())
-            }
-            var row = rows[rows.count - 1]
-            row.width += (row.indices.isEmpty ? 0 : spacing) + size.width
-            row.height = max(row.height, size.height)
-            row.indices.append(index)
-            rows[rows.count - 1] = row
-        }
-        return rows.filter { !$0.indices.isEmpty }
     }
 }
 #endif

@@ -13,32 +13,56 @@ struct EpisodesLayoutTests {
         var testDescription: String { name }
     }
 
-    nonisolated static let screens = [
-        Screen(name: "Duo, folded", size: CGSize(width: 466, height: 678), safe: EdgeInsets(top: 82, leading: 0, bottom: 34, trailing: 0),
-               bar: EdgeInsets(top: 24, leading: 24, bottom: 0, trailing: 84)),
+    nonisolated static let wide = [
         Screen(name: "Duo, open", size: CGSize(width: 951, height: 669), safe: EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 0)),
-        Screen(name: "Duo, open and turned", size: CGSize(width: 669, height: 951), safe: EdgeInsets(top: 24, leading: 0, bottom: 20, trailing: 0)),
-        Screen(name: "iPhone", size: CGSize(width: 402, height: 874), safe: EdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0),
-               bar: EdgeInsets(top: 62, leading: 24, bottom: 0, trailing: 24)),
+        Screen(name: "Duo, folded and turned", size: CGSize(width: 678, height: 466), safe: EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 0)),
         Screen(name: "iPhone, turned", size: CGSize(width: 874, height: 402), safe: EdgeInsets(top: 0, leading: 62, bottom: 20, trailing: 62)),
     ]
+    nonisolated static let tall = [
+        Screen(name: "Duo, folded", size: CGSize(width: 466, height: 678), bar: EdgeInsets(top: 24, leading: 24, bottom: 0, trailing: 84)),
+        Screen(name: "Duo, open and turned", size: CGSize(width: 669, height: 951)),
+        Screen(name: "Duo, the page left of the hinge", size: CGSize(width: 455.5, height: 669)),
+        Screen(name: "iPhone", size: CGSize(width: 402, height: 874), bar: EdgeInsets(top: 62, leading: 24, bottom: 0, trailing: 24)),
+    ]
+    nonisolated static let videos = [CGSize(width: 1920, height: 1080), CGSize(width: 640, height: 480), .zero]
 
-    @Test(arguments: screens, [CGSize(width: 1920, height: 1080), CGSize(width: 640, height: 480), .zero])
+    @Test(arguments: wide, videos)
     func nothingIsOverAnything(_ screen: Screen, video: CGSize) {
         let layout = EpisodesLayout.make(screen: screen.size, safe: screen.safe, bar: screen.bar, video: video)
         let whole = CGRect(origin: .zero, size: screen.size).insetBy(dx: -0.5, dy: -0.5)
+        #expect(StandingLayout.make(screen: screen.size, bar: screen.bar, video: video) == nil) // (the controls go over the picture)
         #expect(whole.contains(layout.picture) && whole.contains(layout.header) && whole.contains(layout.list))
         #expect(!layout.picture.insetBy(dx: 0.5, dy: 0.5).intersects(layout.list))
         #expect(!layout.picture.insetBy(dx: 0.5, dy: 0.5).intersects(layout.header))
         #expect(!layout.list.insetBy(dx: 0.5, dy: 0.5).intersects(layout.header))
-        #expect(layout.isBeside == (screen.size.width > screen.size.height))
         // clear of the camera, wherever it is
-        #expect(layout.header.minY >= screen.bar.top && layout.list.maxX <= screen.size.width - (layout.isBeside ? screen.safe.trailing : 0))
+        #expect(layout.header.minY >= screen.bar.top && layout.list.maxX <= screen.size.width - screen.safe.trailing)
         // room for the picture's shape, for a title, and for three episodes at the least
         let shape = video == .zero ? 16.0 / 9 : video.width / video.height
         #expect(abs(layout.picture.width / layout.picture.height - shape) < 0.01)
         #expect(layout.header.width >= 230)
         #expect(layout.list.height >= 270)
+    }
+
+    /// A tall screen: the picture as large as it goes under the buttons along the top, and all the
+    /// rest of the screen for everything else.
+    @Test(arguments: tall, videos)
+    func nothingIsOverThePicture(_ screen: Screen, video: CGSize) throws {
+        let layout = try #require(StandingLayout.make(screen: screen.size, bar: screen.bar, video: video))
+        let shape = video == .zero ? 16.0 / 9 : video.width / video.height
+        #expect(abs(layout.picture.width / layout.picture.height - shape) < 0.01)
+        #expect(layout.picture.minY >= screen.bar.top + 44 && abs(layout.picture.midX - screen.size.width / 2) < 0.1)
+        if shape > 1.5 { #expect(layout.picture.width == screen.size.width) }
+        #expect(layout.panel.minY == layout.picture.maxY && layout.panel.maxY == screen.size.height)
+        // the title, the time line, the buttons and a row of episodes at the least
+        #expect(layout.panel.height >= (layout.isLow ? 327.9 : 400))
+    }
+
+    /// A view that's been offered no room isn't a tall screen: taken for one, the half of the screen with
+    /// the picture (iPhone Duo as a laptop) put its controls in and out again for ever.
+    @Test func aSliverIsNoScreen() {
+        #expect(StandingLayout.make(screen: CGSize(width: 48, height: 455), bar: EdgeInsets(), video: .zero) == nil)
+        #expect(StandingLayout.make(screen: .zero, bar: EdgeInsets(), video: .zero) == nil)
     }
 
     /// A turned iPhone's sides measure 62 one time and a hair less the next: the same, once kept

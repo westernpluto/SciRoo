@@ -5,10 +5,9 @@ nonisolated enum AppTab: String, Hashable, Sendable {
     case home, browse, schedule, history, search
 }
 
-/// One navigation stack per tab, and layouts that use the width they get rather than splitting
-/// it: folded, a phone-sized column; unfolded, the same screens with room to breathe (bigger
-/// art, more columns). The system moves the tab and navigation bars to the side on the outer
-/// display, and grids keep clear of the hinge when the phone is half open.
+/// One navigation stack per tab, each told how the screen lies (see `ScreenShape`): closed, a
+/// phone-sized column; open, two pages facing each other at the hinge; open and upright, one wide
+/// column. The system has the tab and navigation bars down the side but for the last.
 struct RootView: View {
     @SceneStorage("selectedTab") private var selectedTab: AppTab = .home
 
@@ -44,7 +43,7 @@ struct RootView: View {
                 .modifier(SettingsButton())
                 .browseDestinations()
         }
-        .measuresWideLayout()
+        .measuresScreen()
     }
 }
 

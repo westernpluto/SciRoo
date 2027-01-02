@@ -115,7 +115,7 @@ struct LayoutSnapshotTests {
 
         func screen<Content: View>(_ content: Content) -> AnyView {
             AnyView(NavigationStack { content.browseDestinations() }
-                .measuresWideLayout()
+                .measuresScreen()
                 .environment(history)
                 .environment(browse)
                 .environment(downloads))

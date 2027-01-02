@@ -1,51 +1,49 @@
 import SwiftUI
 
-/// Where the hinge is, read from the iPhone Duo reserved-region API.
-/// Coordinates are in the scroll view's *content* space (leading safe-area inset removed),
-/// so they line up with the grid's own padding.
+/// The room a page has, and where the hinge crosses it, read from the iPhone Duo reserved-region API.
 nonisolated struct FoldGeometry: Equatable, Sendable {
+    /// Between the system's edges, as a page is laid out. (A view's size leaves those out already:
+    /// taken off once more, iPhone Duo's closed screen came out 84 points narrower than it is.)
     var contentWidth: CGFloat = 0
     /// Of what shows of the view at once.
     var height: CGFloat = 0
-    /// The device has a division region (active or not): prefer an even column count so the
-    /// grid splits cleanly whenever the display folds.
-    var deviceHasFold = false
     /// An active fold running top-to-bottom (book pose) that crosses this view.
     var foldMinX: CGFloat?
     var foldMaxX: CGFloat?
 
     static func read(_ proxy: GeometryProxy) -> FoldGeometry {
-        let leading = proxy.settledSafeArea.leading
-        let width = max(proxy.settledSize.width - leading - proxy.settledSafeArea.trailing, 0).settled
-        let divisions = proxy.reservedRegions(kind: .division, options: .includeInactive)
-        var geometry = FoldGeometry(contentWidth: width, height: proxy.settledSize.height, deviceHasFold: !divisions.isEmpty)
+        let size = proxy.settledSize
+        var geometry = FoldGeometry(contentWidth: size.width, height: size.height)
+        #if os(iOS)
         // A horizontal fold (laptop pose) is left alone: continuous scrolling content
         // shouldn't displace, per the iPhone Duo HIG.
-        if let fold = divisions.first(where: { $0.isActive && $0.frame.height > $0.frame.width }) {
-            let minX = (fold.frame.minX - leading).settled
-            let maxX = (fold.frame.maxX - leading).settled
-            if minX > 0, maxX < width {
-                geometry.foldMinX = minX
-                geometry.foldMaxX = maxX
-            }
+        if let fold = proxy.reservedRegions(kind: .division).first(where: { $0.isActive && $0.frame.height > $0.frame.width })?.frame,
+           fold.minX > 0, fold.maxX < size.width {
+            geometry.foldMinX = fold.minX.settled
+            geometry.foldMaxX = fold.maxX.settled
         }
+        #endif
         return geometry
     }
 }
 
 /// Grid columns that never put a cell across the fold of iPhone Duo. Scrolling containers don't
 /// split around a division by themselves, so in book pose the grid becomes two halves, each
-/// filled from its own edge, with the hinge in the gutter; otherwise the column count stays even on a device with a fold.
-struct FoldGridLayout {
+/// filled from its own edge, with the hinge in the gutter. As many columns as there's room for
+/// otherwise, so the same number (and nearly the same size) either way: folding the phone doesn't
+/// send cards to other rows.
+nonisolated struct FoldGridLayout {
     var columns: [GridItem]
     var leadingInset: CGFloat
     var trailingInset: CGFloat
     /// Width of the leading half in book pose, for headers that should stay on one side.
     var headerWidth: CGFloat?
 
+    /// `minCellWidth`: cells are this wide or more; beside the hinge a little less will do, when that
+    /// fills both halves.
     static func make(for geometry: FoldGeometry, minCellWidth: CGFloat, spacing: CGFloat,
-                     margin: CGFloat = 16, foldGap: CGFloat = 2, maxColumns: Int = 12) -> FoldGridLayout {
-        let width = geometry.contentWidth > 0 ? geometry.contentWidth : 390
+                     margin: CGFloat = 16, foldGap: CGFloat = 0, maxColumns: Int = 12) -> FoldGridLayout {
+        let width = geometry.contentWidth > 0 ? geometry.contentWidth : 382
 
         if let minX = geometry.foldMinX, let maxX = geometry.foldMaxX {
             let leftWidth = minX - margin - foldGap
@@ -54,8 +52,9 @@ struct FoldGridLayout {
                 // Each half filled from its own leading edge, with as many cells as it has room
                 // for (a bar down one side leaves that half narrower), all the same size, and
                 // the hinge between them.
+                let least = minCellWidth * 0.9
                 func cell(_ side: CGFloat, _ count: Int) -> CGFloat { (side - spacing * CGFloat(count - 1)) / CGFloat(count) }
-                func most(_ side: CGFloat) -> Int { max(1, Int((side + spacing) / (minCellWidth + spacing))) }
+                func most(_ side: CGFloat) -> Int { max(1, Int((side + spacing) / (least + spacing))) }
                 // (of the ways to divide them, the one that leaves the least empty)
                 let ways = (1...most(leftWidth)).flatMap { left in (1...most(rightWidth)).map { right in (left: left, right: right) } }
                     .filter { $0.left + $0.right <= max(maxColumns, 2) }
@@ -77,11 +76,15 @@ struct FoldGridLayout {
             }
         }
 
-        var count = max(2, Int((width - 2 * margin + spacing) / (minCellWidth + spacing)))
-        if geometry.deviceHasFold && !count.isMultiple(of: 2) { count -= 1 }
-        count = min(max(count, 2), maxColumns)
+        let count = min(max(Int((width - 2 * margin + spacing) / (minCellWidth + spacing)), 2), maxColumns)
         return FoldGridLayout(columns: Array(repeating: GridItem(.flexible(), spacing: spacing, alignment: .top), count: count),
                               leadingInset: margin, trailingInset: margin, headerWidth: nil)
+    }
+
+    /// Posters: three across iPhone Duo's outer display, seven open, five turned upright; fewer, and
+    /// larger, for very large text.
+    static func posters(for geometry: FoldGeometry, text: DynamicTypeSize = .large) -> FoldGridLayout {
+        make(for: geometry, minCellWidth: text.isAccessibilitySize ? 150 : 104, spacing: RowFit.gap, margin: RowFit.margin, maxColumns: 8)
     }
 }
 
@@ -112,15 +115,12 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
     var onTitlePassed: (Bool) -> Void = { _ in }
     let header: Header
 
-    @Environment(HistoryStore.self) private var history
-    @Environment(DownloadStore.self) private var downloads
     @Environment(\.isWideLayout) private var isWide
     @State private var geometry = FoldGeometry()
 
     private let margin: CGFloat = 20
     private let spacing: CGFloat = 10
     private let minCellWidth: CGFloat = 68
-    private let foldGap: CGFloat = 2 // (the hinge's own region has room around it)
 
     init(anime: Anime, episodes: [Episode], placeholders: Int = 0, lastWatched: String?, mode: AudioMode = .sub, backdrop: URL? = nil,
          hero: URL? = nil, wideArt: URL? = nil, dimmed: Bool = false, onTitlePassed: @escaping (Bool) -> Void = { _ in },
@@ -166,73 +166,27 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
 
     var body: some View {
         let cards = usesCards
-        let metrics = FoldGridLayout.make(for: geometry, minCellWidth: cards ? (isWide ? 220 : 190) : minCellWidth,
-                                          spacing: cards ? 16 : spacing, margin: margin, foldGap: foldGap,
-                                          maxColumns: cards ? 5 : 12)
+        let metrics = FoldGridLayout.make(for: geometry, minCellWidth: cards ? (isWide ? 190 : 158) : minCellWidth,
+                                          spacing: cards ? 14 : spacing, margin: margin, maxColumns: cards ? 5 : 12)
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: isWide ? 20 : 14) {
                 header
                     .frame(maxWidth: metrics.headerWidth ?? .infinity, alignment: .leading)
                     .padding(.horizontal, margin)
                     .padding(.top, max(heroHeight - rise - 16 - overlap, 0))
 
-                LazyVGrid(columns: metrics.columns, alignment: .leading, spacing: cards ? 22 : spacing) {
+                LazyVGrid(columns: metrics.columns, alignment: .leading, spacing: cards ? 18 : spacing) {
                     if placeholders > 0, episodes.isEmpty {
                         ForEach(0..<placeholders, id: \.self) { _ in EpisodePlaceholder() }
                     }
                     ForEach(episodes, id: \.listID) { episode in
-                        let download = downloads.item(anime, episode, mode)
-                        Button { onPlay(episode) } label: {
+                        EpisodeButton(anime: anime, episode: episode, mode: mode, wideArt: wideArt, onPlay: onPlay) { progress, download in
                             if cards {
-                                EpisodeCard(episode: episode,
-                                            progress: history.progress(for: anime, episode: episode),
-                                            isLastWatched: episode.number == lastWatched,
+                                EpisodeCard(episode: episode, progress: progress, isLastWatched: episode.number == lastWatched,
                                             download: download, fallbackArt: wideArt, showsOverview: isWide)
                             } else {
-                                EpisodeCell(episode: episode,
-                                            progress: history.progress(for: anime, episode: episode),
-                                            isLastWatched: episode.number == lastWatched,
-                                            download: download)
+                                EpisodeCell(episode: episode, progress: progress, isLastWatched: episode.number == lastWatched, download: download)
                             }
-                        }
-                        .buttonStyle(PressedStyle())
-                        .contextMenu {
-                            Button("Play", systemImage: "play") { onPlay(episode) }
-                            switch download?.state {
-                            case nil:
-                                Button("Download", systemImage: "arrow.down.circle") {
-                                    downloads.download(episode, of: anime, mode: mode)
-                                }
-                            case .failed?:
-                                Button("Download Again", systemImage: "arrow.clockwise") {
-                                    downloads.download(episode, of: anime, mode: mode)
-                                }
-                                Button("Remove", systemImage: "trash", role: .destructive) {
-                                    if let download { downloads.remove(download.id) }
-                                }
-                            case .finished?:
-                                Button("Remove Download", systemImage: "trash", role: .destructive) {
-                                    if let download { downloads.remove(download.id) }
-                                }
-                            case .queued?, .downloading?:
-                                Button("Pause Download", systemImage: "pause.circle") {
-                                    if let download { downloads.pause(download.id) }
-                                }
-                                Button("Cancel Download", systemImage: "xmark.circle", role: .destructive) {
-                                    if let download { downloads.remove(download.id) }
-                                }
-                            case .paused?:
-                                Button("Resume Download", systemImage: "arrow.down.circle") {
-                                    if let download { downloads.resume(download.id) }
-                                }
-                                Button("Cancel Download", systemImage: "xmark.circle", role: .destructive) {
-                                    if let download { downloads.remove(download.id) }
-                                }
-                            }
-                        } preview: {
-                            // a long press: its still, title and description
-                            EpisodePreview(episode: episode, fallbackArt: wideArt,
-                                           progress: history.progress(for: anime, episode: episode))
                         }
                     }
                 }
@@ -272,6 +226,50 @@ struct FoldAwareEpisodeGrid<Header: View>: View {
         } action: { _, passed in
             onTitlePassed(passed)
         }
+    }
+}
+
+/// An episode to play, with what else can be done with it a long press away. A view of its own: a
+/// download getting on redraws its episode and no other.
+struct EpisodeButton<Label: View>: View {
+    let anime: Anime
+    let episode: Episode
+    let mode: AudioMode
+    var wideArt: URL?
+    let onPlay: (Episode) -> Void
+    @ViewBuilder let label: (EpisodeProgress?, DownloadItem?) -> Label
+    @Environment(HistoryStore.self) private var history
+    @Environment(DownloadStore.self) private var downloads
+
+    var body: some View {
+        let download = downloads.item(anime, episode, mode), progress = history.progress(for: anime, episode: episode)
+        Button { onPlay(episode) } label: { label(progress, download) }
+            .buttonStyle(PressedStyle())
+            .contextMenu {
+                Button("Play", systemImage: "play") { onPlay(episode) }
+                switch download?.state {
+                case nil:
+                    Button("Download", systemImage: "arrow.down.circle") { downloads.download(episode, of: anime, mode: mode) }
+                case .failed?:
+                    Button("Download Again", systemImage: "arrow.clockwise") { downloads.download(episode, of: anime, mode: mode) }
+                    remove("Remove", "trash", download)
+                case .finished?:
+                    remove("Remove Download", "trash", download)
+                case .queued?, .downloading?:
+                    Button("Pause Download", systemImage: "pause.circle") { if let download { downloads.pause(download.id) } }
+                    remove("Cancel Download", "xmark.circle", download)
+                case .paused?:
+                    Button("Resume Download", systemImage: "arrow.down.circle") { if let download { downloads.resume(download.id) } }
+                    remove("Cancel Download", "xmark.circle", download)
+                }
+            } preview: {
+                // a long press: its still, title and description
+                EpisodePreview(episode: episode, fallbackArt: wideArt, progress: progress)
+            }
+    }
+
+    private func remove(_ title: String, _ symbol: String, _ download: DownloadItem?) -> some View {
+        Button(title, systemImage: symbol, role: .destructive) { if let download { downloads.remove(download.id) } }
     }
 }
 

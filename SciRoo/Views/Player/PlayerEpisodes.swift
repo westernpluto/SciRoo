@@ -1,16 +1,15 @@
 import SwiftUI
 
-/// Where things go while the episodes are up: the picture smaller, still playing, and the list in
-/// the room that leaves: under it on a tall screen, beside it on a wide one. Nothing's over
-/// anything.
+/// Where things go while the episodes are up on a wide screen: the picture smaller, still playing, and
+/// the list beside it. Nothing's over anything. (A tall one has them under the picture all along, see
+/// `StandingLayout`.)
 nonisolated struct EpisodesLayout: Equatable, Sendable {
-    /// The title and the buttons: along the top of a tall screen, over the list on a wide one.
+    /// The title and the buttons, over the list.
     var header: CGRect
     var picture: CGRect
     var list: CGRect
-    /// The picture's own corners: round where it stands free, square where it meets the edges.
+    /// The picture's own corners, round where it stands free.
     var corner: CGFloat
-    var isBeside: Bool
 
     static let motion = Animation.smooth(duration: 0.42)
 
@@ -18,25 +17,16 @@ nonisolated struct EpisodesLayout: Equatable, Sendable {
     static func make(screen: CGSize, safe: EdgeInsets, bar: EdgeInsets, video: CGSize) -> EpisodesLayout {
         let shape = video.width > 0 && video.height > 0 ? video.width / video.height : 16 / 9
         let button: CGFloat = 44, margin: CGFloat = 20
-        if screen.width > screen.height * 1.1 {
-            let width = min(max(screen.width * 0.4, 330), 440), left = screen.width - width - safe.trailing
-            let top = max(safe.top + 8, bar.top)
-            let room = CGRect(x: max(safe.leading, 24), y: safe.top, width: left - max(safe.leading, 24) - 12,
-                              height: screen.height - safe.top - safe.bottom)
-            let size = fitted(shape, in: CGSize(width: room.width, height: room.height - 32))
-            return EpisodesLayout(header: CGRect(x: left + margin, y: top, width: width - margin * 2, height: button),
-                                  picture: CGRect(x: room.midX - size.width / 2, y: (screen.height - size.height) / 2,
-                                                  width: size.width, height: size.height),
-                                  list: CGRect(x: left, y: top + button + 8, width: width, height: screen.height - top - button - 8),
-                                  corner: 16, isBeside: true)
-        }
-        let header = CGRect(x: bar.leading, y: bar.top, width: screen.width - bar.leading - bar.trailing, height: button)
-        // (an old 4:3 show would leave the list too little)
-        let size = fitted(shape, in: CGSize(width: screen.width, height: screen.height * 0.42))
-        let picture = CGRect(x: (screen.width - size.width) / 2, y: header.maxY + 14, width: size.width, height: size.height)
-        return EpisodesLayout(header: header, picture: picture,
-                              list: CGRect(x: 0, y: picture.maxY, width: screen.width, height: screen.height - picture.maxY),
-                              corner: 0, isBeside: false)
+        let width = min(max(screen.width * 0.4, 330), 440), left = screen.width - width - safe.trailing
+        let top = max(safe.top + 8, bar.top)
+        let room = CGRect(x: max(safe.leading, 24), y: safe.top, width: left - max(safe.leading, 24) - 12,
+                          height: screen.height - safe.top - safe.bottom)
+        let size = fitted(shape, in: CGSize(width: room.width, height: room.height - 32))
+        return EpisodesLayout(header: CGRect(x: left + margin, y: top, width: width - margin * 2, height: button),
+                              picture: CGRect(x: room.midX - size.width / 2, y: (screen.height - size.height) / 2,
+                                              width: size.width, height: size.height),
+                              list: CGRect(x: left, y: top + button + 8, width: width, height: screen.height - top - button - 8),
+                              corner: 16)
     }
 
     private static func fitted(_ shape: CGFloat, in room: CGSize) -> CGSize {
@@ -45,7 +35,7 @@ nonisolated struct EpisodesLayout: Equatable, Sendable {
     }
 }
 
-/// The picture stepping aside for the episodes, and back: moved and scaled as it is, subtitles
+/// The picture stepping aside for the episodes, or up for what's under it on a tall screen, and back: moved and scaled as it is, subtitles
 /// and all, so nothing's laid out or drawn again on the way.
 struct MakesRoomForEpisodes: ViewModifier {
     let model: PlayerModel
@@ -54,21 +44,22 @@ struct MakesRoomForEpisodes: ViewModifier {
     func body(content: Content) -> some View {
         let known = model.videoSize.width > 0 ? model.videoSize : CGSize(width: 16, height: 9)
         let picture = SubtitleOverlay.pictureRect(video: known, in: frame.size, fill: false)
-        let layout = model.episodesLayout
-        let place = model.episodesAreIn ? layout : nil
-        let there = layout.map { picture.width > 0 ? $0.picture.width / picture.width : 1 } ?? 1
+        let target = model.standing?.picture ?? model.episodesLayout?.picture, corner = model.standing == nil ? model.episodesLayout?.corner ?? 0 : 0
+        let place = model.episodesAreIn || model.showsStanding ? target : nil
+        let there = target.map { picture.width > 0 ? $0.width / picture.width : 1 } ?? 1
         let scale = place == nil ? 1 : there
         content
             .overlay {
-                CornersOff(picture: picture, radius: (layout?.corner ?? 0) / there)
+                CornersOff(picture: picture, radius: corner / there)
                     .opacity(place == nil ? 0 : 1)
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
             }
             // (only as it's drawn: a view that knows it's moved lays itself out for the edges it's now at)
             .modifier(Moved(middle: CGPoint(x: frame.size.width / 2 - frame.safe.leading, y: frame.size.height / 2 - frame.safe.top), scale: scale,
-                            by: place.map { CGSize(width: $0.picture.midX - frame.size.width / 2, height: $0.picture.midY - frame.size.height / 2) } ?? .zero)
+                            by: place.map { CGSize(width: $0.midX - frame.size.width / 2, height: $0.midY - frame.size.height / 2) } ?? .zero)
                 .ignoredByLayout())
+            .animation(EpisodesLayout.motion, value: model.controlsVisible && model.standing != nil)
             .onGeometryChange(for: ScreenFrame.self) { ScreenFrame($0) } action: { frame = $0 }
     }
 
@@ -165,8 +156,7 @@ private struct ThrowAway: Gesture {
 
     var body: some Gesture {
         DragGesture(minimumDistance: 12).onEnded { value in
-            let thrown = model.episodesLayout?.isBeside == true ? value.predictedEndTranslation.width : value.predictedEndTranslation.height
-            if thrown > 100 { model.closeEpisodes() }
+            if value.predictedEndTranslation.width > 100 { model.closeEpisodes() }
         }
     }
 }
@@ -188,9 +178,8 @@ private struct EpisodesPanel: View {
                 .clipped() // (a list reaches on up under the clock when that comes back)
                 .background(alignment: .bottomLeading) {
                     // all the way up beside the picture, and to the edge of the screen
-                    EpisodeGlow(model: model, isBeside: layout.isBeside)
-                        .frame(width: layout.list.width + (layout.isBeside ? trailing : 0),
-                               height: layout.list.height + (layout.isBeside ? layout.list.minY : 0))
+                    EpisodeGlow(model: model, isBeside: true)
+                        .frame(width: layout.list.width + trailing, height: layout.list.height + layout.list.minY)
                 }
                 .position(x: layout.list.midX, y: layout.list.midY)
                 .modifier(OffScreen(model: model, by: away))
@@ -200,9 +189,7 @@ private struct EpisodesPanel: View {
     }
 
     /// How far off it waits.
-    private var away: CGSize {
-        layout.isBeside ? CGSize(width: layout.list.width + trailing, height: 0) : CGSize(width: 0, height: layout.list.height)
-    }
+    private var away: CGSize { CGSize(width: layout.list.width + trailing, height: 0) }
 
     /// The title and the buttons, there only while the list is (they're quickly made, just before it
     /// moves): kept out of sight with it, they'd lie where the player's own Close button is.
@@ -218,7 +205,7 @@ private struct EpisodesPanel: View {
                     EpisodesTitle(model: model)
                     EpisodeJump(stops: EpisodeJump.stops(model.episodes), isGlass: false) { jump = $0 }
                     Button { model.closeEpisodes() } label: {
-                        Label("Close Episodes", systemImage: layout.isBeside ? "chevron.right" : "chevron.down")
+                        Label("Close Episodes", systemImage: "chevron.right")
                             .labelStyle(ToolLabelStyle())
                             .background(.white.opacity(0.14), in: .circle)
                     }
@@ -229,7 +216,7 @@ private struct EpisodesPanel: View {
                 .gesture(ThrowAway(model: model))
                 .frame(width: layout.header.width, height: layout.header.height)
                 .position(x: layout.header.midX, y: layout.header.midY)
-                .modifier(OffScreen(model: model, by: layout.isBeside ? away : .zero, fades: !layout.isBeside))
+                .modifier(OffScreen(model: model, by: away))
                 .transition(.identity)
             }
         }
@@ -240,13 +227,11 @@ private struct EpisodesPanel: View {
     private struct OffScreen: ViewModifier {
         let model: PlayerModel
         let by: CGSize
-        var fades = false
 
         func body(content: Content) -> some View {
             let isIn = model.episodesAreIn
             content
                 .modifier(Shifted(by: isIn ? .zero : by).ignoredByLayout())
-                .opacity(fades && !isIn ? 0 : 1)
         }
     }
 
@@ -323,6 +308,9 @@ struct EpisodeList: View {
     /// From the sides to the pictures.
     let margin: CGFloat
     var bottom: CGFloat = 0
+    /// Side by side down a wide list, and how wide each is along a row.
+    var columns = 1
+    var cardWidth: CGFloat = 168
     /// An episode (its place in the list) to go to.
     @Binding var jump: Int?
     /// Picked: another one, or the one that's playing.
@@ -338,21 +326,27 @@ struct EpisodeList: View {
                         onPick(offset)
                     } label: {
                         if axis == .vertical {
-                            PlayerEpisodeRow(model: model, episode: episode, isCurrent: offset == model.index, isRoomy: width >= 400)
+                            PlayerEpisodeRow(model: model, episode: episode, isCurrent: offset == model.index, isRoomy: columns == 1 && width >= 340)
                         } else {
-                            PlayerEpisodeCard(model: model, episode: episode, isCurrent: offset == model.index)
+                            PlayerEpisodeCard(model: model, episode: episode, isCurrent: offset == model.index, width: cardWidth)
                         }
                     }
                     .buttonStyle(PressedStyle())
                 }
                 if axis == .vertical {
-                    LazyVStack(alignment: .leading, spacing: 2) { episodes }
-                        .padding(.horizontal, margin - PlayerEpisodeRow.inset) // (its picture's on the margin)
+                    Group {
+                        if columns > 1 {
+                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: columns), spacing: 2) { episodes }
+                        } else {
+                            LazyVStack(alignment: .leading, spacing: 2) { episodes }
+                        }
+                    }
+                    .padding(.horizontal, margin - PlayerEpisodeRow.inset) // (its picture's on the margin)
                 } else {
                     LazyHStack(alignment: .top, spacing: 14) { episodes }
-                        .padding(.horizontal, margin)
                 }
             }
+            .contentMargins(.horizontal, axis == .horizontal ? margin : 0, for: .scrollContent) // (kept by what it's scrolled to)
             .contentMargins(.top, axis == .vertical ? 8 : 0, for: .scrollContent)
             .contentMargins(.bottom, axis == .vertical ? bottom : 0, for: .scrollContent)
             .scrollIndicators(.never)
@@ -386,7 +380,7 @@ private struct KeepsPlace: View {
     /// The episode it's at.
     @State private var place: Int?
 
-    private var isSeen: Bool { model.episodesAreIn || !model.controlsOverlaid }
+    private var isSeen: Bool { model.listIsSeen }
 
     var body: some View {
         Color.clear
@@ -535,6 +529,7 @@ struct PlayerEpisodeCard: View {
     let model: PlayerModel
     let episode: Episode
     let isCurrent: Bool
+    var width: CGFloat = 168
     @Environment(HistoryStore.self) private var history
 
     var body: some View {
@@ -542,7 +537,7 @@ struct PlayerEpisodeCard: View {
         let lines = EpisodeLines(episode, progress: progress, isCurrent: isCurrent)
         VStack(alignment: .leading, spacing: 3) {
             MarkedStill(model: model, episode: episode, isCurrent: isCurrent, progress: progress)
-                .frame(width: 168, height: 94.5)
+                .frame(width: width, height: width * 9 / 16)
                 .clipShape(.rect(cornerRadius: 12, style: .continuous))
                 .overlay {
                     if isCurrent { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white, lineWidth: 2) }
@@ -554,7 +549,7 @@ struct PlayerEpisodeCard: View {
                 .lineLimit(1)
             EpisodeMeta(lines: lines, isCurrent: isCurrent)
         }
-        .frame(width: 168, alignment: .leading)
+        .frame(width: width, alignment: .leading)
         .contentShape(.rect)
         .modifier(EpisodeSpoken(episode: episode, lines: lines, isCurrent: isCurrent))
     }
@@ -626,7 +621,7 @@ private struct NowPlayingBars: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Bars(isMoving: model.isPlaying && !reduceMotion && (model.episodesAreIn || !model.controlsOverlaid))
+        Bars(isMoving: model.isPlaying && !reduceMotion && model.listIsSeen)
             .accessibilityHidden(true)
     }
 

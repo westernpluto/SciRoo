@@ -46,6 +46,43 @@ private struct OverlayControls: View {
     var body: some View {
         ZStack {
             PictureTouches(model: model)
+                .modifier(OnlyOnPicture(model: model, screen: frame.size))
+            if let standing = model.standing {
+                StandingPanel(model: model, layout: standing, bottom: frame.safe.bottom)
+                // (always there, and only seen or not: made again at every touch, they held the picture up)
+                TopControls(model: model, insets: bar, close: close)
+                    .opacity(isShown || model.isFailed ? 1 : 0)
+                    .allowsHitTesting(isShown || model.isFailed)
+                    .accessibilityHidden(!isShown && !model.isFailed)
+                PictureSkip(model: model, picture: standing.picture)
+                if !isShown { ContextualActions(model: model, frame: frame, isRaised: false) }
+            } else {
+                overPicture
+            }
+            PlayerMessages(model: model, top: model.showsStanding ? (model.standing?.picture.minY ?? 0) + 12 : frame.insets.top,
+                           isLowered: isShown && model.standing == nil)
+            if model.isLocked { UnlockPrompt(model: model, insets: frame.insets) }
+            PlayerFailure(model: model)
+        }
+        // the whole screen, once and for all of them: each part doing it for itself was laid out
+        // afresh as it left, and drifted as it faded
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { TopBarRegion(alone: { barAlone = $0 }) { bar = $0 }.allowsHitTesting(false) } // (it's the whole screen's size)
+        .ignoresSafeArea()
+        .background { Color.clear.onGeometryChange(for: ScreenFrame.self) { ScreenFrame($0) } action: { frame = $0 } }
+        .onChange(of: StandingLayout.make(screen: frame.size, bar: bar, video: model.videoSize), initial: true) { _, layout in
+            model.setStanding(layout)
+        }
+        .onChange(of: EpisodesLayout.make(screen: frame.size, safe: frame.safe, bar: barAlone ?? bar, video: model.videoSize), initial: true) { _, layout in
+            model.episodesLayout = layout
+        }
+        .onChange(of: frame.size) { model.dropEpisodeList() }
+        .onDisappear { model.isLocked = false } // folded: the panel has no lock
+    }
+
+    /// A wide screen: the controls are on the picture, and the episodes come in beside it.
+    private var overPicture: some View {
+        ZStack {
             EpisodesOverlay(model: model, safe: frame.safe)
             ZStack {
                 if isThere, !model.isFailed {
@@ -61,20 +98,20 @@ private struct OverlayControls: View {
                 ContextualActions(model: model, frame: frame, isRaised: isThere)
             }
             .modifier(MakesWayForEpisodes(model: model))
-            PlayerMessages(model: model, top: frame.insets.top, isLowered: isShown)
-            if model.isLocked { UnlockPrompt(model: model, insets: frame.insets) }
-            PlayerFailure(model: model)
         }
-        // the whole screen, once and for all of them: each part doing it for itself was laid out
-        // afresh as it left, and drifted as it faded
-        .background { TopBarRegion(alone: { barAlone = $0 }) { bar = $0 }.allowsHitTesting(false) } // (it's the whole screen's size)
-        .ignoresSafeArea()
-        .background { Color.clear.onGeometryChange(for: ScreenFrame.self) { ScreenFrame($0) } action: { frame = $0 } }
-        .onChange(of: EpisodesLayout.make(screen: frame.size, safe: frame.safe, bar: barAlone ?? bar, video: model.videoSize), initial: true) { _, layout in
-            model.episodesLayout = layout
-        }
-        .onChange(of: frame.size) { model.dropEpisodeList() }
-        .onDisappear { model.isLocked = false } // folded: the panel has no lock
+    }
+}
+
+/// With everything else under the picture, touches of it are on it alone; otherwise on all of the screen.
+private struct OnlyOnPicture: ViewModifier {
+    let model: PlayerModel
+    let screen: CGSize
+
+    func body(content: Content) -> some View {
+        let area = model.showsStanding ? model.standing?.picture ?? .zero : CGRect(origin: .zero, size: screen)
+        content
+            .frame(width: area.width, height: area.height)
+            .position(x: area.midX, y: area.midY)
     }
 }
 
@@ -117,7 +154,7 @@ private struct TopControls: View {
 /// Where iOS would put a bar along the top: beside the clock and the camera when they're off to
 /// one side (iPhone Duo), under them when they're in the middle. With the clock hidden there may
 /// be more room: that's `alone`.
-private struct TopBarRegion: UIViewRepresentable {
+struct TopBarRegion: UIViewRepresentable {
     var alone: @MainActor (EdgeInsets) -> Void = { _ in }
     let onChange: @MainActor (EdgeInsets) -> Void
 
@@ -304,10 +341,11 @@ private struct PictureTouches: View {
                             }, isEnabled: !model.isLocked)
                     .simultaneousGesture(MagnifyGesture().onEnded { value in
                         withAnimation(.smooth) { model.videoFill = value.magnification > 1 }
+                        if value.magnification > 1, model.showsStanding { model.hideControls() } // just the picture, and all of the screen for it
                     }, isEnabled: !model.isLocked)
                 if let burst {
                     // on the picture itself, not the black above and below it
-                    let picture = SubtitleOverlay.pictureRect(video: model.videoSize, in: proxy.size, fill: model.videoFill)
+                    let picture = SubtitleOverlay.pictureRect(video: model.videoSize, in: proxy.size, fill: model.fillsScreen)
                         .intersection(CGRect(origin: .zero, size: proxy.size))
                     SeekBurstView(burst: burst, width: picture.width * 0.4)
                         .frame(width: picture.width, height: picture.height, alignment: burst.isForward ? .trailing : .leading)
@@ -333,7 +371,7 @@ private struct PictureTouches: View {
 
     private func skip(forward: Bool, times: Int) {
         let seconds = 10 * times
-        model.hideControls() // the seconds show where they were
+        if model.standing == nil { model.hideControls() } // the seconds show where they were
         withAnimation(.snappy(duration: 0.2)) {
             if let going = burst, going.isForward == forward {
                 burst = SeekBurst(isForward: forward, seconds: going.seconds + seconds)
@@ -342,86 +380,6 @@ private struct PictureTouches: View {
             }
         }
         model.skip(by: Double(forward ? seconds : -seconds), quietly: true)
-    }
-}
-
-// MARK: - Folded: a dedicated control panel
-
-/// Beside the video (book pose) or below it (laptop pose): the same pieces, laid out down the
-/// panel, then the episodes.
-private struct PanelControls: View {
-    let model: PlayerModel
-    let close: () -> Void
-    @State private var bar = EdgeInsets(top: 24, leading: 24, bottom: 0, trailing: 24)
-
-    var body: some View {
-        GeometryReader { proxy in
-            let isWide = proxy.size.width > proxy.size.height * 1.3
-            VStack(alignment: .leading, spacing: isWide ? 14 : 20) {
-                HStack(spacing: PlayerMetrics.gap) {
-                    CloseButton(close: close)
-                    ScreenButtons(model: model)
-                }
-                HStack(alignment: .bottom, spacing: PlayerMetrics.gap) {
-                    PlayerTitle(model: model)
-                    PlayerTools(model: model)
-                }
-                PlayerTimeBar(model: model)
-                    .zIndex(1) // its picture goes over what's above
-                TransportControls(model: model, size: .regular)
-                    .frame(maxWidth: .infinity)
-                PanelNotices(model: model)
-                PanelEpisodes(model: model, isWide: isWide)
-            }
-            .padding(.horizontal, PlayerMetrics.margin)
-            .padding(.top, bar.top)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        }
-        .ignoresSafeArea()
-        .background { TopBarRegion { bar = $0 }.allowsHitTesting(false).ignoresSafeArea() }
-        .background { EpisodeGlow(model: model, isBeside: true).ignoresSafeArea() }
-    }
-}
-
-private struct PanelNotices: View {
-    let model: PlayerModel
-
-    var body: some View {
-        VStack(spacing: PlayerMetrics.gap) {
-            if case .failed(let error) = model.phase {
-                PlayerErrorCard(model: model, error: error)
-            } else if let next = model.upNext {
-                UpNextCard(model: model, episode: next)
-            } else if let skip = model.activeSkip {
-                SkipButton(label: skip.label) { model.performSkip() }
-            }
-            if let toast = model.toast { Text(toast).modifier(MessageStyle()) }
-        }
-        .frame(maxWidth: .infinity)
-        .animation(.smooth, value: model.activeSkip)
-        .animation(.smooth, value: model.showsUpNext)
-        .animation(.smooth, value: model.toast)
-    }
-}
-
-private struct PanelEpisodes: View {
-    let model: PlayerModel
-    let isWide: Bool
-    @State private var jump: Int?
-
-    var body: some View {
-        if model.episodes.count > 1 {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: PlayerMetrics.gap) {
-                    Text("Episodes").font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 0)
-                    EpisodeJump(stops: EpisodeJump.stops(model.episodes)) { jump = $0 }
-                }
-                .padding(.horizontal, PlayerMetrics.margin)
-                EpisodeList(model: model, axis: isWide ? .horizontal : .vertical, margin: PlayerMetrics.margin, bottom: 40, jump: $jump) { if $0 != model.index { model.play(at: $0) } }
-            }
-            .padding(.horizontal, -PlayerMetrics.margin) // (it has its own)
-        }
     }
 }
 
@@ -442,7 +400,7 @@ struct CloseButton: View {
 }
 
 /// AirPlay and Picture in Picture: where the picture goes.
-private struct ScreenButtons: View {
+struct ScreenButtons: View {
     let model: PlayerModel
 
     var body: some View {
@@ -461,12 +419,19 @@ private struct ScreenButtons: View {
 }
 
 /// The episodes, the subtitles, and everything else.
-private struct PlayerTools: View {
+struct PlayerTools: View {
     let model: PlayerModel
+    /// A row of episodes without a heading: the way to go far down it is here.
+    var jump: Binding<Int?>?
 
     var body: some View {
         HStack(spacing: 0) {
-            if model.episodes.count > 1, model.controlsOverlaid { // (the folded panel lists them)
+            if let jump, model.episodes.count > 40 {
+                PlayerMenuButton(title: "Go to Episode", symbol: "list.number", content: {
+                    EpisodeJump.stops(model.episodes).map { stop in .action(stop.title, nil) { jump.wrappedValue = stop.id } }
+                }, onOpen: { model.menuOpened($0) })
+            }
+            if model.episodes.count > 1, model.controlsOverlaid, model.standing == nil { // (they're listed there otherwise)
                 Button { model.openEpisodes() } label: { Label("Episodes", systemImage: "rectangle.stack") }
                     .labelStyle(ToolLabelStyle())
                     .buttonStyle(ToolButtonStyle())
@@ -483,7 +448,7 @@ private struct PlayerTools: View {
 }
 
 /// The episode, under the show's name.
-private struct PlayerTitle: View {
+struct PlayerTitle: View {
     let model: PlayerModel
 
     var body: some View {
@@ -505,13 +470,14 @@ private struct PlayerTitle: View {
     }
 }
 
-private struct TransportControls: View {
+struct TransportControls: View {
     /// The buttons' sizes and the room between them.
     struct Size {
         let play: CGFloat, skip: CGFloat, step: CGFloat, gap: CGFloat
         static let regular = Size(play: 84, skip: 58, step: 44, gap: 18)
         static let large = Size(play: 92, skip: 64, step: 50, gap: 38)
         static let low = Size(play: 72, skip: 52, step: 44, gap: 38)
+        static let compact = Size(play: 64, skip: 50, step: 42, gap: 24)
     }
 
     let model: PlayerModel

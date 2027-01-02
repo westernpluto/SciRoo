@@ -24,7 +24,7 @@ struct SearchView: View {
     #endif
     @Environment(HistoryStore.self) private var history
     @Environment(BrowseStore.self) private var store
-    @Environment(\.isWideLayout) private var isWide
+    @Environment(\.screenShape) private var shape
     @State private var query = ""
     @State private var submittedQuery = ""
     @State private var outcomes: [Source: SourceOutcome] = [:]
@@ -38,6 +38,7 @@ struct SearchView: View {
     @State private var searchTask: Task<Void, Never>?
     @State private var seriesTask: Task<Void, Never>?
     @State private var geometry = FoldGeometry()
+    @Environment(\.dynamicTypeSize) private var textSize
     @AppStorage(Prefs.recentSearches) private var recentStorage = ""
     @AppStorage(Prefs.preferredSource) private var preferredSource: Source = .hianime
 
@@ -69,6 +70,10 @@ struct SearchView: View {
     var body: some View {
         content
             .navigationTitle("Search")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(removing: shape.hasSideBar && !shape.isSpread ? .title : nil)
+            #endif
             #if os(macOS)
             .toolbar(removing: .title)
             .macBar()
@@ -77,7 +82,8 @@ struct SearchView: View {
                 submit(ask.text)
             }
             #else
-            .searchable(text: $query, prompt: "Anime title")
+            // (always there: closed, iPhone Duo hid it above the page until that was pulled down)
+            .searchable(text: $query, placement: shape.isSpread ? .automatic : .navigationBarDrawer(displayMode: .always), prompt: "Anime title")
             .onSubmit(of: .search) { submit(query) }
             #endif
             // cleared (or cancelled): back to the recent searches (the page lists them: as
@@ -106,12 +112,12 @@ struct SearchView: View {
             #if os(macOS)
             MacSearchResults(query: submittedQuery, hits: hits, pending: pending, failures: failures, caption: caption(for:), retry: retry)
             #else
-            let layout = FoldGridLayout.make(for: geometry, minCellWidth: 104, spacing: 14, margin: 20, maxColumns: 8)
+            let layout = FoldGridLayout.posters(for: geometry, text: textSize)
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 12) {
                     status
                         .padding(.horizontal, 20)
-                    LazyVGrid(columns: layout.columns, alignment: .leading, spacing: 20) {
+                    LazyVGrid(columns: layout.columns, alignment: .leading, spacing: 16) {
                         ForEach(hits) { hit in
                             NavigationLink(value: BrowseRoute.anime(hit.anime)) {
                                 PosterCard(anime: hit.face, title: hit.title, caption: caption(for: hit))
@@ -149,77 +155,100 @@ struct SearchView: View {
     }
 
     #if os(iOS)
-    /// Before you've typed: what you searched for lately, what everyone's watching, and the genres.
+    /// Before you've typed: what you searched for lately, what everyone's watching, and the genres;
+    /// unfolded, those on the page beside.
+    @ViewBuilder
     private var idle: some View {
-        let layout = FoldGridLayout.make(for: geometry, minCellWidth: 104, spacing: 14, margin: 20, maxColumns: 8)
-        // (each series once, as on Home)
-        let trending = SeriesFolding.fold(store.home?.sections.first { $0.category == .trending }?.items ?? [],
-                                          series: SeriesPosterStore.shared.seriesKey(for:))
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 32) {
-                if !recents.isEmpty { recentSearches }
-                if !trending.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        SectionTitle(title: "Trending", destination: .category(.trending))
-                        LazyVGrid(columns: layout.columns, alignment: .leading, spacing: 20) {
-                            // whole rows
-                            ForEach(trending.prefix(max(6 / layout.columns.count, 1) * layout.columns.count)) { item in
-                                NavigationLink(value: BrowseRoute.anime(item.anime)) {
-                                    PosterCard(anime: item.anime, title: item.seriesTitle ?? item.anime.title, caption: nil)
-                                }
-                                .buttonStyle(PressedStyle())
-                                .contextMenu { OpenInNewWindowButton(anime: item.anime) }
-                            }
+        Group {
+            if shape.isSpread {
+                Spread {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 20) {
+                            if !recents.isEmpty { recentSearches }
+                            trending(across: recents.isEmpty ? 3 : 4, rows: 2)
                         }
-                        .padding(.leading, layout.leadingInset)
-                        .padding(.trailing, layout.trailingInset)
+                        .padding(.vertical, 4)
+                        .padding(.trailing, -RowFit.margin) // (the hinge is margin enough)
                     }
+                } trailing: {
+                    TilePage(title: "Genres", categories: store.genres, across: 3, leading: 0)
                 }
-                VStack(alignment: .leading, spacing: 12) {
-                    SectionTitle(title: "Genres")
-                    CategoryTiles(categories: store.genres, height: 84, across: isWide ? 4 : 2)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        if !recents.isEmpty { recentSearches }
+                        trending(across: shape.isWide ? 5 : 3, rows: shape.isWide ? 1 : 2)
+                        VStack(alignment: .leading, spacing: 12) {
+                            SectionTitle(title: "Genres")
+                            CategoryTiles(categories: store.genres, height: shape.isWide ? 84 : 62, across: shape.isWide ? 4 : 3)
+                        }
+                    }
+                    .padding(.vertical, 8)
                 }
             }
-            .padding(.vertical, 8)
         }
-        .onGeometryChange(for: FoldGeometry.self) { FoldGeometry.read($0) } action: { geometry = $0 }
         .task { await store.loadHome() } // (kept from Home, as a rule)
+    }
+
+    @ViewBuilder
+    private func trending(across: Int, rows: Int) -> some View {
+        // (each series once, as on Home)
+        let shows = SeriesFolding.fold(store.home?.sections.first { $0.category == .trending }?.items ?? [],
+                                       series: SeriesPosterStore.shared.seriesKey(for:))
+        if !shows.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitle(title: "Trending", destination: .category(.trending), isLarge: shape.isSpread)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: RowFit.gap, alignment: .top), count: across), alignment: .leading, spacing: 14) {
+                    ForEach(shows.prefix(max(min(rows, shows.count / across), 1) * across)) { item in // whole rows
+                        NavigationLink(value: BrowseRoute.anime(item.anime)) {
+                            PosterCard(anime: item.anime, title: item.seriesTitle ?? item.anime.title, caption: nil)
+                        }
+                        .buttonStyle(PressedStyle())
+                        .contextMenu { OpenInNewWindowButton(anime: item.anime) }
+                    }
+                }
+                .padding(.horizontal, RowFit.margin)
+            }
+        }
     }
 
     private var recentSearches: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
-                SectionTitle(title: "Recent")
+                SectionTitle(title: "Recent", isLarge: shape.isSpread)
                 Spacer()
                 Button("Clear") { withAnimation { recentStorage = "" } }
                     .font(.subheadline)
                     .padding(.trailing, 20)
                     .accessibilityLabel("Clear recent searches")
             }
-            FlowLayout(spacing: 8) {
-                ForEach(recents, id: \.self) { recent in
-                    Button {
-                        query = recent
-                        submit(recent)
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary).accessibilityHidden(true)
-                            Text(recent).lineLimit(1)
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(recents, id: \.self) { recent in
+                        Button {
+                            query = recent
+                            submit(recent)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary).accessibilityHidden(true)
+                                Text(recent).lineLimit(1)
+                            }
+                            .font(.subheadline.weight(.medium))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(.fill.tertiary, in: .capsule)
                         }
-                        .font(.subheadline.weight(.medium))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(.fill.tertiary, in: .capsule)
-                    }
-                    .buttonStyle(PressedStyle())
-                    .contextMenu {
-                        Button("Remove", systemImage: "minus.circle", role: .destructive) {
-                            withAnimation { recentStorage = recents.filter { $0 != recent }.joined(separator: "\n") }
+                        .buttonStyle(PressedStyle())
+                        .contextMenu {
+                            Button("Remove", systemImage: "minus.circle", role: .destructive) {
+                                withAnimation { recentStorage = recents.filter { $0 != recent }.joined(separator: "\n") }
+                            }
                         }
                     }
                 }
             }
-            .padding(.horizontal, 20)
+            .contentMargins(.horizontal, RowFit.margin, for: .scrollContent)
+            .scrollIndicators(.hidden)
         }
     }
     #else

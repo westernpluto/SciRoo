@@ -1,7 +1,8 @@
 #if os(iOS)
 import SwiftUI
 
-/// What you've watched and what you've downloaded.
+/// What you've watched and what you've downloaded: one or the other, or unfolded, once there's
+/// something in each, a page of both.
 struct LibraryView: View {
     nonisolated enum Pane: String, CaseIterable, Identifiable, Sendable {
         case history = "History", downloads = "Downloads"
@@ -9,29 +10,67 @@ struct LibraryView: View {
     }
 
     @SceneStorage("librarySection") private var section: Pane = .history
+    @Environment(\.screenShape) private var shape
+    @Environment(HistoryStore.self) private var history
+    @Environment(DownloadStore.self) private var downloads
 
     var body: some View {
         Group {
-            switch section {
-            case .history: HistoryView()
-            case .downloads: DownloadsView()
+            if shape.isSpread, !history.entries.isEmpty, !downloads.items.isEmpty {
+                Spread {
+                    HistoryView(isHalf: true)
+                } trailing: {
+                    VStack(spacing: 0) {
+                        HStack(alignment: .firstTextBaseline) {
+                            PageHeading(title: "Downloads")
+                            Spacer()
+                            Text(ByteCountFormatter.string(fromByteCount: downloads.totalBytes, countStyle: .file))
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.trailing, RowFit.margin)
+                        .padding(.vertical, 4)
+                        DownloadsView(isHalf: true)
+                    }
+                }
+            } else {
+                Group {
+                    switch section {
+                    case .history: HistoryView()
+                    case .downloads: DownloadsView()
+                    }
+                }
+                .safeAreaBar(edge: .top, spacing: 0) { // (what goes by under it fades)
+                    if shape.hasSideBar {
+                        picker
+                            .frame(maxWidth: shape.isSpread ? 415 : .infinity)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, RowFit.margin)
+                            .padding(.top, 6)
+                            .padding(.bottom, 8)
+                    }
+                }
             }
         }
-        .navigationTitle("Library")
-        .safeAreaInset(edge: .top, spacing: 0) {
-            Picker("Library", selection: $section) {
-                ForEach(Pane.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 360)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 8)
+        .pageTitle("Library")
+        .toolbar {
+            // (the bar along the top, where there is one, has room for it)
+            if !shape.hasSideBar { ToolbarItem(placement: .principal) { picker.frame(width: 260) } }
         }
+    }
+
+    private var picker: some View {
+        Picker("Library", selection: $section) {
+            ForEach(Pane.allCases) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.segmented)
     }
 }
 
 /// Downloaded episodes, grouped by show. Tap one to play it offline; swipe to remove.
 struct DownloadsView: View {
+    /// On one of two pages: the hinge is margin enough.
+    var isHalf = false
     @Environment(DownloadStore.self) private var downloads
     @Environment(HistoryStore.self) private var history
     /// The window's player (see `hostsPlayer`); without one, this view presents its own.
@@ -49,6 +88,9 @@ struct DownloadsView: View {
                         Section {
                             ForEach(show.items) { item in
                                 DownloadRow(item: item) { play(item, in: show.items) }
+                                    .listRowInsets(insets)
+                                    .listRowSeparator(item.id == show.items.last?.id ? .hidden : .automatic, edges: .bottom)
+                                    .listRowSeparator(.hidden, edges: .top)
                                     .swipeActions {
                                         Button("Remove", systemImage: "trash", role: .destructive) {
                                             downloads.remove(item.id)
@@ -69,16 +111,19 @@ struct DownloadsView: View {
                             }
                             .buttonStyle(PressedStyle())
                             .textCase(nil)
+                            .listRowInsets(insets)
                         }
                     }
                 }
-                .listStyle(.insetGrouped)
+                .listStyle(.plain)
             }
         }
         .fullScreenCover(item: $playerRequest) { request in
             PlayerScreen(request: request, history: history)
         }
     }
+
+    private var insets: EdgeInsets { EdgeInsets(top: 8, leading: isHalf ? 0 : RowFit.margin, bottom: 8, trailing: RowFit.margin) }
 
     /// Plays from the downloads of that show in the same audio, so next/previous stay offline.
     private func play(_ item: DownloadItem, in items: [DownloadItem]) {
@@ -98,12 +143,21 @@ private struct DownloadRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Button(action: play) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Episode \(item.episode.number)")
-                        .font(.body.weight(.medium))
-                    detail
+                HStack(spacing: 12) {
+                    EpisodeStill(episode: item.episode, fallback: item.anime.poster)
+                        .frame(width: 88, height: 49.5)
+                        .clipShape(.rect(cornerRadius: 8, style: .continuous))
+                        .modifier(ArtEdge(cornerRadius: 8))
+                        .opacity(item.state == .finished ? 1 : 0.6)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.episode.title.map { "\(item.episode.number). \($0)" } ?? "Episode \(item.episode.number)")
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                        detail
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
             }
             .buttonStyle(PressedStyle())

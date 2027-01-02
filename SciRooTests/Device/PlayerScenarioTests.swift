@@ -733,6 +733,51 @@ extension PlayerScenarioTests {
             #expect(!model.showsEpisodes && !model.episodesAreIn && !model.controlsLinger)
         }
 
+        /// A tall screen: with nothing over the picture, the controls and the episodes stay for as long as
+        /// you like; a touch is for just the picture, and turned on its side they're over it again.
+        @Test func aTallScreenKeepsItsControls() async throws {
+            let rig = try await Rig()
+            let model = rig.play()
+            defer { model.teardown() }
+            model.setControlsOverlaid(true)
+            model.setStanding(StandingLayout.make(screen: CGSize(width: 466, height: 678), bar: EdgeInsets(top: 24, leading: 24, bottom: 0, trailing: 84), video: .zero))
+            try await rig.begun()
+            #expect(model.showsStanding && model.listIsSeen && !model.controlsCoverPicture)
+            try await Task.sleep(for: .seconds(5))
+            #expect(model.controlsVisible && model.showsStanding && !model.hasEpisodeList)
+            model.openEpisodes() // (they're there)
+            #expect(!model.showsEpisodes)
+            model.videoFill = true
+            #expect(!model.fillsScreen)
+            model.toggleControls()
+            #expect(!model.showsStanding && model.fillsScreen && !model.controlsCoverPicture)
+            try await Task.sleep(for: .seconds(1))
+            model.toggleControls()
+            #expect(model.showsStanding)
+            model.lock()
+            #expect(!model.showsStanding)
+            model.unlock()
+            #expect(model.showsStanding)
+            model.setStanding(nil)
+            #expect(model.controlsCoverPicture)
+            #expect(await waitUntil(timeout: .seconds(6)) { !model.controlsVisible })
+            // another episode picked under the picture plays from its start, the controls where they were
+            model.setStanding(StandingLayout.make(screen: CGSize(width: 669, height: 951), bar: EdgeInsets(top: 24, leading: 24, bottom: 0, trailing: 24), video: .zero))
+            #expect(model.showsStanding)
+            model.play(at: 1)
+            #expect(await waitUntil(timeout: .seconds(10)) { model.index == 1 && model.player.timeControlStatus == .playing })
+            #expect(model.showsStanding)
+            // folded and back, whichever of the two is measured first: neither loses the other's
+            let half = StandingLayout.make(screen: CGSize(width: 455.5, height: 669), bar: EdgeInsets(top: 24, leading: 24, bottom: 0, trailing: 24), video: .zero)
+            let whole = model.standing
+            model.setStanding(half, isHalf: true)
+            #expect(model.standing == whole)
+            model.setControlsOverlaid(false)
+            #expect(model.standing == half && model.showsStanding)
+            model.setControlsOverlaid(true)
+            #expect(model.standing == whole && model.showsStanding)
+        }
+
         /// Closed: your place is saved and it stops at once; its picture stays for as long as the
         /// player takes to slide away, and no longer.
         @Test func closing() async throws {

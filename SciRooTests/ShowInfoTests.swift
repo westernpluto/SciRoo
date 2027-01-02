@@ -143,6 +143,19 @@ struct ShowInfoTests {
         #expect(ShowInfoProvider.chainNeighbours(of: media) == [167404])
     }
 
+    /// (a movie with a stray beside it is a movie; a movie in parts, or a series with a prologue, keeps them all)
+    @Test func aMoviesStrayEpisode() {
+        func numbers(_ list: [String], _ format: String?, _ count: Int?) -> [String] {
+            ShowInfo.withoutStrays(list.map { Episode(id: $0, number: $0) }, format: format, count: count).map(\.number)
+        }
+        #expect(numbers(["0", "1"], "MOVIE", 1) == ["1"])
+        #expect(numbers(["0", "1"], "MOVIE", nil) == ["1"])
+        #expect(numbers(["1", "2"], "MOVIE", 1) == ["1", "2"])
+        #expect(numbers(["0"], "MOVIE", 1) == ["0"])
+        #expect(numbers(["0", "1", "2"], "TV", 12) == ["0", "1", "2"])
+        #expect(numbers(["0", "1"], nil, nil) == ["0", "1"])
+    }
+
     @Test func moviesAndSpecialsApart() {
         var info = ShowInfo(malID: 21, anilistID: 21, title: "One Piece")
         info.related = [ShowInfo.Entry(anilistID: 1, title: "Film: Red", format: "MOVIE"),

@@ -72,8 +72,21 @@ final class PlayerModel {
     private(set) var controlsLinger = false
     /// Where they and the picture go on this screen.
     var episodesLayout: EpisodesLayout?
+    /// On a screen that's taller than it's wide, and on the page to the left of iPhone Duo's hinge:
+    /// where the picture goes, with everything else under it (see `StandingLayout`).
+    var standing: StandingLayout? { controlsOverlaid ? wholeStanding : halfStanding }
+    /// On the whole screen, and on the half of a folded one that has the picture: each measured by who's
+    /// there, in no particular order, so neither is written over the other.
+    private var wholeStanding: StandingLayout?
+    private var halfStanding: StandingLayout?
+    /// The picture's up there and the rest is under it: until the picture's touched for just the picture.
+    var showsStanding: Bool { standing != nil && !isFailed && (!controlsOverlaid || (controlsVisible && !isLocked)) }
+    /// There's a list of episodes on the screen.
+    var listIsSeen: Bool { episodesAreIn || showsStanding || !controlsOverlaid }
+    /// The controls are on the picture itself.
+    var controlsCoverPicture: Bool { controlsOverlaid && controlsVisible && !isLocked && standing == nil }
     /// The picture fills the screen (not while it shares it).
-    var fillsScreen: Bool { videoFill && !episodesAreIn }
+    var fillsScreen: Bool { videoFill && !episodesAreIn && !showsStanding }
     var isPictureInPictureActive = false {
         didSet { if isPictureInPictureActive != oldValue { trackSubtitles() } }
     }
@@ -1604,6 +1617,20 @@ final class PlayerModel {
 
     // MARK: Chrome
 
+    /// How the picture shares a tall screen, or (`isHalf`) its half of a folded one; nil on a wide one,
+    /// where the controls go over it (and go by themselves, as they don't with nothing under them).
+    func setStanding(_ layout: StandingLayout?, isHalf: Bool = false) {
+        let old = isHalf ? halfStanding : wholeStanding
+        guard layout != old else { return }
+        if isHalf { halfStanding = layout } else { wholeStanding = layout }
+        guard isHalf != controlsOverlaid, (old != nil) != (layout != nil) else { return }
+        if layout != nil {
+            closeEpisodes(showingControls: false)
+            dropEpisodeList() // (there's a list under the picture)
+        }
+        showControls(autoHide: controlsOverlaid)
+    }
+
     func setControlsOverlaid(_ overlaid: Bool) {
         controlsOverlaid = overlaid
         showsEpisodes = false // (folded: the panel has them)
@@ -1625,7 +1652,7 @@ final class PlayerModel {
     /// screen out again as its clock goes, which takes longer than a frame has: with everything in
     /// one go, the slide began with a stop.)
     func openEpisodes() {
-        guard controlsOverlaid, !showsEpisodes else { return }
+        guard controlsOverlaid, standing == nil, !showsEpisodes else { return } // (a tall screen has them already)
         hideTask?.cancel()
         menuTask?.cancel()
         listTask?.cancel()
@@ -1654,11 +1681,11 @@ final class PlayerModel {
 
     /// The list made while the controls are up and nothing's moving, before you ask for it.
     private func readyEpisodes() {
-        guard controlsOverlaid, !hasEpisodeList else { return }
+        guard controlsOverlaid, standing == nil, !hasEpisodeList else { return }
         listTask?.cancel()
         listTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(0.8))
-            guard let self, !Task.isCancelled, self.controlsOverlaid, !self.isScrubbing else { return }
+            guard let self, !Task.isCancelled, self.controlsOverlaid, self.standing == nil, !self.isScrubbing else { return }
             self.hasEpisodeList = true
         }
     }
@@ -1782,13 +1809,13 @@ final class PlayerModel {
 
     private func scheduleAutoHide(after seconds: Double = 4) {
         hideTask?.cancel()
-        guard controlsOverlaid, controlsVisible, openMenus == 0, !UITesting.holdsControls else { return }
+        guard controlsOverlaid, controlsVisible, standing == nil, openMenus == 0, !UITesting.holdsControls else { return }
         #if os(macOS)
         guard !pointerIsOnControls else { return }
         #endif
         hideTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
-            guard let self, !Task.isCancelled, self.isPlaying, !self.isScrubbing, self.controlsOverlaid, self.openMenus == 0 else { return }
+            guard let self, !Task.isCancelled, self.isPlaying, !self.isScrubbing, self.controlsOverlaid, self.standing == nil, self.openMenus == 0 else { return }
             self.controlsVisible = false
         }
     }

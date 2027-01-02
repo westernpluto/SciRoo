@@ -17,11 +17,12 @@ struct CategoryGridView: View {
     @State private var loadingMore: Discover.Kind?
     @State private var moreFailed = false
     @State private var geometry = FoldGeometry()
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.screenShape) private var shape
 
     var body: some View {
         content
-            .navigationTitle(category.title)
-            .navigationBarTitleDisplayMode(.inline)
+            .pageTitle(category.title)
             .toolbar {
                 #if os(macOS)
                 ToolbarSpacer(.flexible, placement: .primaryAction)
@@ -79,17 +80,19 @@ struct CategoryGridView: View {
                                        description: Text("AniList lists nothing under \(listName)."))
             case .idle, .loading:
                 ScrollView {
-                    PosterPlaceholders(layout: FoldGridLayout.make(for: geometry, minCellWidth: 104, spacing: 14, margin: 20, maxColumns: 8))
-                        .padding(.vertical, 12)
+                    heading
+                    PosterPlaceholders(layout: FoldGridLayout.posters(for: geometry, text: textSize))
+                        .padding(.vertical, 8)
                 }
                 .scrollDisabled(true)
                 .onGeometryChange(for: FoldGeometry.self) { FoldGeometry.read($0) } action: { geometry = $0 }
             }
         } else {
-            let layout = FoldGridLayout.make(for: geometry, minCellWidth: 104, spacing: 14, margin: 20, maxColumns: 8)
+            let layout = FoldGridLayout.posters(for: geometry, text: textSize)
             let shown = folded
             ScrollView {
-                LazyVGrid(columns: layout.columns, alignment: .leading, spacing: 20) {
+                heading
+                LazyVGrid(columns: layout.columns, alignment: .leading, spacing: 16) {
                     ForEach(shown) { item in
                         NavigationLink(value: BrowseRoute.anime(item.anime)) {
                             PosterCard(item: item)
@@ -103,7 +106,7 @@ struct CategoryGridView: View {
                 }
                 .padding(.leading, layout.leadingInset)
                 .padding(.trailing, layout.trailingInset)
-                .padding(.vertical, 12)
+                .padding(.vertical, 8)
 
                 if page < lastPage {
                     Group {
@@ -126,6 +129,16 @@ struct CategoryGridView: View {
         }
     }
 
+    /// (in the bar along the top, where there is one)
+    @ViewBuilder
+    private var heading: some View {
+        if shape.hasSideBar {
+            PageHeading(title: category.title)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, RowFit.margin)
+                .padding(.top, 4)
+        }
+    }
     #endif
 
     /// Each series once (see SeriesFolding), opening the season you've been watching.
@@ -193,15 +206,28 @@ struct CategoryGridView: View {
 /// Every genre.
 struct GenreListView: View {
     @Environment(BrowseStore.self) private var store
-    @Environment(\.isWideLayout) private var isWide
+    @Environment(\.screenShape) private var shape
 
     var body: some View {
-        ScrollView {
-            CategoryTiles(categories: store.genres, height: 84, across: isWide ? 4 : 2)
-                .padding(.vertical, 12)
+        Group {
+            if shape.isSpread {
+                let half = store.genres.count / 2
+                Spread {
+                    TilePage(title: "Genres", categories: Array(store.genres.prefix(half)), across: 3, trailing: 0)
+                } trailing: {
+                    TilePage(title: " ", categories: Array(store.genres.dropFirst(half)), across: 3, leading: 0)
+                }
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if shape.hasSideBar { PageHeading(title: "Genres").padding(.horizontal, RowFit.margin) }
+                        CategoryTiles(categories: store.genres, height: 84, across: shape.isWide ? 4 : 2)
+                    }
+                    .padding(.vertical, 8)
+                }
+            }
         }
-        .navigationTitle("Genres")
-        .navigationBarTitleDisplayMode(.inline)
+        .pageTitle("Genres")
     }
 }
 #endif

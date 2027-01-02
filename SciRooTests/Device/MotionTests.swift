@@ -12,8 +12,14 @@ struct MotionTests {
         let window: UIWindow
         init(_ view: some View, size: CGSize = CGSize(width: 951, height: 669)) throws {
             window = UIWindow(windowScene: try #require(Snapshots.scene))
-            window.frame = CGRect(origin: .zero, size: size)
-            window.rootViewController = UIHostingController(rootView: view)
+            // (a window's made as large as the screen whatever it's told: the view has its size inside it)
+            let root = UIViewController(), host = UIHostingController(rootView: view)
+            root.view.backgroundColor = .black
+            root.addChild(host)
+            host.view.frame = CGRect(origin: .zero, size: size)
+            root.view.addSubview(host.view)
+            host.didMove(toParent: root)
+            window.rootViewController = root
             window.isHidden = false
         }
         func close() {
@@ -171,7 +177,7 @@ struct MotionTests {
                             .toolbar { ToolbarItem(placement: .principal) { Text("Motion").opacity(passed ? 1 : 0).animation(.easeInOut, value: passed) } }
                             .refreshable {}
                         }
-                        .measuresWideLayout()
+                        .measuresScreen()
                     }
                     Tab("Search", systemImage: "magnifyingglass") { Text("Search") }
                 }
@@ -238,8 +244,45 @@ struct MotionTests {
         #expect(cost < 8, "Each frame of scrolling takes \(cost) ms of the main thread")
     }
 
+    /// A show's episodes flicked through at a steady pace, down iPhone Duo's page for them and in the grid
+    /// every other screen has: what each frame costs.
+    @Test(arguments: [true, false])
+    func episodesScrollLightly(onAPage: Bool) async throws {
+        let server = try await TestStreams.start()
+        let history = HistoryStore(fileURL: URL.temporaryDirectory.appending(path: "\(UUID()).json"))
+        let show = Anime(id: "scroll", title: "Scroll", source: .miruro, malID: 1)
+        let episodes = (1...400).map {
+            Episode(id: "\($0)", number: "\($0)", source: .miruro, title: "An episode's name, number \($0)", thumbnail: server.picture($0, from: "s"),
+                    overview: "What it's about, at some length, so that it takes up all of the lines that there are for it in the list.", runtime: 24)
+        }
+        let page = Group {
+            if onAPage {
+                EpisodeRows(anime: show, episodes: episodes, placeholders: 0, lastWatched: nil, mode: .sub, onPlay: { _ in }) { _ in Text("Season 1").frame(height: 38) }
+            } else {
+                FoldAwareEpisodeGrid(anime: show, episodes: episodes, lastWatched: nil, onPlay: { _ in }) { Text("Season 1").frame(height: 300) }
+                    .environment(\.isWideLayout, true)
+            }
+        }
+        let stage = try Stage(page.environment(history).environment(DownloadStore.shared), size: onAPage ? CGSize(width: 371, height: 669) : CGSize(width: 669, height: 669))
+        defer { stage.close() }
+        try await Task.sleep(for: .seconds(1))
+        let list = try #require(stage.scroller)
+        let before = Self.mainThreadSeconds()
+        var last = CACurrentMediaTime(), late = 0
+        for _ in 0..<300 {
+            list.contentOffset.y += 14
+            await stage.frame()
+            let now = CACurrentMediaTime()
+            if now - last > 0.025 { late += 1 }
+            last = now
+        }
+        let cost = (Self.mainThreadSeconds() - before) / 300 * 1000
+        print(String(format: "MOTION episodes %@: %.2f ms of the main thread a frame, %d late frames of 300", onAPage ? "down a page" : "in a grid", cost, late))
+        #expect(cost < 8, "Each frame of scrolling takes \(cost) ms of the main thread")
+    }
+
     /// The list coming in over a playing episode and going again: what each frame of that costs.
-    @Test(arguments: [CGSize(width: 951, height: 669), CGSize(width: 466, height: 678)])
+    @Test(arguments: [CGSize(width: 951, height: 669), CGSize(width: 678, height: 466)])
     func episodeListSlidesLightly(size: CGSize) async throws {
         let rig = try await PlayerScenarioTests.Rig()
         let pictures = try await TestStreams.start()
@@ -277,6 +320,64 @@ struct MotionTests {
             #expect(frames.sorted()[1] < 12, "The list \(isOpening ? "opens" : "closes") with a stop: a frame of it took \(frames) ms")
         }
         #expect(stage.effects().blurs == 0)
+    }
+
+    /// A tall screen: everything under the picture put away at a touch, and back; and once it's still, it's
+    /// still (laid out from its own size, it went round and round).
+    @Test(arguments: [CGSize(width: 466, height: 678), CGSize(width: 669, height: 951)])
+    func thePictureMovesLightly(size: CGSize) async throws {
+        let rig = try await PlayerScenarioTests.Rig()
+        let pictures = try await TestStreams.start()
+        rig.anime = Anime(id: "tall", title: "Tall", source: .miruro, malID: 1)
+        rig.episodes = (1...300).map {
+            Episode(id: "\($0)", number: "\($0)", source: .miruro, title: "An episode's name, number \($0)", thumbnail: pictures.picture($0, from: "a"),
+                    overview: "What it's about.", runtime: 24)
+        }
+        rig.startIndex = 200
+        let model = rig.play()
+        defer { model.teardown() }
+        for _ in 0..<100 where !(model.isPlaying && model.currentTime > 0.5) { try await Task.sleep(for: .seconds(0.1)) }
+        try #require(model.isPlaying && model.currentTime > 0.5)
+        let stage = try Stage(PlayerArrangement(model: model, close: {}).toolbarVerticalBehavior(.disabled).environment(rig.history).preferredColorScheme(.dark), size: size)
+        defer { stage.close() }
+        try await Task.sleep(for: .seconds(1))
+        print("MOTION tall \(Int(size.width)): \(model.standing.map { "\($0.picture)" } ?? "nil")")
+        #expect(model.showsStanding)
+        var worst: [Double] = [], first: [Double] = []
+        for round in 0..<6 {
+            let costs = await stage.costs(frames: 30) { model.toggleControls() }
+            first.append(costs.first ?? 0) // (nothing has moved yet)
+            worst.append(costs.dropFirst().max() ?? 0)
+            print("MOTION tall \(Int(size.width)) \(round): mean \(String(format: "%.1f", costs.reduce(0, +) / 30)) worst \(String(format: "%.1f", costs.max() ?? 0)) ms |",
+                  costs.map { String(format: "%.0f", $0) }.joined(separator: " "))
+            try await Task.sleep(for: .seconds(0.4))
+        }
+        #expect(model.showsStanding)
+        // (the middle of the six: one that something else on the Mac held up doesn't count)
+        #expect(worst.sorted()[2] < 12, "The picture moves with a stop: a frame of it took \(worst) ms")
+        #expect(first.sorted()[2] < 33, "It's \(first) ms before the picture starts to move")
+        let before = Self.mainThreadSeconds()
+        try await Task.sleep(for: .seconds(2))
+        let load = (Self.mainThreadSeconds() - before) / 2
+        print(String(format: "MOTION tall %d still: %.0f%% of the main thread", Int(size.width), load * 100))
+        #expect(load < 0.3, "Left alone, the player takes \(load) of the main thread")
+    }
+
+    /// The half with the picture, iPhone Duo folded as a laptop (wide) or a book (tall): laid out, it stays so.
+    @Test(arguments: [CGSize(width: 669, height: 455), CGSize(width: 455, height: 669)])
+    func theFoldedPictureSettles(size: CGSize) async throws {
+        let rig = try await PlayerScenarioTests.Rig()
+        let model = rig.play()
+        defer { model.teardown() }
+        try await rig.begun()
+        model.setControlsOverlaid(false)
+        let stage = try Stage(VideoStageView(model: model).environment(rig.history).preferredColorScheme(.dark), size: size)
+        defer { stage.close() }
+        try await Task.sleep(for: .seconds(1))
+        #expect((model.standing != nil) == (size.height > size.width))
+        let before = Self.mainThreadSeconds()
+        try await Task.sleep(for: .seconds(1))
+        #expect(Self.mainThreadSeconds() - before < 0.3, "It's laid out again and again")
     }
 
     /// The main thread's own processor time (these tests run on it).

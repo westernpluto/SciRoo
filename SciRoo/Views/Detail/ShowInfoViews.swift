@@ -84,6 +84,8 @@ struct SynopsisText: View {
     let text: String
     /// Before it's opened up.
     var lines = 4
+    /// Shown with the rest of it.
+    var genres: [String] = []
     @State private var expanded = false
     /// The text's height in four lines, and in as many as it takes.
     @State private var shortHeight: CGFloat = 0
@@ -116,6 +118,7 @@ struct SynopsisText: View {
                     .hidden()
                     .accessibilityHidden(true)
                 }
+            if !genres.isEmpty, expanded || (fullHeight > 0 && !isLong) { GenreTags(genres: genres).padding(.vertical, 2).transition(.opacity) }
             if isLong {
                 Button(expanded ? "Less" : "More") { expanded.toggle() }
                     .font(.callout.weight(.semibold))

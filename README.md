@@ -157,21 +157,37 @@ The source lists two apps:
   the others are asked at once rather than one after another. Playback writes history at most
   every 8 seconds.
 
-Layouts use the width they get instead of splitting it: each tab is one navigation stack, and
-unfolded the same screens get bigger art, more grid columns, a hero with its synopsis and a wider
-show header. The fold only matters when the phone is half open
-like a book: then grids keep the hinge in a gutter and headers stay on one side.
-
 ## Built for iPhone Duo
+
+Every page is laid out for each way the phone is held, with nothing left empty that could show something:
+
+- **Closed**: pages start at the top of the screen. The system has its buttons down the side here, so a bar
+  along the top would hold nothing but a title. Posters are three across, and rows hold whole cards.
+- **Open**: two pages facing each other at the hinge (`Spread`), each scrolling by itself. A show is on the
+  left and its episodes are on the right, opened at the one to go on with; the schedule's week is on the
+  left and what airs, day by day, on the right; Browse has every list and genre on the screen at once.
+- **Half open**: the same pages, in the same places. Folding the phone moves nothing but the cards of a
+  grid, by a few points, to clear the hinge.
+- **Open and upright**: one wide column, with the system's bars along the top and bottom.
+
+The player shares each of these screens between the picture, its controls and the episodes:
+
+- **Open on its side**: the picture has all of it, with the controls over it and the episodes beside it
+  when you ask for them.
+- **Closed, or upright**: the picture is on top with everything else under it, and nothing over it. Touch
+  the picture for just the picture.
+- **Folded like a book**: the picture and its controls are on one page, the episodes on the other.
+- **Folded like a laptop**: the picture is on the half that stands up, the controls and a row of episodes
+  on the half that lies flat.
 
 | iPhone Duo guidance | How the app follows it |
 |---|---|
-| Resize with the scene, use system containers | `TabView` plus a `NavigationSplitView` in each tab. The outer display shows one column; the inner display shows list and detail side by side, split 50/50 around the fold. |
-| Vertical bars | Every toolbar item has an icon and a title. The Play action uses `.topBarPinnedTrailing` with `.visibilityPriority(.high)`. The audio menu uses `.axisBehavior(.verticalPreferred)`. Secondary actions are in the system `ToolbarOverflowMenu`. |
-| Arrangement views | The player is an **overlay `ArrangementView`**. With the phone flat, the controls float over the video. Partly fold it like a laptop and the video moves to the top half with a full control panel (scrubber, transport, episode list) below. Fold it like a book and they sit side by side. The controls read `overlayArrangementZIndex` to switch between the two layouts. |
+| Resize with the scene, use system containers | A `TabView` with a navigation stack in each tab. `ScreenShape` is measured from the scene and its safe areas and passed down in the environment. |
+| Vertical bars | Every toolbar item has an icon and a title, and Play on a show's page uses `.topBarPinnedTrailing` with `.visibilityPriority(.high)`. Where the bars are at the side the title is taken out of the top one (`toolbar(removing: .title)`), which gives the page 58 points more. |
+| Arrangement views | The player is an **overlay `ArrangementView`**, and its controls read `overlayArrangementZIndex` to tell a flat screen from a folded one. |
 | Full-screen video | The player sets `.toolbarVerticalBehavior(.disabled)`, as Apple suggests for video players. |
-| Reserved regions: the fold | The episode grid reads `GeometryProxy.reservedRegions(kind: .division, options: .includeInactive)`. On a device with a fold it always uses an even number of columns. In book pose it lays the grid out as two mirrored halves with the hinge in the gutter, and keeps the header in the leading half. |
-| Reserved regions: cameras | The player's top bar reads `.occlusion` regions and moves only as far as it must: sideways for a corner camera, down for a centered one. |
+| Reserved regions: the fold | `Spread` and the grids read `GeometryProxy.reservedRegions(kind: .division)`. Half open, a grid's cells are all one size, fill both sides, and none lies over the hinge. |
+| Reserved regions: cameras | The player's top buttons go where iOS would put a bar: sideways for a corner camera, down for a centered one. |
 | Multiple windows | Multiple scenes are on, so the inner display can show two windows. "Open in New Window" appears only when `supportsMultipleWindows` is true, which isn't the case on the outer display. |
 | No device or screen checks | Layout uses only container geometry, size classes and reserved regions. The app never checks `userInterfaceIdiom` or the screen size. |
 
@@ -299,7 +315,9 @@ kept stream none), and the last two modes save real pages from each site to `.bu
   - every state of the player on a real episode, a picture of each (`test8PlayerGallery`), and its
     menus open for a while as it plays (`test7MenusStayOpenWhileItPlays`), and its episode list on a
     season and on a thousand episodes (`test9EpisodesInThePlayer`), and the phone turned at any moment
-    (`test10TurningThePhone`: on a regular iPhone too, whose sides measure differently)
+    (`test10TurningThePhone`: on a regular iPhone too, whose sides measure differently), and everything
+    on both halves of a half-open iPhone Duo pressed (`test12FoldedPlayer`: fold the simulator first, a
+    test can't)
   - every transition in the app one after another, to be filmed (`test11Motion`)
   - a UI tour (Home → a show from Home → Browse → a listing → Schedule → Search → a show → playback → Library → Settings)
     with a screenshot per step, launch-to-feed time measured by the app, and flinging Home and a

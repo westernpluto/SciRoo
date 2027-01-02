@@ -70,6 +70,13 @@ nonisolated struct ShowInfo: Codable, Hashable, Sendable {
 
     var formatLabel: String? { Self.formatLabel(format) }
 
+    /// A source's episodes without the stray some list beside a movie, an "Episode 0" (One Piece's first):
+    /// taken for a series, the movie's page had Play start that.
+    static func withoutStrays(_ episodes: [Episode], format: String?, count: Int?) -> [Episode] {
+        guard format == "MOVIE", (count ?? 1) == 1, episodes.count > 1, episodes.contains(where: { $0.number == "1" }) else { return episodes }
+        return episodes.filter { $0.number != "0" }
+    }
+
     /// Not out yet: AniList says so and its start date (where known) is still to come. A
     /// source can list a placeholder episode for it; there's nothing to play.
     func isUnreleased(today: String) -> Bool {

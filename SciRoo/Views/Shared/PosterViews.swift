@@ -126,16 +126,7 @@ struct PosterCard: View {
                             .padding(6)
                     }
                 }
-            Text(title)
-                .font(.footnote.weight(.medium))
-                .lineLimit(2, reservesSpace: true)
-                .multilineTextAlignment(.leading)
-            if let caption, !caption.isEmpty {
-                Text(caption)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
+            CardWords(title: title, caption: caption, keepsPlace: width != nil)
         }
         .frame(width: width)
         .contentShape(.rect)
@@ -148,13 +139,43 @@ struct PosterCard: View {
     }
 }
 
+/// What a poster says under it: its title, and right under that (however long it is) one quiet line.
+struct CardWords: View {
+    let title: String
+    var caption: String?
+    var weight: Font.Weight = .medium
+    var tint: AnyShapeStyle = AnyShapeStyle(.secondary)
+    /// Along a row every card is as tall as the first one: each has the room of two lines, or the
+    /// posters over longer titles were smaller than the rest.
+    var keepsPlace = false
+
+    var body: some View {
+        let words = VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.footnote.weight(weight)).lineLimit(2)
+            if let caption, !caption.isEmpty { Text(caption).font(.caption2.weight(.medium)).foregroundStyle(tint).lineLimit(1) }
+        }
+        .multilineTextAlignment(.leading)
+        if keepsPlace {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: " \n ").font(.footnote.weight(weight))
+                if let caption, !caption.isEmpty { Text(verbatim: " ").font(.caption2.weight(.medium)) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .hidden()
+            .overlay(alignment: .topLeading) { words }
+        } else {
+            words
+        }
+    }
+}
+
 /// Posters in grey where a list's will be.
 struct PosterPlaceholders: View {
     let layout: FoldGridLayout
     var rows = 3
 
     var body: some View {
-        LazyVGrid(columns: layout.columns, alignment: .leading, spacing: 20) {
+        LazyVGrid(columns: layout.columns, alignment: .leading, spacing: 16) {
             ForEach(0..<(layout.columns.count * rows), id: \.self) { _ in
                 VStack(alignment: .leading, spacing: 7) {
                     RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.fill.tertiary).aspectRatio(2 / 3, contentMode: .fit)
@@ -176,6 +197,8 @@ struct PosterPlaceholders: View {
 struct SectionTitle: View {
     let title: String
     var destination: BrowseRoute?
+    /// As large as a page's own heading: it's at the top of one.
+    var isLarge = false
 
     var body: some View {
         Group {
@@ -193,8 +216,9 @@ struct SectionTitle: View {
                 Text(title)
             }
         }
-        .font(.title3.bold())
-        .padding(.horizontal, 20)
+        .font(isLarge ? .title.bold() : .title3.bold())
+        .lineLimit(1)
+        .padding(.horizontal, RowFit.margin)
         .accessibilityAddTraits(.isHeader)
     }
 }
@@ -265,43 +289,5 @@ extension View {
                 #endif
             }
         }
-    }
-}
-
-/// Width-aware layouts: "wide" is the unfolded inner display (and anything that size).
-nonisolated struct WideLayoutKey: EnvironmentKey {
-    #if os(macOS)
-    static let defaultValue = true // (its windows are never as narrow as a phone)
-    #else
-    static let defaultValue = false
-    #endif
-}
-
-nonisolated extension EnvironmentValues {
-    var isWideLayout: Bool {
-        get { self[WideLayoutKey.self] }
-        set { self[WideLayoutKey.self] = newValue }
-    }
-}
-
-extension View {
-    /// Measures the view's width and tells everything inside whether it's wide.
-    func measuresWideLayout(threshold: CGFloat = 560) -> some View {
-        #if os(macOS)
-        self
-        #else
-        modifier(WideLayoutReader(threshold: threshold))
-        #endif
-    }
-}
-
-private struct WideLayoutReader: ViewModifier {
-    let threshold: CGFloat
-    @State private var isWide = false
-
-    func body(content: Content) -> some View {
-        content
-            .environment(\.isWideLayout, isWide)
-            .onGeometryChange(for: Bool.self) { $0.size.width >= threshold } action: { isWide = $0 }
     }
 }

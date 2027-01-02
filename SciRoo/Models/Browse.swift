@@ -72,7 +72,7 @@ nonisolated struct BrowseCategory: Identifiable, Hashable, Codable, Sendable {
     static let genres: [BrowseCategory] = [
         "Action", "Romance", "Comedy", "Fantasy", "Adventure", "Drama", "Slice of Life", "Sci-Fi", "Mystery",
         "Supernatural", "Psychological", "Thriller", "Horror", "Sports", "Mecha", "Music", "Mahou Shoujo",
-    ].map(genre) + ["Isekai", "Shounen", "Seinen", "School", "Martial Arts", "Iyashikei"].map(tag)
+    ].map(genre) + ["Isekai", "Shounen", "Seinen", "School", "Martial Arts", "Iyashikei", "Magic"].map(tag) // (24: whole rows of two, three, four or six)
 }
 
 /// A show standing for a list or genre on its tile.

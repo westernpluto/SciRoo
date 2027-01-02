@@ -71,7 +71,7 @@ struct SciRooApp: App {
                     }
                     .browseDestinations()
                 }
-                .measuresWideLayout()
+                .measuresScreen()
                 .hostsPlayer()
                 .environment(history)
                 .environment(browse)
