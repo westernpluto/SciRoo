@@ -4,6 +4,9 @@ import Combine
 import MediaPlayer
 import Network
 import Observation
+#if os(macOS)
+import AppKit
+#endif
 
 /// Owns the AVPlayer for one player screen: resolves streams, tracks progress for history,
 /// renders subtitles, offers AniSkip intervals and publishes Now Playing info.
@@ -294,6 +297,7 @@ final class PlayerModel {
         guard !started else { return }
         started = true
         attachPlayer()
+        #if os(iOS)
         // headphones taken out: iOS paused it, and it stays paused as if you had
         NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
             .compactMap { note in
@@ -329,6 +333,15 @@ final class PlayerModel {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.routeChanged() }
             .store(in: &playerObservers)
+        #else
+        // the lid closed on it, or the Mac told to sleep: as leaving an iPhone's app is
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)
+            .sink { [weak self] _ in self?.appLeft() }
+            .store(in: &playerObservers)
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
+            .sink { [weak self] _ in self?.appReturned() }
+            .store(in: &playerObservers)
+        #endif
         isAirPlaying = StreamRoute.airPlaying
         watchNetwork()
         healthTask = Task { [weak self] in
@@ -347,6 +360,17 @@ final class PlayerModel {
     private func attachPlayer() {
         player.allowsExternalPlayback = true
         player.defaultRate = speed
+        #if os(macOS)
+        player.volume = volume
+        player.isMuted = isMuted
+        player.publisher(for: \.isExternalPlaybackActive)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] isAway in
+                StreamRoute.airPlaying = isAway
+                self?.routeChanged()
+            }
+            .store(in: &controlObservers)
+        #endif
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] time in
             guard let self else { return }
             let seconds = time.seconds
@@ -577,7 +601,9 @@ final class PlayerModel {
         detachPlayer()
         player = AVPlayer()
         attachPlayer()
+        #if os(iOS)
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        #endif
         if wasPlaying { load(resume: false, startAt: position, isRecovery: true) } else {
             currentTime = position ?? 0
             needsReopening = true
@@ -1032,6 +1058,20 @@ final class PlayerModel {
         preview.rest()
         seek(to: scrubTime)
         showControls()
+    }
+
+    /// The pointer's on the time line (nothing's moved yet): the picture there.
+    private(set) var peekTime: Double?
+
+    func peek(at seconds: Double?) {
+        guard seconds != peekTime else { return }
+        peekTime = seconds
+        guard let seconds, let stream, !isScrubbing else {
+            if seconds == nil, !isScrubbing { preview.rest() }
+            return
+        }
+        preview.open(stream)
+        preview.show(min(max(seconds, 0), max(duration, 0)))
     }
 
     func performSkip() {
@@ -1743,12 +1783,83 @@ final class PlayerModel {
     private func scheduleAutoHide(after seconds: Double = 4) {
         hideTask?.cancel()
         guard controlsOverlaid, controlsVisible, openMenus == 0, !UITesting.holdsControls else { return }
+        #if os(macOS)
+        guard !pointerIsOnControls else { return }
+        #endif
         hideTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             guard let self, !Task.isCancelled, self.isPlaying, !self.isScrubbing, self.controlsOverlaid, self.openMenus == 0 else { return }
             self.controlsVisible = false
         }
     }
+
+    #if os(macOS)
+    // MARK: A Mac's pointer, keys and volume
+
+    /// SciRoo's own loudness (the Mac's is on its keys), the same for every episode.
+    private(set) var volume: Float = UserDefaults.standard.object(forKey: Prefs.volume) as? Float ?? 1
+    private(set) var isMuted = false
+    @ObservationIgnored private var lastMove = Date.distantPast
+
+    func setVolume(_ value: Float) {
+        volume = min(max(value, 0), 1)
+        if isMuted, volume > 0 { isMuted = false }
+        player.volume = volume
+        player.isMuted = isMuted
+        UserDefaults.standard.set(volume, forKey: Prefs.volume)
+    }
+
+    func changeVolume(by step: Float) {
+        setVolume(((volume + step) * 10).rounded() / 10)
+        flash("Volume \(Int((volume * 100).rounded()))%")
+    }
+
+    func toggleMute() {
+        isMuted.toggle()
+        player.isMuted = isMuted
+        flash(isMuted ? "Muted" : "Volume \(Int((volume * 100).rounded()))%")
+    }
+
+    /// It moved over the player: the controls are up for as long as it goes on, and a while after.
+    func pointerMoved() {
+        let now = Date.now
+        if controlsVisible, now.timeIntervalSince(lastMove) < 0.25 { return }
+        lastMove = now
+        showControls()
+        scheduleAutoHide(after: 2.5)
+    }
+
+    /// It's on the controls themselves: they stay for as long as it is.
+    @ObservationIgnored var pointerIsOnControls = false {
+        didSet { if pointerIsOnControls { hideTask?.cancel() } else if oldValue { scheduleAutoHide(after: 2.5) } }
+    }
+
+    /// Out of the window: they go sooner.
+    func pointerLeft() {
+        pointerIsOnControls = false
+        scheduleAutoHide(after: 0.8)
+    }
+
+    /// Ten seconds by the arrow keys: how far shows where the word on things does, and the controls
+    /// stay as they are.
+    func keySkip(by delta: Double) {
+        skip(by: delta, quietly: true)
+        flash(delta > 0 ? "Forward 10 Seconds" : "Back 10 Seconds")
+    }
+
+    /// The episodes down the side of the window, the picture beside them.
+    var showsSidebar = false
+    /// Counts the times you've paused or played it, to show you did.
+    private(set) var toggles = 0
+
+    func toggleEpisodes() { if episodes.count > 1 { showsSidebar.toggle() } }
+
+    func toggleByHand() {
+        guard phase == .playing else { return }
+        togglePlay()
+        toggles += 1
+    }
+    #endif
 
     /// The stream as text to paste into a report: the episode, its source and server, its
     /// address and the headers its host wants (links are signed: they work for a few hours).
@@ -1799,6 +1910,9 @@ final class PlayerModel {
         if let artwork { info[MPMediaItemPropertyArtwork] = artwork.image }
         if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        #if os(macOS)
+        MPNowPlayingInfoCenter.default().playbackState = isPlaying ? .playing : .paused
+        #endif
     }
 
     /// The episode's still (or the show's poster) on the lock screen and in Control Centre.
@@ -1814,7 +1928,7 @@ final class PlayerModel {
     }
 
     /// (iOS asks for the picture on a thread of its own)
-    private nonisolated static func lockScreenArtwork(_ image: UIImage) -> MPMediaItemArtwork {
+    private nonisolated static func lockScreenArtwork(_ image: PlatformImage) -> MPMediaItemArtwork {
         MPMediaItemArtwork(boundsSize: image.size) { _ in image }
     }
 

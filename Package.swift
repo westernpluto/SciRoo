@@ -25,7 +25,7 @@ let package = Package(
             name: "SciRoo",
             path: "SciRoo",
             exclude: [
-                "Views", "Assets.xcassets", "Info.plist",
+                "Views", "Mac", "Assets.xcassets", "Info.plist",
                 "App/AppDelegate.swift", "App/RootView.swift", "App/SciRooApp.swift",
                 "Networking/CloudflareChallengeView.swift",
                 "Stores/DownloadStore.swift", "Stores/HLSDownloader.swift", "Stores/LocalStreamServer.swift",

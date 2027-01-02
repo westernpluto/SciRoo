@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 /// ASS subtitles as SciRoo's renderer draws them (see `ASSRenderer`), over the player's
 /// picture: each screen refresh asks for the frame at the player's own time (as the picture
@@ -7,7 +6,7 @@ import UIKit
 /// view, told where
 /// the picture is in it: fitted, everything stays on the picture; filled (the picture cut off
 /// at the edges), signs stay on what they translate and dialogue stays on screen.
-struct ASSSubtitleView: UIViewRepresentable {
+struct ASSSubtitleView {
     let renderer: ASSRenderer
     /// The video's own size (zero until known).
     let videoSize: CGSize
@@ -21,17 +20,27 @@ struct ASSSubtitleView: UIViewRepresentable {
     /// scrubbing, while you scrub).
     let time: @MainActor () -> Double
 
-    func makeUIView(context: Context) -> ASSSubtitleUIView { ASSSubtitleUIView() }
-
-    func updateUIView(_ view: ASSSubtitleUIView, context: Context) {
+    private func update(_ view: ASSSubtitleUIView) {
         view.configure(renderer: renderer, videoSize: videoSize, fill: fill, visible: visible,
                        textScale: textScale, bottomInset: bottomInset, time: time)
     }
-
-    static func dismantleUIView(_ view: ASSSubtitleUIView, coordinator: ()) { view.stop() }
 }
 
-final class ASSSubtitleUIView: UIView {
+#if os(macOS)
+extension ASSSubtitleView: NSViewRepresentable {
+    func makeNSView(context: Context) -> ASSSubtitleUIView { ASSSubtitleUIView() }
+    func updateNSView(_ view: ASSSubtitleUIView, context: Context) { update(view) }
+    static func dismantleNSView(_ view: ASSSubtitleUIView, coordinator: ()) { view.stop() }
+}
+#else
+extension ASSSubtitleView: UIViewRepresentable {
+    func makeUIView(context: Context) -> ASSSubtitleUIView { ASSSubtitleUIView() }
+    func updateUIView(_ view: ASSSubtitleUIView, context: Context) { update(view) }
+    static func dismantleUIView(_ view: ASSSubtitleUIView, coordinator: ()) { view.stop() }
+}
+#endif
+
+final class ASSSubtitleUIView: PlatformView {
     private let subtitles = CALayer()
     private var renderer: ASSRenderer?
     private var videoSize = CGSize.zero
@@ -49,11 +58,16 @@ final class ASSSubtitleUIView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        isUserInteractionEnabled = false
-        backgroundColor = .clear
         subtitles.contentsGravity = .resize
         subtitles.magnificationFilter = .linear
+        #if os(macOS)
+        wantsLayer = true
+        layer?.addSublayer(subtitles)
+        #else
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
         layer.addSublayer(subtitles)
+        #endif
     }
 
     required init?(coder: NSCoder) { fatalError("not used from a storyboard") }
@@ -72,12 +86,32 @@ final class ASSSubtitleUIView: UIView {
         step()
     }
 
+    #if os(macOS)
+    override var isFlipped: Bool { true } // (down from the top, as on an iPhone)
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        movedToWindow()
+    }
+
+    private func makeLink() -> CADisplayLink { displayLink(target: self, selector: #selector(step)) }
+    private var screenScale: CGFloat { window?.backingScaleFactor ?? 2 }
+    #else
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        movedToWindow()
+    }
+
+    private func makeLink() -> CADisplayLink { CADisplayLink(target: self, selector: #selector(step)) }
+    private var screenScale: CGFloat { window?.screen.scale ?? traitCollection.displayScale }
+    #endif
+
+    private func movedToWindow() {
         if window == nil {
             stop()
         } else if link == nil {
-            let link = CADisplayLink(target: self, selector: #selector(step))
+            let link = makeLink()
             link.preferredFrameRateRange = CAFrameRateRange(minimum: 24, maximum: 60, preferred: 60)
             link.add(to: .main, forMode: .common)
             self.link = link
@@ -107,7 +141,7 @@ final class ASSSubtitleUIView: UIView {
             return
         }
         let bounds = self.bounds
-        let scale = window?.screen.scale ?? traitCollection.displayScale
+        let scale = screenScale
         let pixels = CGSize(width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
         let shown = SubtitleOverlay.pictureRect(video: videoSize, in: bounds.size, fill: fill)
         let picture = CGRect(x: shown.minX * scale, y: shown.minY * scale,

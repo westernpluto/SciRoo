@@ -1,3 +1,4 @@
+#if os(iOS)
 import BackgroundTasks
 import UIKit
 
@@ -120,3 +121,4 @@ final class DownloadBackground {
         onForeground?()
     }
 }
+#endif

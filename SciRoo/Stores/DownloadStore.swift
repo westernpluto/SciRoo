@@ -717,8 +717,10 @@ nonisolated final class DownloadEngine: NSObject, URLSessionDownloadDelegate, @u
         }
     }
 
+    #if os(iOS)
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
         let identifier = session.configuration.identifier
         Task { @MainActor in AppDelegate.finishBackgroundEvents(identifier) }
     }
+    #endif
 }

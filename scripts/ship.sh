@@ -7,12 +7,13 @@
 #                                        (what isn't committed yet is included)
 #   scripts/ship.sh release 1.0.1 "What's new"
 #                                        a full SciRoo release; add --screenshots for fresh ones
+#   scripts/ship.sh mac                  only the Mac app, into build/mac (nothing published)
 #   scripts/ship.sh screenshots          the app folded, light and dark (build/shots)
 #   scripts/ship.sh e2e                  the live suites, layout snapshots and UI tour against the
 #                                        real sites, about 35 minutes (build/report/summary.md)
 #
-# The core tests, the simulator tests and the IPA are made side by side. If any of them fails,
-# nothing is pushed or published. Logs are in build/logs. The tests use an iPhone Duo simulator
+# The core tests go first (some time how fast things are), then the simulator tests, the IPA and the
+# Mac app side by side. If any of them fails, nothing is pushed or published. Logs are in build/logs. The tests use an iPhone Duo simulator
 # of their own ("SciRoo Tests"), made the first time and shut down afterwards.
 #
 # Needs Xcode 27.1 or later with its iOS simulator, and `gh` signed in to push and publish.
@@ -131,6 +132,35 @@ archive() {
   rm -rf "$OUT/Payload"
 }
 
+# MARK: The Mac app
+
+# mac_app CHANNEL VERSION BUILD → build/mac/SciRoo.app and build/SciRoo-Mac.zip, or the testing ones.
+# Signed only so that it runs ("ad hoc"): a copy that's been downloaded has to be allowed once in
+# System Settings → Privacy & Security.
+mac_app() {
+  local channel=$1 version=$2 build=$3 name=SciRoo zip="$OUT/SciRoo-Mac.zip" id="$BUNDLE_ID"
+  local variant=()
+  if [ "$channel" = testing ]; then
+    name="SciRoo β" zip="$OUT/SciRoo-Testing-Mac.zip" id="$BUNDLE_ID.testing"
+    variant=("INFOPLIST_KEY_CFBundleDisplayName=SciRoo β" ASSETCATALOG_COMPILER_APPICON_NAME=AppIcon-Testing)
+  fi
+  rm -rf "$OUT/mac" "$zip"
+  xcodebuild build PRODUCT_BUNDLE_IDENTIFIER="$id" ${variant[@]+"${variant[@]}"} -project "$PROJECT" -scheme "$SCHEME" \
+    -configuration Release -destination "generic/platform=macOS" -derivedDataPath "$OUT/DerivedData-mac" ARCHS=arm64 \
+    MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$build" "${FAST[@]}" DEBUG_INFORMATION_FORMAT=dwarf \
+    CLANG_COVERAGE_MAPPING=NO CLANG_ENABLE_CODE_COVERAGE=NO CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO > "$LOGS/mac.log" 2>&1 || return 1
+  mkdir "$OUT/mac"
+  local app="$OUT/mac/$name.app"
+  ditto "$OUT/DerivedData-mac/Build/Products/Release/SciRoo.app" "$app"
+  # (the scheme measures what its tests cover, and outside an archive builds the app for that too)
+  { codesign --verify --strict --deep "$app" && ! otool -l "$app/Contents/MacOS/SciRoo" | grep -q __llvm_prf \
+      && [ "$(plist "$app/Contents/Info.plist" CFBundleShortVersionString)" = "$version" ] \
+      && [ "$(plist "$app/Contents/Info.plist" CFBundleVersion)" = "$build" ] \
+      && [ "$(plist "$app/Contents/Info.plist" CFBundleIdentifier)" = "$id" ] \
+      && ditto -c -k --keepParent "$app" "$zip"; } >> "$LOGS/mac.log" 2>&1 \
+    || { echo "error: the Mac app's signature, version or id isn't what was asked for, or it's built for measuring tests" >> "$LOGS/mac.log"; return 1; }
+}
+
 plist() { /usr/libexec/PlistBuddy -c "Print :$2" "$1"; }
 
 # MARK: All of it, side by side
@@ -153,18 +183,21 @@ passed() { # NAME LOG
 
 # test_and_build CHANNEL VERSION BUILD
 test_and_build() {
-  local core sim ipa ok=yes started=$SECONDS
-  rm -f "$LOGS"/{core,test-build,test,archive}.log
+  local sim ipa mac ok=yes started=$SECONDS
+  rm -f "$LOGS"/{core,test-build,test,archive,mac}.log
   say "Testing and building SciRoo $2 ($3, $1)…"
+  # a few seconds, and on their own: with three builds going, those that time things come out slow
+  if core_tests; then passed "Core tests" "$LOGS/core.log"; else failed "Core tests" "$LOGS/core.log"; ok=no; fi
   boot_simulator
-  core_tests & core=$!
   simulator_tests & sim=$!
   archive "$@" & ipa=$!
-  if wait $core; then passed "Core tests" "$LOGS/core.log"; else failed "Core tests" "$LOGS/core.log"; ok=no; fi
+  mac_app "$@" & mac=$!
   if wait $sim; then passed "iPhone Duo tests" "$LOGS/test.log"
   else failed "iPhone Duo tests" "$LOGS/test-build.log" "$LOGS/test.log"; ok=no; fi
   if wait $ipa; then echo "✔ IPA: $(du -h "$OUT"/SciRoo*.ipa | sort -k2 | awk '{print $2 " (" $1 ")"}' | sed "s#$OUT/##" | paste -sd ' ' -)"
   else failed "IPA" "$LOGS/archive.log"; ok=no; fi
+  if wait $mac; then echo "✔ Mac app: $(du -h "$OUT"/SciRoo*-Mac.zip | awk '{print $2 " (" $1 ")"}' | sed "s#$OUT/##" | paste -sd ' ' -)"
+  else failed "Mac app" "$LOGS/mac.log"; ok=no; fi
   echo "  $((SECONDS - started)) seconds"
   [ "$ok" = yes ]
 }
@@ -228,10 +261,10 @@ with_retries() {
 }
 
 create_testing_release() { # TAG BUILD
-  local files=("$OUT/SciRoo-Testing.ipa" "$OUT/icon-testing.png" "$OUT/altsource.json")
+  local files=("$OUT/SciRoo-Testing.ipa" "$OUT/SciRoo-Testing-Mac.zip" "$OUT/icon-testing.png" "$OUT/altsource.json")
   gh release create "$1" "${files[@]}" --repo "$REPO" --target "$COMMIT" --prerelease --latest=false \
     --title "SciRoo (Testing) build $2" \
-    --notes "Testing build from ${COMMIT:0:7}. Installs next to the release as \"SciRoo β\"." && return 0
+    --notes "Testing build from ${COMMIT:0:7}. Installs next to the release as \"SciRoo β\". For a Mac: SciRoo-Testing-Mac.zip." && return 0
   # a try that failed halfway can leave the release behind: its files go up again
   gh release view "$1" --repo "$REPO" > /dev/null 2>&1 \
     && gh release upload "$1" "${files[@]}" --repo "$REPO" --clobber
@@ -262,7 +295,7 @@ publish_release() { # VERSION NOTES
   local tag="v$1" notes=$2 shots=() n=1 appearance
   say "Publishing SciRoo $1…"
   cp SciRoo/Assets.xcassets/AppIcon.appiconset/AppIcon.png "$OUT/icon.png"
-  local files=("$OUT/SciRoo.ipa" "$OUT/altsource.json" "$OUT/icon.png")
+  local files=("$OUT/SciRoo.ipa" "$OUT/SciRoo-Mac.zip" "$OUT/altsource.json" "$OUT/icon.png")
   # fresh screenshots if they were taken; otherwise the source keeps the ones it lists
   if [ "$SCREENSHOTS" = yes ]; then
     for appearance in light dark; do
@@ -372,6 +405,11 @@ case "$COMMAND" in
     push
     publish_release "$VERSION" "${WORDS[1]:-}"
     say "Released SciRoo $VERSION. AltStore source: $SOURCE_URL" ;;
+  mac)
+    lock
+    say "Building the Mac app…"
+    mac_app stable "$(base_version).0" 0 || { failed "Mac app" "$LOGS/mac.log"; exit 1; }
+    say "Built: build/mac/SciRoo.app" ;;
   screenshots)
     lock
     boot_simulator
@@ -381,6 +419,6 @@ case "$COMMAND" in
     lock
     end_to_end ;;
   *)
-    sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'
     exit 2 ;;
 esac

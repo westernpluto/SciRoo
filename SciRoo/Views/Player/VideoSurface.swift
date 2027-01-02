@@ -3,29 +3,31 @@ import SwiftUI
 
 /// AVPlayerLayer host with Picture in Picture (started from the controls, or automatically when
 /// leaving the app during playback).
-struct VideoSurface: UIViewRepresentable {
+struct VideoSurface {
     let model: PlayerModel
     let fill: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
-    func makeUIView(context: Context) -> PlayerLayerView {
+    private func makeView(_ coordinator: Coordinator) -> PlayerLayerView {
         let view = PlayerLayerView()
-        view.backgroundColor = .black
+        view.playerLayer.backgroundColor = CGColor(gray: 0, alpha: 1)
         view.playerLayer.player = model.player
         view.playerLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
 
         if AVPictureInPictureController.isPictureInPictureSupported() {
             let controller: AVPictureInPictureController? = AVPictureInPictureController(playerLayer: view.playerLayer)
+            #if os(iOS)
             controller?.canStartPictureInPictureAutomaticallyFromInline = true
-            controller?.delegate = context.coordinator
-            context.coordinator.controller = controller
+            #endif
+            controller?.delegate = coordinator
+            coordinator.controller = controller
             model.pictureInPicture = controller
         }
         return view
     }
 
-    func updateUIView(_ view: PlayerLayerView, context: Context) {
+    private func update(_ view: PlayerLayerView) {
         if view.playerLayer.player !== model.player { view.playerLayer.player = model.player } // a new one (see PlayerModel)
         let gravity: AVLayerVideoGravity = fill ? .resizeAspectFill : .resizeAspect
         guard view.playerLayer.videoGravity != gravity else { return }
@@ -60,7 +62,34 @@ struct VideoSurface: UIViewRepresentable {
     }
 }
 
+#if os(macOS)
+extension VideoSurface: NSViewRepresentable {
+    func makeNSView(context: Context) -> PlayerLayerView { makeView(context.coordinator) }
+    func updateNSView(_ view: PlayerLayerView, context: Context) { update(view) }
+}
+
+final class PlayerLayerView: NSView {
+    let playerLayer = AVPlayerLayer()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used from a storyboard") }
+
+    override func makeBackingLayer() -> CALayer { playerLayer }
+    /// (the mouse is for what's over the picture)
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+#else
+extension VideoSurface: UIViewRepresentable {
+    func makeUIView(context: Context) -> PlayerLayerView { makeView(context.coordinator) }
+    func updateUIView(_ view: PlayerLayerView, context: Context) { update(view) }
+}
+
 final class PlayerLayerView: UIView {
     override class var layerClass: AnyClass { AVPlayerLayer.self }
     var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
 }
+#endif

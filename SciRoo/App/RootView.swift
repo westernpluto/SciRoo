@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 nonisolated enum AppTab: String, Hashable, Sendable {
@@ -62,3 +63,4 @@ private struct SettingsButton: ViewModifier {
             .sheet(isPresented: $showsSettings) { SettingsView() }
     }
 }
+#endif

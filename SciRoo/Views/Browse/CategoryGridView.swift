@@ -23,7 +23,15 @@ struct CategoryGridView: View {
             .navigationTitle(category.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                #if os(macOS)
+                ToolbarSpacer(.flexible, placement: .primaryAction)
+                #endif
                 if !category.isMovies {
+                    #if os(macOS)
+                    ToolbarItem(placement: .primaryAction) {
+                        Picker("Show", selection: $kind) { ForEach(Discover.Kind.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented).labelsHidden()
+                    }
+                    #else
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
                             Picker("Show", selection: $kind) {
@@ -34,6 +42,7 @@ struct CategoryGridView: View {
                                                                        : "line.3.horizontal.decrease.circle.fill")
                         }
                     }
+                    #endif
                 }
             }
             // again only for another filter (not each time the screen comes back into view)
@@ -45,6 +54,20 @@ struct CategoryGridView: View {
         kind == .all ? category.title : "\(category.title) (\(kind.rawValue))"
     }
 
+    #if os(macOS)
+    @ViewBuilder
+    private var content: some View {
+        if items.isEmpty, case .failed(let error) = phase {
+            ListErrorView(error: error) { Task { await loadFirstPage() } }
+        } else {
+            MacPosterPage(title: category.title, items: folded, isLoading: phase != .loaded, isLoadingMore: loadingMore != nil, hasFailed: moreFailed) {
+                Task { await loadNextPage() }
+            }
+            .toolbar(removing: .title)
+            .reloads { await loadFirstPage(fresh: true) }
+        }
+    }
+    #else
     @ViewBuilder
     private var content: some View {
         if items.isEmpty {
@@ -94,7 +117,7 @@ struct CategoryGridView: View {
                     .padding(.bottom, 24)
                 }
             }
-            .refreshable { await loadFirstPage(fresh: true) }
+            .reloads { await loadFirstPage(fresh: true) }
             .onGeometryChange(for: FoldGeometry.self) { proxy in
                 FoldGeometry.read(proxy)
             } action: { newValue in
@@ -102,6 +125,8 @@ struct CategoryGridView: View {
             }
         }
     }
+
+    #endif
 
     /// Each series once (see SeriesFolding), opening the season you've been watching.
     private var folded: [BrowseItem] {
@@ -164,6 +189,7 @@ struct CategoryGridView: View {
     }
 }
 
+#if os(iOS)
 /// Every genre.
 struct GenreListView: View {
     @Environment(BrowseStore.self) private var store
@@ -178,3 +204,4 @@ struct GenreListView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 }
+#endif

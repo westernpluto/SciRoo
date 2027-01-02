@@ -383,7 +383,12 @@ nonisolated enum ShowInfoProvider {
         for (name, value) in integers { values[name] = value }
         if !values.isEmpty { body["variables"] = values }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await SafariHTTPClient.shared.session.data(for: request)
+        let data: Data, response: URLResponse
+        do {
+            (data, response) = try await SafariHTTPClient.shared.session.data(for: request)
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError() // (the page went away: nothing's wrong)
+        }
         let http = response as? HTTPURLResponse
         AniListGate.shared.record(remaining: http?.value(forHTTPHeaderField: "X-RateLimit-Remaining").flatMap { Int($0) })
         if http?.statusCode == 429 {

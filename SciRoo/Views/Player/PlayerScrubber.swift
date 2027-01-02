@@ -52,7 +52,16 @@ struct PlayerScrubber: View {
     /// Ends by itself if the system takes the touch away (a call, a notification pulled down).
     @GestureState private var isTouched = false
 
+    #if os(macOS)
+    /// A mouse needs less to hit; and the picture goes over the bar the line's in.
+    private static let thin: CGFloat = 5, thick: CGFloat = 9, room: CGFloat = 22, lift: CGFloat = -74
+    #else
+    private static let thin: CGFloat = 8, thick: CGFloat = 14, room = PlayerMetrics.button, lift: CGFloat = -52
+    #endif
+
     private var isActive: Bool { model.isScrubbing }
+    /// The picture's up: for a drag, or (a Mac's pointer) for a look.
+    private var showsPicture: Bool { isActive || model.peekTime != nil }
     private var total: Double { max(model.duration, 1) }
     private func x(_ time: Double) -> CGFloat { width * min(max(time / total, 0), 1) }
 
@@ -60,11 +69,13 @@ struct PlayerScrubber: View {
         let chapters = Chapter.all(model.skipIntervals, total: total, width: width)
         TrackLines(played: x(model.displayTime), loaded: x(model.bufferedUntil), chapters: chapters)
             .mask { TrackParts(breaks: chapters.flatMap { [$0.start, $0.end] }) }
-            .frame(height: isTouched || isActive ? 14 : 8)
+            .frame(height: isTouched || showsPicture ? Self.thick : Self.thin)
             .clipShape(.capsule)
             .frame(maxWidth: .infinity)
-            .frame(height: PlayerMetrics.button)
+            .frame(height: Self.room)
+            #if os(iOS)
             .overlay(alignment: .topLeading) { ChapterNames(chapters: chapters) }
+            #endif
             .contentShape(.rect)
             .onGeometryChange(for: CGFloat.self) { $0.size.width.settled } action: { width = max($0, 1) }
             // gliding between its four looks a second; right under your finger, and where a jump goes
@@ -73,17 +84,25 @@ struct PlayerScrubber: View {
                 // (always there, and only seen or not: its player needs a place to have its picture ready)
                 let size = ScrubBubble.size(along: width)
                 ScrubBubble(model: model, size: size)
-                    .scaleEffect(isActive ? 1 : 0.9, anchor: .bottom)
-                    .opacity(isActive ? 1 : 0)
-                    .offset(x: min(max(x(model.displayTime) - size.width / 2, -44), max(width + 44 - size.width, -44)), y: -52)
+                    .scaleEffect(showsPicture ? 1 : 0.9, anchor: .bottom)
+                    .opacity(showsPicture ? 1 : 0)
+                    .offset(x: min(max(x(isActive ? model.displayTime : model.peekTime ?? model.displayTime) - size.width / 2, -44), max(width + 44 - size.width, -44)), y: Self.lift)
             }
             .gesture(drag, isEnabled: model.duration > 0)
+            #if os(macOS)
+            .background {
+                PointerWatch(isInPlayer: true) { point in
+                    if let point, model.duration > 0 { model.peek(at: min(max(point.x / width, 0), 1) * total) } else { model.peek(at: nil) }
+                }
+            }
+            .onDisappear { model.peek(at: nil) }
+            #endif
             .onChange(of: isTouched) { _, touched in
                 guard !touched else { return }
                 origin = nil
                 model.endScrub()
             }
-            .animation(.spring(duration: 0.3, bounce: 0.2), value: isActive)
+            .animation(.spring(duration: 0.3, bounce: 0.2), value: showsPicture)
             .animation(.spring(duration: 0.3, bounce: 0.2), value: isTouched)
             .sensoryFeedback(.selection, trigger: isActive)
             .accessibilityRepresentation {
@@ -94,6 +113,18 @@ struct PlayerScrubber: View {
             }
     }
 
+    #if os(macOS)
+    /// A mouse is exact: the line goes where it's pressed, and along with it.
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 0)
+            .updating($isTouched) { _, touched, _ in touched = true }
+            .onChanged { mouse in
+                if !model.isScrubbing { model.beginScrub() }
+                model.scrub(to: mouse.location.x / width * total)
+            }
+            .onEnded { _ in model.endScrub() }
+    }
+    #else
     private var drag: some Gesture {
         DragGesture(minimumDistance: 0)
             .updating($isTouched) { _, touched, _ in touched = true }
@@ -116,6 +147,7 @@ struct PlayerScrubber: View {
                 origin = nil
             }
     }
+    #endif
 }
 
 /// A part of the episode with a name, where it is on the line, and where its name goes.
@@ -242,8 +274,9 @@ private struct ScrubBubble: View {
                 .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.35), lineWidth: 1.5) }
                 .background { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.black).shadow(color: .black.opacity(0.5), radius: 14, y: 6) }
             HStack(spacing: 6) {
-                if let here = model.skipIntervals.first(where: { $0.contains(model.scrubTime) }) { Text(Chapter.name(here)).foregroundStyle(.tint).brightness(0.12) }
-                Text(TimeFormat.string(model.scrubTime)).monospacedDigit().foregroundStyle(.white)
+                let time = model.isScrubbing ? model.scrubTime : model.peekTime ?? model.scrubTime
+                if let here = model.skipIntervals.first(where: { $0.contains(time) }) { Text(Chapter.name(here)).foregroundStyle(.tint).brightness(0.12) }
+                Text(TimeFormat.string(time)).monospacedDigit().foregroundStyle(.white)
             }
             .font(.callout.weight(.bold))
             .shadow(color: .black.opacity(0.7), radius: 5)
@@ -255,18 +288,28 @@ private struct ScrubBubble: View {
     }
 }
 
-struct PreviewSurface: UIViewRepresentable {
+struct PreviewSurface {
     let player: AVPlayer
 
-    func makeUIView(context: Context) -> PlayerLayerView {
+    private func makeView() -> PlayerLayerView {
         let view = PlayerLayerView()
         view.playerLayer.player = player
         view.playerLayer.videoGravity = .resizeAspectFill
         return view
     }
+}
 
+#if os(macOS)
+extension PreviewSurface: NSViewRepresentable {
+    func makeNSView(context: Context) -> PlayerLayerView { makeView() }
+    func updateNSView(_ view: PlayerLayerView, context: Context) {}
+}
+#else
+extension PreviewSurface: UIViewRepresentable {
+    func makeUIView(context: Context) -> PlayerLayerView { makeView() }
     func updateUIView(_ view: PlayerLayerView, context: Context) {}
 }
+#endif
 
 /// A second, silent player that never plays: it's moved to wherever the scrubber is, on the
 /// stream's smallest picture, so you see where you're going while the episode stays put. It's made

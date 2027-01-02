@@ -46,9 +46,14 @@ enum StreamRoute {
         return passedOn
     }
 
+    #if os(macOS)
+    /// (the player itself knows, on a Mac: see `PlayerModel.attachPlayer`)
+    static var airPlaying = false
+    #else
     static var airPlaying: Bool {
         AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
     }
+    #endif
 
     /// Not sure in time: it plays as it is.
     @concurrent

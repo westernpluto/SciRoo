@@ -81,7 +81,7 @@ nonisolated struct CategoryArt: Codable, Hashable, Sendable {
 }
 
 /// One page of a list.
-nonisolated struct CategoryPage: Sendable {
+nonisolated struct CategoryPage: Codable, Sendable {
     var items: [BrowseItem]
     var page: Int
     var lastPage: Int

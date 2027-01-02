@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// What you've watched and what you've downloaded.
@@ -158,20 +159,10 @@ private struct DownloadRow: View {
         if let rate = live.rate, rate > 0 {
             parts.append("\(size(Int64(rate)))/s")
             if let total = live.total, total > live.bytes {
-                parts.append(Self.timeLeft(Double(total - live.bytes) / rate))
+                parts.append(DownloadTime.left(Double(total - live.bytes) / rate))
             }
         }
         return parts.joined(separator: " · ")
-    }
-
-    static func timeLeft(_ seconds: Double) -> String {
-        switch seconds {
-        case ..<60: return "under a minute left"
-        case ..<3600: return "\(Int((seconds / 60).rounded(.up))) min left"
-        default:
-            let minutes = Int((seconds / 60).rounded(.up))
-            return "\(minutes / 60) h \(minutes % 60) min left"
-        }
     }
 
     @ViewBuilder
@@ -206,3 +197,4 @@ private struct DownloadRow: View {
         }
     }
 }
+#endif

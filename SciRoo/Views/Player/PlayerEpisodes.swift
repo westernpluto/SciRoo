@@ -355,7 +355,7 @@ struct EpisodeList: View {
             }
             .contentMargins(.top, axis == .vertical ? 8 : 0, for: .scrollContent)
             .contentMargins(.bottom, axis == .vertical ? bottom : 0, for: .scrollContent)
-            .scrollIndicators(.hidden)
+            .scrollIndicators(.never)
             .scrollClipDisabled(axis == .horizontal)
             .overlay(alignment: .bottom) {
                 // rows go into the black at the foot instead of being cut (black over them: fading
@@ -632,23 +632,37 @@ private struct NowPlayingBars: View {
 
     /// Core Animation moves them, once told: a symbol's own effect is drawn again by the app for
     /// every frame, over a playing video.
+    #if os(macOS)
+    private struct Bars: NSViewRepresentable {
+        let isMoving: Bool
+
+        func makeNSView(context: Context) -> BarsView { BarsView() }
+        func updateNSView(_ view: BarsView, context: Context) { view.isMoving = isMoving }
+    }
+    #else
     private struct Bars: UIViewRepresentable {
         let isMoving: Bool
 
         func makeUIView(context: Context) -> BarsView { BarsView() }
         func updateUIView(_ view: BarsView, context: Context) { view.isMoving = isMoving }
     }
+    #endif
 
-    private final class BarsView: UIView {
+    private final class BarsView: PlatformView {
         private static let rest: [CGFloat] = [0.42, 0.85, 0.6, 0.34]
         private let bars = BarsView.rest.map { _ in CALayer() }
         var isMoving = false { didSet { if isMoving != oldValue { move() } } }
 
         override init(frame: CGRect) {
             super.init(frame: frame)
+            #if os(macOS)
+            wantsLayer = true
+            let layer = layer!
+            #else
             isUserInteractionEnabled = false
+            #endif
             for (bar, rest) in zip(bars, Self.rest) {
-                bar.backgroundColor = UIColor.white.cgColor
+                bar.backgroundColor = CGColor(gray: 1, alpha: 1)
                 bar.bounds = CGRect(x: 0, y: 0, width: 3, height: 18)
                 bar.cornerRadius = 1.5
                 bar.transform = CATransform3DMakeScale(1, rest, 1)
@@ -658,8 +672,20 @@ private struct NowPlayingBars: View {
 
         required init?(coder: NSCoder) { fatalError("not used from a storyboard") }
 
+        #if os(macOS)
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func layout() {
+            super.layout()
+            place()
+        }
+        #else
         override func layoutSubviews() {
             super.layoutSubviews()
+            place()
+        }
+        #endif
+
+        private func place() {
             for (index, bar) in bars.enumerated() {
                 bar.position = CGPoint(x: bounds.midX + (CGFloat(index) - 1.5) * 5.5, y: bounds.midY)
             }

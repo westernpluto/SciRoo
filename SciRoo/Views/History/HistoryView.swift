@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// What you've watched, most recent first, as posters with your progress on them. The grid
@@ -54,3 +55,4 @@ struct HistoryView: View {
         }
     }
 }
+#endif

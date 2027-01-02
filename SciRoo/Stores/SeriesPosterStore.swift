@@ -13,6 +13,7 @@ final class SeriesPosterStore {
     private(set) var posters: [String: URL] = [:]
     private(set) var series: [String: Int] = [:]
     private(set) var fanarts: [String: URL] = [:]
+    private(set) var logos: [String: URL] = [:]
     /// Titles with no database art: their listings show the site's.
     private(set) var missed: Set<String> = []
     /// Titles whose lookup took longer than `patience`: the site's art meanwhile.
@@ -26,6 +27,7 @@ final class SeriesPosterStore {
         var poster: URL?
         var series: Int?
         var fanart: URL? = nil
+        var logo: URL? = nil
         var date: Date
     }
 
@@ -60,6 +62,7 @@ final class SeriesPosterStore {
         posters = saved.compactMapValues(\.poster)
         series = saved.compactMapValues(\.series)
         fanarts = saved.compactMapValues(\.fanart)
+        logos = saved.compactMapValues(\.logo)
         missed = Set(saved.filter { $0.value.poster == nil }.keys)
     }
 
@@ -77,6 +80,11 @@ final class SeriesPosterStore {
     /// The series' wide background, when TheTVDB has one.
     func fanart(for anime: Anime) -> URL? {
         fanarts[Anime.matchKey(anime.title)]
+    }
+
+    /// The series' name as its titles draw it, when TheTVDB has that.
+    func logo(for anime: Anime) -> URL? {
+        logos[Anime.matchKey(anime.title)]
     }
 
     /// Which series a listing is: TheTVDB's when known, else its title without its season
@@ -114,7 +122,7 @@ final class SeriesPosterStore {
         if let id, series[key] != id { series[key] = id }
         if poster != nil { requestedAt[key] = nil }
         saved[key] = Saved(poster: poster ?? saved[key]?.poster, series: id ?? saved[key]?.series,
-                           fanart: saved[key]?.fanart, date: .now)
+                           fanart: saved[key]?.fanart, logo: saved[key]?.logo, date: .now)
         scheduleSave()
     }
 
@@ -161,18 +169,20 @@ final class SeriesPosterStore {
             }
             for (key, _) in batch { asking.remove(key) }
             // not answered: asked again when shown again
-            var newPosters = posters, newSeries = series, newFanarts = fanarts, newMissed = missed
+            var newPosters = posters, newSeries = series, newFanarts = fanarts, newLogos = logos, newMissed = missed
             for (key, artwork) in answers {
                 let poster = artwork.poster ?? covers[key]
-                saved[key] = Saved(poster: poster, series: artwork.series, fanart: artwork.fanart, date: .now)
+                saved[key] = Saved(poster: poster, series: artwork.series, fanart: artwork.fanart, logo: artwork.logo, date: .now)
                 requestedAt[key] = nil
                 if let poster { newPosters[key] = poster } else { newMissed.insert(key) }
                 if let id = artwork.series { newSeries[key] = id }
                 if let fanart = artwork.fanart { newFanarts[key] = fanart }
+                if let logo = artwork.logo { newLogos[key] = logo }
             }
             if newPosters != posters { posters = newPosters }
             if newSeries != series { series = newSeries }
             if newFanarts != fanarts { fanarts = newFanarts }
+            if newLogos != logos { logos = newLogos }
             if newMissed != missed { missed = newMissed }
             if !answers.isEmpty { scheduleSave() }
         }

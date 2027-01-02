@@ -1,7 +1,7 @@
 import AVKit
 import SwiftUI
-import UIKit
 
+#if os(iOS)
 /// A button that opens a system menu. The menu's made when it opens and left alone after, so
 /// nothing that happens to the episode redraws it while you read it; and the player hears when
 /// it opens and closes, so the controls it hangs from stay up as long as it does. (SwiftUI's
@@ -10,7 +10,7 @@ struct PlayerMenuButton: UIViewRepresentable {
     let title: String
     let symbol: String
     var isEnabled = true
-    let content: @MainActor () -> [UIMenuElement]
+    let content: @MainActor () -> [MenuLine]
     let onOpen: @MainActor (Bool) -> Void
 
     func makeUIView(context: Context) -> MenuButton {
@@ -41,14 +41,14 @@ struct PlayerMenuButton: UIViewRepresentable {
     static func dismantleUIView(_ button: MenuButton, coordinator: ()) { button.wentAway() }
 
     final class MenuButton: UIButton {
-        var content: (@MainActor () -> [UIMenuElement])?
+        var content: (@MainActor () -> [MenuLine])?
         var onOpen: (@MainActor (Bool) -> Void)?
         var symbol = ""
         private var isOpen = false
 
         override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                              configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
-            menu = UIMenu(children: content?() ?? [])
+            menu = UIMenu(children: elements)
             return super.contextMenuInteraction(interaction, configurationForMenuAtLocation: location)
         }
 
@@ -73,10 +73,12 @@ struct PlayerMenuButton: UIViewRepresentable {
 
         /// An item that stays open changed something the menu shows.
         func refreshMenu() {
-            contextMenuInteraction?.updateVisibleMenu { [content] visible in
-                visible.identifier == self.menu?.identifier ? visible.replacingChildren(content?() ?? []) : visible
+            contextMenuInteraction?.updateVisibleMenu { visible in
+                visible.identifier == self.menu?.identifier ? visible.replacingChildren(self.elements) : visible
             }
         }
+
+        private var elements: [UIMenuElement] { (content?() ?? []).map(\.element) }
 
         override var isHighlighted: Bool {
             didSet {
@@ -89,29 +91,72 @@ struct PlayerMenuButton: UIViewRepresentable {
     }
 }
 
+private extension MenuLine {
+    /// As iOS's menus have it.
+    var element: UIMenuElement {
+        let image = symbol.flatMap { UIImage(systemName: $0) }
+        switch kind {
+        case .action(let isOn, let isEnabled, let staysOpen, let perform):
+            var attributes: UIMenuElement.Attributes = []
+            if !isEnabled { attributes.insert(.disabled) }
+            if staysOpen { attributes.insert(.keepsMenuPresented) }
+            return UIAction(title: title, image: image, attributes: attributes, state: isOn ? .on : .off) { action in
+                perform()
+                if staysOpen { (action.sender as? PlayerMenuButton.MenuButton)?.refreshMenu() }
+            }
+        case .submenu(let lines, let isOneOf):
+            let menu = UIMenu(title: title, image: image, options: isOneOf ? .singleSelection : [], children: lines.map(\.element))
+            menu.subtitle = subtitle
+            return menu
+        case .section(let lines, let isOneOf):
+            return UIMenu(title: title, options: isOneOf ? [.displayInline, .singleSelection] : .displayInline, children: lines.map(\.element))
+        }
+    }
+}
+#endif
+
 // MARK: - What the menus hold
+
+/// A line of one of the player's menus, whichever system draws it.
+struct MenuLine {
+    enum Kind {
+        /// `staysOpen`: the menu's still there after (where the system can).
+        case action(isOn: Bool, isEnabled: Bool, staysOpen: Bool, perform: @MainActor () -> Void)
+        /// `isOneOf`: one of them is always the one in use.
+        case submenu([MenuLine], isOneOf: Bool)
+        /// Between lines of its own, under its title if it has one.
+        case section([MenuLine], isOneOf: Bool)
+    }
+
+    var title = ""
+    var symbol: String?
+    /// Small, under the title (a submenu's choice).
+    var subtitle: String?
+    let kind: Kind
+
+    static func action(_ title: String, _ symbol: String? = nil, isOn: Bool = false, isEnabled: Bool = true, staysOpen: Bool = false,
+                       perform: @escaping @MainActor () -> Void) -> MenuLine {
+        MenuLine(title: title, symbol: symbol, kind: .action(isOn: isOn, isEnabled: isEnabled, staysOpen: staysOpen, perform: perform))
+    }
+
+    static func section(_ lines: [MenuLine], title: String = "", isOneOf: Bool = false) -> MenuLine {
+        MenuLine(title: title, kind: .section(lines, isOneOf: isOneOf))
+    }
+}
 
 /// The player's menus, as they are the moment they're opened.
 @MainActor
 enum PlayerMenus {
     /// A submenu of choices, the one in use beside its title.
     private static func choices<Value: Equatable>(_ title: String, _ symbol: String, _ values: [(label: String, value: Value)],
-                                                  current: Value, pick: @escaping @MainActor (Value) -> Void) -> UIMenu {
-        let actions = values.map { item in
-            UIAction(title: item.label, state: item.value == current ? .on : .off) { _ in pick(item.value) }
-        }
-        let menu = UIMenu(title: title, image: UIImage(systemName: symbol), options: .singleSelection, children: actions)
-        menu.subtitle = values.first { $0.value == current }?.label
-        return menu
+                                                  current: Value, pick: @escaping @MainActor (Value) -> Void) -> MenuLine {
+        let lines = values.map { item in MenuLine.action(item.label, isOn: item.value == current) { pick(item.value) } }
+        return MenuLine(title: title, symbol: symbol, subtitle: values.first { $0.value == current }?.label, kind: .submenu(lines, isOneOf: true))
     }
 
-    private static func section(_ children: [UIMenuElement], title: String = "") -> UIMenu {
-        UIMenu(title: title, options: .displayInline, children: children)
-    }
-
-    static func options(_ model: PlayerModel) -> [UIMenuElement] {
+    static func options(_ model: PlayerModel) -> [MenuLine] {
         let qualities = [("Auto", 0)] + model.variants.filter { $0.height > 0 }.map { ($0.label, $0.height) }
-        let playback = section([
+        let playback = MenuLine.section([
             choices("Speed", "gauge.with.dots.needle.67percent", PlayerModel.speeds.map { (SpeedLabel.text($0), $0) },
                     current: model.speed) { model.setSpeed($0) },
             choices("Quality", "sparkles.tv", qualities.map { (label: $0.0, value: $0.1) }, current: model.quality) { model.setQuality($0) },
@@ -119,88 +164,74 @@ enum PlayerMenus {
             source(model),
         ])
 
-        let fills = UIAction(title: "Fill Screen", image: UIImage(systemName: "arrow.up.left.and.arrow.down.right"),
-                             state: model.videoFill ? .on : .off) { _ in
+        let fills = MenuLine.action("Fill Screen", "arrow.up.left.and.arrow.down.right", isOn: model.videoFill) {
             withAnimation(.smooth) { model.videoFill.toggle() }
         }
         let timers: [(label: String, value: PlayerModel.SleepTimer)] = [("Off", .off)]
             + [15, 30, 45, 60].map { ("\($0) Minutes", .minutes($0)) } + [("End of Episode", .endOfEpisode)]
-        var viewing: [UIMenuElement] = [choices("Sleep Timer", "moon.zzz", timers, current: model.sleep) { model.setSleep($0) }, fills]
-        if model.controlsOverlaid {
-            viewing.append(UIAction(title: "Lock Controls", image: UIImage(systemName: "lock")) { _ in model.lock() })
-        }
+        var viewing = [choices("Sleep Timer", "moon.zzz", timers, current: model.sleep) { model.setSleep($0) }, fills]
+        #if os(iOS) // (a Mac has no screen to touch by accident)
+        if model.controlsOverlaid { viewing.append(.action("Lock Controls", "lock") { model.lock() }) }
+        #endif
 
-        let download = switch model.download?.state {
-        case .finished?:
-            UIAction(title: "Downloaded", image: UIImage(systemName: "checkmark.circle"), attributes: .disabled) { _ in }
-        case .downloading?, .queued?:
-            UIAction(title: "Downloading…", image: UIImage(systemName: "arrow.down.circle"), attributes: .disabled) { _ in }
-        case let state:
-            UIAction(title: state == .paused ? "Resume Download" : "Download Episode",
-                     image: UIImage(systemName: "arrow.down.circle")) { _ in model.downloadEpisode() }
+        let download: MenuLine = switch model.download?.state {
+        case .finished?: .action("Downloaded", "checkmark.circle", isEnabled: false) {}
+        case .downloading?, .queued?: .action("Downloading…", "arrow.down.circle", isEnabled: false) {}
+        case let state: .action(state == .paused ? "Resume Download" : "Download Episode", "arrow.down.circle") { model.downloadEpisode() }
         }
-        return [playback, section(viewing), section([download])]
+        return [playback, .section(viewing), .section([download])]
     }
 
     /// Another source's copy of this episode, from where you are (missing subtitles…), and this
     /// one's stream: another server for it, or its link.
-    private static func source(_ model: PlayerModel) -> UIMenu {
+    private static func source(_ model: PlayerModel) -> MenuLine {
         let sources = choices("Source", "arrow.triangle.branch", model.sourceChoices.map { ($0.name, $0) },
                               current: model.currentSource) { model.switchSource(to: $0) }
-        var stream: [UIMenuElement] = []
+        var stream: [MenuLine] = []
         if model.canSwitchServer {
-            stream.append(UIAction(title: "Try Another Server", image: UIImage(systemName: "arrow.triangle.2.circlepath")) { _ in
-                model.switchServer()
-            })
+            stream.append(.action("Try Another Server", "arrow.triangle.2.circlepath") { model.switchServer() })
         }
         if model.stream?.isOffline == false {
             // for reporting a problem with a stream: where it comes from, and what its host wants
-            stream.append(UIAction(title: "Copy Stream Link", image: UIImage(systemName: "link")) { _ in
-                UIPasteboard.general.string = model.streamReport
+            stream.append(.action("Copy Stream Link", "link") {
+                Clipboard.copy(model.streamReport)
                 model.flash("Stream link copied")
             })
         }
-        guard !stream.isEmpty else { return sources }
-        let menu = UIMenu(title: sources.title, image: sources.image, children: [
-            UIMenu(options: [.displayInline, .singleSelection], children: sources.children), section(stream),
-        ])
-        menu.subtitle = sources.subtitle
-        return menu
+        guard !stream.isEmpty, case .submenu(let lines, _) = sources.kind else { return sources }
+        return MenuLine(title: sources.title, symbol: sources.symbol, subtitle: sources.subtitle,
+                        kind: .submenu([.section(lines, isOneOf: true), .section(stream)], isOneOf: false))
     }
 
-    static func subtitles(_ model: PlayerModel) -> [UIMenuElement] {
-        let off = UIAction(title: "Off", state: model.subtitlesEnabled ? .off : .on) { _ in model.setSubtitlesEnabled(false) }
-        var tracks: [UIMenuElement] = model.subtitleTracks.map { track in
-            UIAction(title: track.label, state: model.subtitlesEnabled && model.selectedSubtitle == track ? .on : .off) { _ in
+    static func subtitles(_ model: PlayerModel) -> [MenuLine] {
+        let off = MenuLine.action("Off", isOn: !model.subtitlesEnabled) { model.setSubtitlesEnabled(false) }
+        var tracks = model.subtitleTracks.map { track in
+            MenuLine.action(track.label, isOn: model.subtitlesEnabled && model.selectedSubtitle == track) {
                 if model.selectedSubtitle != track { model.selectSubtitle(track) }
                 model.setSubtitlesEnabled(true)
             }
         }
         if tracks.isEmpty { // the stream's own, which have no names
-            tracks = [UIAction(title: "On", state: model.subtitlesEnabled ? .on : .off) { _ in model.setSubtitlesEnabled(true) }]
+            tracks = [.action("On", isOn: model.subtitlesEnabled) { model.setSubtitlesEnabled(true) }]
         }
-        var menu: [UIMenuElement] = [UIMenu(options: [.displayInline, .singleSelection], children: [off] + tracks)]
+        var menu: [MenuLine] = [.section([off] + tracks, isOneOf: true)]
 
         let defaults = UserDefaults.standard
         let scale = defaults.object(forKey: Prefs.subtitleScale) as? Double ?? 1
         let sizes: [(label: String, value: Double)] = [("Small", 0.8), ("Standard", 1), ("Large", 1.2), ("Extra Large", 1.5)]
         let nearest = sizes.min { abs($0.value - scale) < abs($1.value - scale) }?.value ?? 1
-        menu.append(section([choices("Size", "textformat.size", sizes, current: nearest) { defaults.set($0, forKey: Prefs.subtitleScale) }]))
+        menu.append(.section([choices("Size", "textformat.size", sizes, current: nearest) { defaults.set($0, forKey: Prefs.subtitleScale) }]))
 
         // for a file that's off from its video: a quarter second a tap, the menu staying open
         if model.canTimeSubtitles {
-            func nudge(_ title: String, _ symbol: String, _ change: @escaping @MainActor () -> Void) -> UIAction {
-                UIAction(title: title, image: UIImage(systemName: symbol), attributes: .keepsMenuPresented) { action in
-                    change()
-                    (action.sender as? PlayerMenuButton.MenuButton)?.refreshMenu()
-                }
-            }
-            var timing = [nudge("Show Earlier", "minus") { model.nudgeSubtitles(by: -SubtitleTiming.step) },
-                          nudge("Show Later", "plus") { model.nudgeSubtitles(by: SubtitleTiming.step) }]
+            var timing: [MenuLine] = [
+                .action("Show Earlier", "minus", staysOpen: true) { model.nudgeSubtitles(by: -SubtitleTiming.step) },
+                .action("Show Later", "plus", staysOpen: true) { model.nudgeSubtitles(by: SubtitleTiming.step) },
+            ]
             if model.subtitleDelay != 0 {
-                timing.append(nudge("Reset", "arrow.counterclockwise") { model.setSubtitleDelay(0) })
+                timing.append(.action("Reset", "arrow.counterclockwise", staysOpen: true) { model.setSubtitleDelay(0) })
             }
-            menu.append(section(timing, title: "Timing: \(SubtitleTiming.describe(model.subtitleDelay))"))
+            menu.append(.section(timing, title: "Timing: \(SubtitleTiming.describe(model.subtitleDelay))"))
         }
         return menu
     }
@@ -212,6 +243,7 @@ enum SpeedLabel {
 
 // MARK: - AirPlay
 
+#if os(iOS)
 /// AirPlay, as one of the player's own buttons. iOS's picker is a view of its own that takes the
 /// touch away as it opens, so a button drawn around it never heard the finger lift and stayed
 /// pressed in: here it's out of sight, and opened by a button like the rest.
@@ -252,3 +284,4 @@ struct AirPlayButton: View {
         func updateUIView(_ view: AVRoutePickerView, context: Context) {}
     }
 }
+#endif

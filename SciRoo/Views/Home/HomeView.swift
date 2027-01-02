@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// The home page: the spotlight, what you were watching, then a few lists from AniList (what's
@@ -284,3 +285,4 @@ struct FlowLayout: Layout {
         return rows.filter { !$0.indices.isEmpty }
     }
 }
+#endif

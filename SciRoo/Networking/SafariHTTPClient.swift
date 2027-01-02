@@ -11,8 +11,13 @@ import FoundationNetworking // URLSession on Linux
 nonisolated final class SafariHTTPClient: Sendable {
     static let shared = SafariHTTPClient()
 
+    #if os(macOS)
+    /// Safari on a Mac (which has said 10_15_7 whatever the Mac runs, for years).
+    static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.1 Safari/605.1.15"
+    #else
     /// Safari 26+ on iOS freezes the OS token at 18_6 in its user agent.
     static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.1 Mobile/15E148 Safari/604.1"
+    #endif
 
     let session: URLSession
 

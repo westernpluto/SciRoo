@@ -764,7 +764,7 @@ nonisolated enum DownloadRetry {
             return .done
         case 429, 503:
             guard attempt < attempts else {
-                return .fail("The video server kept asking to slow down. Tap to carry on: it picks up where it stopped.")
+                return .fail("The video server kept asking to slow down. Start it again to carry on: it picks up where it stopped.")
             }
             let asked = retryAfter.flatMap { Self.retryAfter($0, now: now) }
             return .retry(after: min(max(asked ?? backoff(attempt, jitter: jitter), 1), 300), slowDown: true)

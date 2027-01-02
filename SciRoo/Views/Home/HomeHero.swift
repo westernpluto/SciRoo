@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// The top of Home: what's trending, one show at a time, its art across the whole top of the
@@ -261,3 +262,4 @@ struct ResumeCard: View {
         }
     }
 }
+#endif

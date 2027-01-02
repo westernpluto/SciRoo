@@ -322,7 +322,7 @@ final class HLSDownloader {
             jobs[id]?.status = "Waiting for the network…"
         case .refresh:
             guard job.refreshes < 2 else {
-                fail(id, "The video's links stopped working (HTTP \(result.status ?? 0)). Tap to try again.")
+                fail(id, "The video's links stopped working (HTTP \(result.status ?? 0)). Start it again to carry on.")
                 return
             }
             await refresh(id)

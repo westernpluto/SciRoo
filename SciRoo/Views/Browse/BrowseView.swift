@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// AniList's lists and genres, each a tile in its own colour with a show from it leaning out of the
@@ -108,3 +109,4 @@ struct CategoryTile: View {
             .hoverEffect()
     }
 }
+#endif

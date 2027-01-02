@@ -45,9 +45,15 @@ struct ShowStatsLine: View {
 
 extension Color {
     /// A score's star: gold that reads on white too, where yellow doesn't.
+    #if os(macOS)
+    static let star = Color(nsColor: NSColor(name: nil) { look in
+        look.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .systemYellow : NSColor(red: 0.9, green: 0.61, blue: 0, alpha: 1)
+    })
+    #else
     static let star = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark ? .systemYellow : UIColor(red: 0.9, green: 0.61, blue: 0, alpha: 1)
     })
+    #endif
 }
 
 /// The show's genres as small tags, scrolling sideways.
@@ -66,7 +72,7 @@ struct GenreTags: View {
                 }
             }
         }
-        .scrollIndicators(.hidden)
+        .scrollIndicators(.never)
         .scrollClipDisabled()
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Genres: \(genres.formatted())")
@@ -169,7 +175,7 @@ struct FranchiseRow: View {
                 }
                 .scrollTargetLayout()
             }
-            .scrollIndicators(.hidden)
+            .scrollIndicators(.never)
             .scrollClipDisabled()
             .scrollTargetBehavior(.viewAligned)
         }

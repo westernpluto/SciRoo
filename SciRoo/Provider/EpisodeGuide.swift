@@ -27,6 +27,8 @@ nonisolated enum EpisodeGuide {
         var fanart: URL?
         /// A poster, 680 × 1000.
         var poster: URL?
+        /// Its name as it's drawn in its titles, on nothing (a PNG).
+        var logo: URL? = nil
     }
 
     nonisolated struct Guide: Codable, Sendable {
@@ -137,7 +139,7 @@ nonisolated enum EpisodeGuide {
                 .compactMap { ($0["url"] as? String).flatMap(URL.init(string:)) }
                 .first { !$0.path().contains("/blank/") }
         }
-        let art = Art(fanart: url("Fanart"), poster: url("Poster"))
+        let art = Art(fanart: url("Fanart"), poster: url("Poster"), logo: url("Clearlogo"))
         return art.fanart == nil && art.poster == nil ? nil : art
     }
 

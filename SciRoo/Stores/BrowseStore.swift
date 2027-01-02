@@ -9,15 +9,24 @@ final class BrowseStore {
     private(set) var home: HomeFeed?
     private(set) var phase: LoadPhase = .idle
     @ObservationIgnored private var loadedAt: Date?
-    @ObservationIgnored private var loading = false
+    /// The loading that's going on, whichever page asked for it.
+    @ObservationIgnored private var loading: Task<Void, Never>?
 
     var genres: [BrowseCategory] { BrowseCategory.genres }
 
     func loadHome(force: Bool = false) async {
         if !force, home != nil, let loadedAt, Date.now.timeIntervalSince(loadedAt) < 1800 { return }
-        guard !loading else { return }
-        loading = true
-        defer { loading = false }
+        // on its own, not the page's: made again while it starts (a Mac's window does that), a page
+        // took its request with it, and the next one left it to a load that was already gone
+        let load = loading ?? Task {
+            await fetchHome()
+            loading = nil
+        }
+        loading = load
+        await load.value
+    }
+
+    private func fetchHome() async {
         if home == nil, let saved = await Self.saved() {
             home = saved
             phase = .loaded

@@ -18,6 +18,10 @@ nonisolated struct SourceFailure: Identifiable, Sendable {
 /// listings) is one result, its other shows in its page's seasons row. A source that's slow or
 /// failing says so in a line above the results instead of holding them up.
 struct SearchView: View {
+    #if os(macOS)
+    /// What the window's search field asked for.
+    let ask: SearchAsk
+    #endif
     @Environment(HistoryStore.self) private var history
     @Environment(BrowseStore.self) private var store
     @Environment(\.isWideLayout) private var isWide
@@ -65,8 +69,17 @@ struct SearchView: View {
     var body: some View {
         content
             .navigationTitle("Search")
+            #if os(macOS)
+            .toolbar(removing: .title)
+            .macBar()
+            .onChange(of: ask, initial: true) { _, ask in
+                query = ask.text
+                submit(ask.text)
+            }
+            #else
             .searchable(text: $query, prompt: "Anime title")
             .onSubmit(of: .search) { submit(query) }
+            #endif
             // cleared (or cancelled): back to the recent searches (the page lists them: as
             // suggestions too, they'd be there twice)
             .onChange(of: query) { _, text in if text.isEmpty { reset() } }
@@ -90,6 +103,9 @@ struct SearchView: View {
         } else if results.isEmpty, pending.isEmpty, failures.count == sources.count, let first = failures.first {
             ErrorStateView(error: first.error, source: first.source) { submit(submittedQuery) }
         } else {
+            #if os(macOS)
+            MacSearchResults(query: submittedQuery, hits: hits, pending: pending, failures: failures, caption: caption(for:), retry: retry)
+            #else
             let layout = FoldGridLayout.make(for: geometry, minCellWidth: 104, spacing: 14, margin: 20, maxColumns: 8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
@@ -110,6 +126,7 @@ struct SearchView: View {
                 .padding(.vertical, 8)
             }
             .onGeometryChange(for: FoldGeometry.self) { FoldGeometry.read($0) } action: { geometry = $0 }
+            #endif
         }
     }
 
@@ -131,6 +148,7 @@ struct SearchView: View {
         }
     }
 
+    #if os(iOS)
     /// Before you've typed: what you searched for lately, what everyone's watching, and the genres.
     private var idle: some View {
         let layout = FoldGridLayout.make(for: geometry, minCellWidth: 104, spacing: 14, margin: 20, maxColumns: 8)
@@ -204,6 +222,9 @@ struct SearchView: View {
             .padding(.horizontal, 20)
         }
     }
+    #else
+    private var idle: some View { Color.clear }
+    #endif
 
     /// How far you've got ("Season 2 · Episode 5" when that's a later season than the card
     /// shows); else what the series holds; else where it's available.

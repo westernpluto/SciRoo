@@ -260,7 +260,9 @@ extension View {
                 CategoryGridView(category: category)
                     .id(category.id)
             case .genres:
+                #if os(iOS) // (a Mac has them down the side)
                 GenreListView()
+                #endif
             }
         }
     }
@@ -268,7 +270,11 @@ extension View {
 
 /// Width-aware layouts: "wide" is the unfolded inner display (and anything that size).
 nonisolated struct WideLayoutKey: EnvironmentKey {
+    #if os(macOS)
+    static let defaultValue = true // (its windows are never as narrow as a phone)
+    #else
     static let defaultValue = false
+    #endif
 }
 
 nonisolated extension EnvironmentValues {
@@ -281,7 +287,11 @@ nonisolated extension EnvironmentValues {
 extension View {
     /// Measures the view's width and tells everything inside whether it's wide.
     func measuresWideLayout(threshold: CGFloat = 560) -> some View {
+        #if os(macOS)
+        self
+        #else
         modifier(WideLayoutReader(threshold: threshold))
+        #endif
     }
 }
 

@@ -12,7 +12,11 @@ struct PlayerScreen: View {
     let history: HistoryStore
 
     @State private var model: PlayerModel?
+    #if os(macOS)
+    @Environment(PlayerPresenter.self) private var presenter
+    #else
     @Environment(\.dismiss) private var dismiss
+    #endif
 
     var body: some View {
         ZStack {
@@ -21,9 +25,15 @@ struct PlayerScreen: View {
                 PlayerArrangement(model: model, close: close)
             }
         }
+        #if os(macOS)
+        .environment(\.colorScheme, .dark)
+        .focusedSceneValue(\.player, model)
+        .focusedSceneValue(\.playerClose, PlayerClose { if let model { PlayerWindow.stepBack(model, close: close) } })
+        #else
         // A full-screen video player is the case Apple names for opting out of vertical bars.
         .toolbarVerticalBehavior(.disabled)
         .preferredColorScheme(.dark)
+        #endif
         .onAppear {
             // the same playback if this screen's only been built again (the window rotated)
             let session = PlayerSessions.attach(request, history: history)
@@ -43,7 +53,12 @@ struct PlayerScreen: View {
 
     private func close() {
         PlayerSessions.end(request)
+        #if os(macOS)
+        PlayerWindow.leaveFullScreen()
+        presenter.request = nil
+        #else
         dismiss()
+        #endif
     }
 }
 
@@ -102,14 +117,39 @@ extension View {
 
 private struct PlayerHost: ViewModifier {
     @State private var presenter = PlayerPresenter()
+    #if os(macOS)
+    @State private var quickPlay = QuickPlay()
+    #endif
     @Environment(HistoryStore.self) private var history
 
     func body(content: Content) -> some View {
+        #if os(macOS)
+        // all of the window, in place of the page and its bars. (The page isn't disabled under it: its
+        // cards never noticed the pointer again after.)
+        content
+            .accessibilityHidden(presenter.request != nil)
+            .overlay {
+                if let request = presenter.request {
+                    PlayerScreen(request: request, history: history)
+                        .id(request.session)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.22), value: presenter.request == nil)
+            .alert("Can’t Play This Yet", isPresented: Binding(get: { quickPlay.problem != nil }, set: { if !$0 { quickPlay.problem = nil } })) {
+                Button("OK") {}
+            } message: {
+                Text(quickPlay.problem ?? "")
+            }
+            .environment(quickPlay)
+            .environment(presenter)
+        #else
         content
             .environment(presenter)
             .fullScreenCover(item: $presenter.request) { request in
                 PlayerScreen(request: request, history: history)
             }
+        #endif
     }
 }
 
@@ -118,6 +158,9 @@ struct PlayerArrangement: View {
     let close: () -> Void
 
     var body: some View {
+        #if os(macOS)
+        MacPlayerView(model: model, close: close)
+        #else
         ArrangementView {
             WholePane { PlayerControlsView(model: model, close: close) }
         } secondary: {
@@ -126,6 +169,7 @@ struct PlayerArrangement: View {
         .arrangementViewStyle(.overlay)
         .modifier(ClockHides(model: model))
         .modifier(PlayerMotion(model: model))
+        #endif
     }
 
     /// All the room there is, whatever's in it. The arrangement asks its two sides for their size again
@@ -156,6 +200,7 @@ struct PlayerArrangement: View {
         }
     }
 
+    #if os(iOS)
     private struct ClockHides: ViewModifier {
         let model: PlayerModel
 
@@ -166,6 +211,7 @@ struct PlayerArrangement: View {
                 .persistentSystemOverlays(immersive ? .hidden : .automatic)
         }
     }
+    #endif
 }
 
 /// The secondary view: the picture, with what goes on it under the controls.
@@ -239,10 +285,16 @@ private struct PictureShade: View {
     var body: some View {
         let isShown = model.isFailed || (model.controlsOverlaid && model.controlsVisible && !model.isLocked)
         ZStack {
+            #if os(macOS)
+            // (only where the title is: the controls have a ground of their own)
+            LinearGradient(stops: [.init(color: .black.opacity(0.62), location: 0), .init(color: .clear, location: 0.2)], startPoint: .top, endPoint: .bottom)
+            if model.isFailed { Color.black.opacity(0.5) }
+            #else
             Color.black.opacity(model.isScrubbing ? 0.12 : 0.38)
             LinearGradient(stops: [.init(color: .black.opacity(0.3), location: 0), .init(color: .clear, location: 0.25),
                                    .init(color: .clear, location: 0.6), .init(color: .black.opacity(0.5), location: 1)],
                            startPoint: .top, endPoint: .bottom)
+            #endif
         }
         .ignoresSafeArea()
         .opacity(isShown ? 1 : 0)
@@ -256,7 +308,11 @@ private struct WaitingSpinner: View {
     let model: PlayerModel
 
     var body: some View {
+        #if os(macOS)
+        let isWaiting = model.isBuffering || model.phase == .loading
+        #else
         let isWaiting = (model.isBuffering || model.phase == .loading) && !(model.controlsOverlaid && model.controlsVisible && !model.isLocked)
+        #endif
         Color.clear
             .frame(width: 60, height: 60)
             .modifier(WaitsVisibly(isWaiting: isWaiting))

@@ -9,6 +9,11 @@ struct CloudflareChallengeView: View {
     var onSolved: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var isLoading = true
+    #if os(macOS)
+    private static let press = "click"
+    #else
+    private static let press = "tap"
+    #endif
 
     var body: some View {
         NavigationStack {
@@ -23,7 +28,7 @@ struct CloudflareChallengeView: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                Text("\(source.name) asked to check this is a real browser. It usually clears by itself in a moment; if a box appears, tap it.")
+                Text("\(source.name) asked to check this is a real browser. It usually clears by itself in a moment; if a box appears, \(Self.press) it.")
                     .font(.footnote)
                     .multilineTextAlignment(.center)
                     .padding(14)
@@ -40,29 +45,28 @@ struct CloudflareChallengeView: View {
                 }
             }
         }
+        #if os(macOS)
+        .frame(width: 560, height: 620)
+        #endif
     }
 }
 
-private struct ChallengeWebView: UIViewRepresentable {
+private struct ChallengeWebView {
     let url: URL
     @Binding var isLoading: Bool
     var onSolved: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
-    func makeUIView(context: Context) -> WKWebView {
+    private func makeView(_ coordinator: Coordinator) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.customUserAgent = SafariHTTPClient.userAgent
-        webView.navigationDelegate = context.coordinator
+        webView.navigationDelegate = coordinator
         webView.allowsBackForwardNavigationGestures = false
         webView.load(URLRequest(url: url))
         return webView
-    }
-
-    func updateUIView(_ webView: WKWebView, context: Context) {
-        context.coordinator.parent = self
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
@@ -106,3 +110,15 @@ private struct ChallengeWebView: UIViewRepresentable {
         }
     }
 }
+
+#if os(macOS)
+extension ChallengeWebView: NSViewRepresentable {
+    func makeNSView(context: Context) -> WKWebView { makeView(context.coordinator) }
+    func updateNSView(_ webView: WKWebView, context: Context) { context.coordinator.parent = self }
+}
+#else
+extension ChallengeWebView: UIViewRepresentable {
+    func makeUIView(context: Context) -> WKWebView { makeView(context.coordinator) }
+    func updateUIView(_ webView: WKWebView, context: Context) { context.coordinator.parent = self }
+}
+#endif

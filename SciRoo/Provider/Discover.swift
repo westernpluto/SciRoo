@@ -157,11 +157,36 @@ nonisolated enum Discover {
         let key = "\(category.path)|\(kind.rawValue)|\(page)"
         if !fresh, let kept = pages.value(for: key) { return kept }
         let request = listQuery(category, kind: kind, now: now)
-        let data = try await ShowInfoProvider.query(request.query, variables: request.variables, integers: ["page": page])
-        guard let found = AnimeSchedule.parse(data) else { throw ProviderError.badResponse("AniList's \(category.title)") }
-        let result = CategoryPage(items: found.listings.map(\.item), page: page, lastPage: found.hasMore ? page + 1 : page)
-        pages.store(result, for: key)
-        return result
+        do {
+            let data = try await ShowInfoProvider.query(request.query, variables: request.variables, integers: ["page": page])
+            guard let found = AnimeSchedule.parse(data) else { throw ProviderError.badResponse("AniList's \(category.title)") }
+            let result = CategoryPage(items: found.listings.map(\.item), page: page, lastPage: found.hasMore ? page + 1 : page)
+            pages.store(result, for: key)
+            if page == 1 { save(result, key) }
+            return result
+        } catch let error where !(error is CancellationError) {
+            // AniList wants a moment (it allows so many requests a minute), or can't be reached: the
+            // list as it was last time rather than none
+            if page == 1, let last = saved(key) { return last }
+            throw error
+        }
+    }
+
+    // MARK: A list as it was
+
+    private static func file(_ key: String) -> URL {
+        let name = String(key.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : "-" })
+        return AppFolders.caches.appending(path: "lists/\(name).json")
+    }
+
+    private static func save(_ page: CategoryPage, _ key: String) {
+        let file = file(key)
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(page).write(to: file, options: .atomic)
+    }
+
+    private static func saved(_ key: String) -> CategoryPage? {
+        (try? Data(contentsOf: file(key))).flatMap { try? JSONDecoder().decode(CategoryPage.self, from: $0) }
     }
 
     /// The list's query (a page of it, `$page`), and the genre or tag it names, as a variable.

@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct SettingsView: View {
@@ -199,3 +200,4 @@ private struct SourceConnectionSection: View {
         .onChange(of: siteAddress) { _, newValue in siteDraft = newValue }
     }
 }
+#endif

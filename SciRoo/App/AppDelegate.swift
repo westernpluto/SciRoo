@@ -1,3 +1,4 @@
+#if os(iOS)
 import UIKit
 
 /// Downloads run in background URLSessions; when they finish while SciRoo isn't running, iOS
@@ -31,3 +32,4 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         completion()
     }
 }
+#endif

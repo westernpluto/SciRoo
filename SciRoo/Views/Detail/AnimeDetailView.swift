@@ -230,9 +230,11 @@ struct ShowPage: View {
             .onChange(of: art) { _, art in
                 SeriesPosterStore.shared.remember(poster: art?.poster, series: nil, for: anime)
             }
+            #if os(iOS)
             .fullScreenCover(item: $playerRequest) { request in
                 PlayerScreen(request: request, history: history)
             }
+            #endif
             .alert("Not Found", isPresented: Binding(get: { missing != nil }, set: { if !$0 { missing = nil } }),
                    presenting: missing) { _ in
                 Button("OK", role: .cancel) {}
@@ -261,12 +263,22 @@ struct ShowPage: View {
             ContentUnavailableView("No Episodes", systemImage: "film.stack",
                                    description: Text("No source lists any episodes for this title yet."))
         default:
+            #if os(macOS)
+            MacShowPage(show: show, title: anime.title, info: info ?? nil, awaitsInfo: info == nil && !infoWaited, art: art, cover: seasonCover,
+                        banner: info?.banner ?? carried?.banner, episodes: isEpisodic || isFeature ? episodes : [], isLoading: loadingEpisodes,
+                        isSwitching: switching, isFeature: isFeature, isUnreleased: unreleased, lastWatched: entry?.lastEpisode,
+                        primaryTitle: primaryTitle(short: false), primaryIndex: primaryIndex, source: activeSource, mode: modeBinding,
+                        newestFirst: $newestFirst, franchise: franchise, seasons: seasons, currentMALID: currentMALID, opening: opening,
+                        play: play, playPrimary: playPrimary, pick: pick, openSeason: openSeason, prefetch: prefetchAttached)
+                .reloads { await load(fresh: true) }
+            #else
             FoldAwareEpisodeGrid(anime: show, episodes: showsEpisodes ? orderedEpisodes : [], placeholders: showsEpisodes && loadingEpisodes ? 6 : 0,
                                  lastWatched: entry?.lastEpisode, mode: mode, backdrop: info?.banner ?? seasonCover ?? carried?.banner,
                                  hero: art?.fanart, wideArt: wideArt, dimmed: switching, onTitlePassed: { titlePassed = $0 }, onPlay: play) {
                 header
             }
-            .refreshable { await load(fresh: true) }
+            .reloads { await load(fresh: true) }
+            #endif
         }
     }
 
@@ -348,8 +360,8 @@ struct ShowPage: View {
                 Picker("Show", selection: $pane) {
                     ForEach(Pane.allCases) { Text($0.rawValue).tag($0) }
                 }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 300)
+                .pickerStyle(.segmented).labelsHidden()
+                .frame(maxWidth: 300, alignment: .leading)
                 .accessibilityIdentifier("detail.pane")
             } else {
                 Text("Episodes").font(.title3.bold()).accessibilityAddTraits(.isHeader)
@@ -524,8 +536,8 @@ struct ShowPage: View {
                     Picker("Audio", selection: modeBinding) {
                         ForEach(AudioMode.allCases) { Text($0.label).tag($0) }
                     }
-                    .pickerStyle(.segmented)
-                    .frame(minWidth: 88, maxWidth: 120)
+                    .pickerStyle(.segmented).labelsHidden()
+                    .frame(minWidth: 88, maxWidth: 120, alignment: .leading)
 
                     if isFeature, let movie = episodes.first { downloadButton(movie) }
                 }
@@ -643,6 +655,7 @@ struct ShowPage: View {
     private var toolbarContent: some ToolbarContent {
         // the title once the page's own has scrolled away: not twice, nor over the art, where it
         // can't be read
+        #if os(iOS) // (a Mac's bar has it already)
         ToolbarItem(placement: .principal) {
             Text(anime.title)
                 .font(.headline)
@@ -651,7 +664,9 @@ struct ShowPage: View {
                 .animation(.easeInOut(duration: 0.2), value: showsBarTitle)
                 .accessibilityHidden(!showsBarTitle)
         }
+        #endif
 
+        #if os(iOS) // (on a Mac it's on the page, and what follows with it)
         // Play is pinned so it never overflows, with an icon so it can sit in iPhone Duo's
         // vertical bar on the outer display; everything else is in the overflow menu.
         ToolbarItem(placement: .topBarPinnedTrailing) {
@@ -661,8 +676,12 @@ struct ShowPage: View {
             .disabled(primaryIndex == nil)
         }
         .visibilityPriority(.high)
+        #else
+        ToolbarSpacer(.flexible, placement: .primaryAction)
+        #endif
 
-        ToolbarOverflowMenu {
+        MoreMenu {
+            #if os(iOS)
             if !isFeature, episodes.count > 1 {
                 Button(newestFirst ? "Oldest First" : "Newest First", systemImage: "arrow.up.arrow.down") {
                     newestFirst.toggle()
@@ -675,6 +694,7 @@ struct ShowPage: View {
                     }
                 }
             }
+            #endif
             if !downloads.items(for: anime).isEmpty {
                 Button("Remove Downloads", systemImage: "trash", role: .destructive) {
                     for item in downloads.items(for: anime) { downloads.remove(item.id) }
@@ -682,7 +702,7 @@ struct ShowPage: View {
             }
             OpenInNewWindowButton(anime: show)
             Button("Copy Title", systemImage: "doc.on.doc") {
-                UIPasteboard.general.string = anime.title
+                Clipboard.copy(anime.title)
             }
             Button("Remove from History", systemImage: "trash", role: .destructive) {
                 history.remove(anime)

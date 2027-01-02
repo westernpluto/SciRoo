@@ -126,3 +126,16 @@ nonisolated enum DownloadPlan {
             || info.variants.contains { $0.url.pathExtension.lowercased() == "m3u8" }
     }
 }
+
+/// How long a download has to go, in words.
+nonisolated enum DownloadTime {
+    static func left(_ seconds: Double) -> String {
+        switch seconds {
+        case ..<60: return "under a minute left"
+        case ..<3600: return "\(Int((seconds / 60).rounded(.up))) min left"
+        default:
+            let minutes = Int((seconds / 60).rounded(.up))
+            return "\(minutes / 60) h \(minutes % 60) min left"
+        }
+    }
+}

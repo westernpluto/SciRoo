@@ -1,6 +1,6 @@
 # SciRoo
 
-Anime, made for iPhone Duo: a native SwiftUI port of [ani-cli](https://github.com/pystardust/ani-cli)'s
+Anime, made for iPhone Duo and the Mac: a native SwiftUI port of [ani-cli](https://github.com/pystardust/ani-cli)'s
 scrapers, built with iOS 27.1 and Xcode 27.
 
 ## Install with AltStore or SideStore
@@ -176,7 +176,37 @@ like a book: then grids keep the hinge in a gutter and headers stay on one side.
 | No device or screen checks | Layout uses only container geometry, size classes and reserved regions. The app never checks `userInterfaceIdiom` or the screen size. |
 
 The deployment target is **iOS 27.1**, the first release with `ArrangementView`, `ReservedRegion`,
-`toolbarVerticalBehavior` and `overlayArrangementZIndex`. The app is iPhone-only.
+`toolbarVerticalBehavior` and `overlayArrangementZIndex`. The app is
+for iPhone, and the Mac (see below).
+
+## On a Mac
+
+Built for macOS from the same target and the same core, with an interface of its own: the Mac's pages
+and player are in `SciRoo/Mac`, and share the iPhone's stores, sources, player model and subtitles.
+What the two systems only name differently is named once in `Views/Shared/Platform.swift`.
+
+- **The window** has a sidebar with everywhere there is to go: Home, the Schedule, AniList's lists, the
+  Library and every genre. The search field is in the window's bar on all of them (⌘F).
+- **Home** opens on what's trending, its art across the whole window with the show's own logo on it
+  (TheTVDB's, through ani.zip), Play, and the others to pick from. Under the pointer a card comes
+  forward with Play on it: it's found on the sources and plays from there (`QuickPlay`).
+- **A show's page** has its art, logo, facts and Play at the top, its episodes as cards (a long show's in
+  hundreds), then its seasons, movies and specials, and what's known about it.
+- **The Schedule** is a board, a column a day, or any season's shows. **Downloads** are a table.
+- **The player** has all of the window, or the screen. Everything that plays it is in one bar that floats
+  at the foot: volume, playing, the rest, and the time line under them. It comes with the pointer and
+  goes when it rests, and the pointer and the window's three buttons go with it. Click the picture to
+  pause, double-click it for full screen; point at the time line to see what's there. The episodes open
+  down the side.
+- **Keys**, all of them in the Playback menu too: Space plays and pauses, ← → skip ten seconds, ↑ ↓
+  are the volume and M silences it, ⌘← ⌘→ change episode, E shows the episodes, S skips the opening,
+  C turns subtitles on and off, Z and X show them earlier and later, F is full screen, A fills the
+  window, P is picture in picture, and Esc goes back a step at a time.
+- **Downloads** go on with the window closed; the Mac stays awake for them. Everything SciRoo keeps
+  is in folders of its own in `~/Library/Application Support` and `~/Library/Caches`.
+
+It needs macOS 27.1. It's signed only for running, not by a developer Apple knows, so the first time
+a downloaded copy is opened macOS refuses: allow it in System Settings → Privacy & Security.
 
 ## Project layout
 
@@ -187,6 +217,7 @@ SciRoo/
                 (combining, caching, fallback), JS literal / HLS / WebVTT parsers, AniSkip
   Networking/   SafariHTTPClient (URLSession), site addresses, Cloudflare challenge sheet
   Stores/       HistoryStore (history + resume positions), DownloadStore, BrowseStore, preferences
+  Mac/          what only the Mac app has: its menus, its player's window and pointer, downloads
   Views/        Home, Browse, Search, History, Detail (fold-aware grid), Player
                 (ArrangementView), Schedule, Library, Settings
 SciRooTests/    Swift Testing suites for the scrapers, listings, combining sources, HLS, WebVTT,
@@ -210,12 +241,13 @@ the finished builds; it runs nothing.
 scripts/ship.sh                      # test and build what's committed, push it, publish it as SciRoo (Testing)
 scripts/ship.sh check                # the same tests and build, nothing pushed or published
 scripts/ship.sh release 1.0.1 "What's new"   # a full release (--screenshots for fresh ones)
+scripts/ship.sh mac                  # only the Mac app, into build/mac
 scripts/ship.sh screenshots          # the app folded, light and dark
 scripts/ship.sh e2e                  # end to end against the live sites (about 35 minutes)
 ```
 
 It takes about two and a half minutes: the core tests, the tests on an iPhone Duo simulator (one of
-its own, "SciRoo Tests", shut down afterwards) and the Release archive run side by side. If any of
+its own, "SciRoo Tests", shut down afterwards), the Release archive and the Mac app. If any of
 them fails, nothing is pushed or published. Logs are in `build/logs`. It needs Xcode 27.1 or later
 with its iOS simulator, and [`gh`](https://cli.github.com) signed in.
 

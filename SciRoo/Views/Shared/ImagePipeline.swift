@@ -1,7 +1,6 @@
 import CoreImage
 import ImageIO
 import SwiftUI
-import UIKit
 
 /// Loads artwork once, downsampled to the size it's shown at. `AsyncImage` decodes the full
 /// image: a 1280-pixel banner for a 120-point poster costs megabytes of memory and frame time
@@ -13,8 +12,8 @@ nonisolated final class ImagePipeline: @unchecked Sendable {
 
     /// A decoded image, passed between threads.
     final class Box: @unchecked Sendable {
-        let image: UIImage
-        init(_ image: UIImage) { self.image = image }
+        let image: PlatformImage
+        init(_ image: PlatformImage) { self.image = image }
     }
 
     private let memory = NSCache<NSString, Box>()
@@ -41,19 +40,19 @@ nonisolated final class ImagePipeline: @unchecked Sendable {
         return Int(max(step, (pixels / step).rounded(.up) * step))
     }
 
-    func cached(_ url: URL, pixels: Int) -> UIImage? {
+    func cached(_ url: URL, pixels: Int) -> PlatformImage? {
         memory.object(forKey: key(url, pixels))?.image
     }
 
     /// Whatever size of it is in memory: something to show on the very first frame.
-    func anyCached(_ url: URL) -> UIImage? {
+    func anyCached(_ url: URL) -> PlatformImage? {
         guard let key = lock.withLock({ sizes[url] }) else { return nil }
         return memory.object(forKey: key as NSString)?.image
     }
 
     /// Only its colours: a few dozen pixels, blurred once here. Stretched over half the screen
     /// it's the same as blurring it there, which costs a pass over all of that every frame.
-    func softened(_ url: URL) async -> UIImage? {
+    func softened(_ url: URL) async -> PlatformImage? {
         let key = "\(url.absoluteString)#soft"
         if let hit = memory.object(forKey: key as NSString) { return hit.image }
         guard let image = await image(url, pixels: 160) else { return nil }
@@ -65,21 +64,21 @@ nonisolated final class ImagePipeline: @unchecked Sendable {
         return box?.image
     }
 
-    func cachedSoft(_ url: URL) -> UIImage? {
+    func cachedSoft(_ url: URL) -> PlatformImage? {
         lock.withLock { softs.contains(url) } ? memory.object(forKey: "\(url.absoluteString)#soft" as NSString)?.image : nil
     }
 
     private static let drawing = CIContext(options: [.cacheIntermediates: false])
 
-    private static func soften(_ image: UIImage) -> UIImage? {
+    private static func soften(_ image: PlatformImage) -> PlatformImage? {
         guard let picture = image.cgImage else { return nil }
         let small = CIImage(cgImage: picture).transformed(by: CGAffineTransform(scaleX: 64 / CGFloat(picture.width), y: 64 / CGFloat(picture.width)))
         let soft = small.clampedToExtent().applyingGaussianBlur(sigma: 7)
             .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.35]).cropped(to: small.extent)
-        return drawing.createCGImage(soft, from: small.extent).map { UIImage(cgImage: $0) }
+        return drawing.createCGImage(soft, from: small.extent).map { PlatformImage(cgImage: $0) }
     }
 
-    func image(_ url: URL, pixels: Int) async -> UIImage? {
+    func image(_ url: URL, pixels: Int) async -> PlatformImage? {
         let key = key(url, pixels)
         if let hit = memory.object(forKey: key) { return hit.image }
         let task = lock.withLock { () -> Task<Box?, Never> in
@@ -105,7 +104,7 @@ nonisolated final class ImagePipeline: @unchecked Sendable {
     }
 
     /// Decodes at most `maxPixels` on the longer side (WebP, JPEG and PNG alike).
-    static func downsample(_ data: Data, maxPixels: Int) -> UIImage? {
+    static func downsample(_ data: Data, maxPixels: Int) -> PlatformImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
         else { return nil }
         let options: [CFString: Any] = [
@@ -115,7 +114,7 @@ nonisolated final class ImagePipeline: @unchecked Sendable {
             kCGImageSourceThumbnailMaxPixelSize: maxPixels,
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        return UIImage(cgImage: image)
+        return PlatformImage(cgImage: image)
     }
 
     private func key(_ url: URL, _ pixels: Int) -> NSString {
@@ -141,7 +140,7 @@ struct RemoteImage<Placeholder: View, Failure: View>: View {
 
     private struct Shown: Equatable {
         let url: URL
-        let image: UIImage
+        let image: PlatformImage
     }
 
     private var pixels: Int { ImagePipeline.bucket(forPixels: side * displayScale) }
@@ -162,7 +161,7 @@ struct RemoteImage<Placeholder: View, Failure: View>: View {
                 }
             }
             .overlay {
-                if let shown { Image(uiImage: shown.image).resizable().scaledToFill().id(shown.url).transition(.opacity) }
+                if let shown { Image(platform: shown.image).resizable().scaledToFill().id(shown.url).transition(.opacity) }
             }
             .animation(cameLate ? .easeOut(duration: 0.22) : nil, value: shown?.url)
             .geometryGroup()
@@ -189,14 +188,14 @@ struct RemoteImage<Placeholder: View, Failure: View>: View {
 /// A picture's colours, spread softly over a space (see `ImagePipeline.softened`).
 struct SoftImage: View {
     let url: URL?
-    @State private var image: UIImage?
+    @State private var image: PlatformImage?
 
     var body: some View {
         let shown = image ?? url.flatMap(ImagePipeline.shared.cachedSoft)
         Color.clear
             .overlay {
                 if let shown {
-                    Image(uiImage: shown).resizable().interpolation(.high).scaledToFill()
+                    Image(platform: shown).resizable().interpolation(.high).scaledToFill()
                         .id(url)
                         .transition(.opacity)
                 }
